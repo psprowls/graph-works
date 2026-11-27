@@ -27,10 +27,19 @@ manifest alone" is a plan you edit, not a flag you pass.
    the `repositories:`/`ignore:` blocks alongside the four layout overrides
    and provenance -- the workspace's one configuration surface.
 4. `<root>/AGENTS.md` via `render_context_file` over the file's existing
-   text -- the gw region above `## Local Conventions` regenerated whole from
-   the installed template, the tail beneath it carried verbatim -- and
-   `<root>/CLAUDE.md` as the one-line `@AGENTS.md` pointer. Both at
-   `layout.root`, never the repo root. Then `<bundle_dir>/AGENTS.md` and
+   text -- the owner's head above the last verified `## Workspace
+   Conventions` line (one the section's ownership sentence follows)
+   carried byte for byte, the gw section from that line down regenerated
+   whole from the installed template -- and `<root>/CLAUDE.md` as the
+   one-line `@AGENTS.md` pointer. Both at `layout.root`, never the repo
+   root. An existing file with neither `## Workspace Conventions` nor the
+   legacy `## Local Conventions` is kept whole as the head, with a notice.
+   Then the convention sub-documents under `<config_dir>/conventions/`, one
+   per shipped template, each written when its text differs; a `*.md` there
+   that gw no longer ships is deleted when it carries the generated-file
+   notice line, and left in place with a notice otherwise -- the notice line
+   is the ownership test, so bootstrap never deletes a file it did not
+   write. Then `<bundle_dir>/AGENTS.md` and
    `<bundle_dir>/CLAUDE.md` are deleted when present (a previewed `- ` act).
    A pair left at a *repo* root by the pre-D-001 placement rule is not
    touched -- gw cannot tell it from adopted prose -- and is a manual cleanup.
@@ -71,7 +80,16 @@ from ruamel.yaml.nodes import MappingNode
 from ruamel.yaml.tokens import FlowEntryToken
 
 from gw_kernel.workspace import anchors
-from gw_kernel.workspace.context_seed import CLAUDE_POINTER, render_context_file
+from gw_kernel.workspace.context_seed import (
+    CLAUDE_POINTER,
+    CONVENTIONS_DIRNAME,
+    ContextValues,
+    classify_context_file,
+    is_generated_convention,
+    render_context_file,
+    render_convention,
+    shipped_conventions,
+)
 from gw_kernel.workspace.discovery import find_repo_root
 from gw_kernel.workspace.dispatch_config import (
     check_dispatch_inputs,
@@ -491,44 +509,97 @@ def _workspace_relative(target: Path, root: Path) -> str:
     return Path(os.path.relpath(target, start=root)).as_posix()
 
 
-def _context_writes(
-    layout: WorkspaceLayout, *, topic: str | None, initialized_at: str, workflow_names: tuple[str, str]
-) -> list[PlannedWrite]:
+def _context_writes(layout: WorkspaceLayout, *, values: ContextValues) -> tuple[list[PlannedWrite], tuple[str, ...]]:
     """`<root>/AGENTS.md` and `<root>/CLAUDE.md` -- at `layout.root`, never
-    the repo root: gw regenerates the whole gw region of `AGENTS.md`, and that
-    is only safe on a file gw owns (D-001 of the unified-context-files item).
+    the repo root (D-001 of the unified-context-files item).
 
     `AGENTS.md` is one `render_context_file` call over its own existing text
-    (`None` when absent): the gw region above `## Local Conventions` is
-    regenerated, the tail beneath it carried verbatim. `CLAUDE.md` is the
-    literal `CLAUDE_POINTER`. Both are `mode="create"` with the full text and
-    both are skipped when the text on disk already matches -- the same
-    idempotence the gitignore write uses, which is what makes a second plan
-    empty.
+    (`None` when absent): the owner's head above the last verified
+    `## Workspace Conventions` line is carried byte for byte, and the gw
+    section from that line to end of file is regenerated. A file with
+    neither that heading nor the legacy `## Local Conventions` is kept whole
+    as the head and earns one notice; once written it has the boundary, so
+    the notice does not repeat. `CLAUDE.md` is the literal `CLAUDE_POINTER`.
+    Both are `mode="create"` with the full text and both are skipped when the
+    text on disk already matches -- the same idempotence the gitignore write
+    uses, which is what makes a second plan empty.
     """
     writes: list[PlannedWrite] = []
+    notices: tuple[str, ...] = ()
     agents_path = layout.root / AGENTS_FILENAME
     # `read_bytes().decode(...)`, not `read_text(...)`: `Path.read_text` has no
     # `newline=` parameter, and its default universal-newline translation would
-    # silently turn a CRLF-authored `## Local Conventions` tail into LF the
-    # moment the gw body above it actually changes and this write executes.
+    # silently turn a CRLF-authored owner head into LF the moment the gw
+    # section beneath it actually changes and this write executes.
     existing = agents_path.read_bytes().decode("utf-8") if agents_path.is_file() else None
-    content = render_context_file(
-        existing,
-        topic=topic,
-        initialized_at=initialized_at,
-        bundle_dir=layout.bundle_dir.name,
-        config_dir=layout.config_dir.name,
-        workflow_file=workflow_names[0],
-        workflow_local_file=workflow_names[1],
-    )
+    if classify_context_file(existing) == "foreign":
+        notices = (
+            f"! {AGENTS_FILENAME}: existing text kept above `## Workspace Conventions`; "
+            "review it and remove anything stale.",
+        )
+    content = render_context_file(existing, values)
     if content != existing:
         writes.append(PlannedWrite(label=AGENTS_FILENAME, path=agents_path, content=content, mode="create"))
     claude_path = layout.root / CLAUDE_FILENAME
     existing_claude = claude_path.read_bytes().decode("utf-8") if claude_path.is_file() else None
     if existing_claude != CLAUDE_POINTER:
         writes.append(PlannedWrite(label=CLAUDE_FILENAME, path=claude_path, content=CLAUDE_POINTER, mode="create"))
-    return writes
+    return writes, notices
+
+
+def _decoded_or_none(path: Path) -> str | None:
+    """*path*'s bytes decoded as UTF-8 (line endings untouched), or `None`
+    when they are not valid UTF-8."""
+    try:
+        return path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _convention_writes(layout: WorkspaceLayout, values: ContextValues) -> tuple[list[PlannedWrite], tuple[str, ...]]:
+    """The convention sub-documents under `<config_dir>/conventions/`.
+
+    One `mode="create"` write per `shipped_conventions()` name whose on-disk
+    text differs from `render_convention`'s (a hand edit is regenerated). A
+    `*.md` file directly in that directory that gw does not ship is a
+    `mode="delete"` when it carries the generated-file notice line -- a
+    document a later gw renamed or dropped -- and otherwise someone else's:
+    left in place and reported as a notice. Deterministic: every pass runs
+    in name order.
+
+    Bytes that are not UTF-8 cannot carry the notice: a shipped name holding
+    them is planned for rewrite like any other difference, and a stray one is
+    someone else's. Raises `InitError` for a shipped name occupied by
+    something that is not a file (a directory), at plan time rather than
+    midway through `apply_init`.
+    """
+    directory = layout.config_dir / CONVENTIONS_DIRNAME
+    prefix = f"{layout.config_dir.name}/{CONVENTIONS_DIRNAME}"
+    shipped = shipped_conventions()
+    writes: list[PlannedWrite] = []
+    notices: list[str] = []
+    for name in shipped:
+        path = directory / name
+        if path.exists() and not path.is_file():
+            raise InitError(f"{path}: exists and is not a file; remove it so gw bootstrap can write {name}")
+        content = render_convention(name, values)
+        existing = _decoded_or_none(path) if path.is_file() else None
+        if existing != content:
+            writes.append(PlannedWrite(label=f"{prefix}/{name}", path=path, content=content, mode="create"))
+    strays = sorted(
+        (path for path in directory.glob("*.md") if path.is_file() and path.name not in shipped)
+        if directory.is_dir()
+        else (),
+        key=lambda path: path.name,
+    )
+    for path in strays:
+        label = f"{prefix}/{path.name}"
+        text = _decoded_or_none(path)
+        if text is not None and is_generated_convention(text):
+            writes.append(PlannedWrite(label=label, path=path, content="", mode="delete"))
+        else:
+            notices.append(f"! {label}: not written by gw bootstrap; left in place.")
+    return writes, tuple(notices)
 
 
 def _stale_bundle_context_deletes(layout: WorkspaceLayout) -> list[PlannedWrite]:
@@ -623,17 +694,21 @@ def plan_init(
     obsidian_write, obsidian_notices = _obsidian_exclusion_write(layout)
     if obsidian_write is not None:
         writes.append(obsidian_write)
-    notices = (*lane_notices, *obsidian_notices, *workflow_notices)
     writes.extend(workflow_writes)
-    writes.extend(
-        _context_writes(
-            layout,
-            topic=manifest.topic if layout.manifest_path.exists() else topic,
-            initialized_at=manifest.initialized_at if layout.manifest_path.exists() else today.isoformat(),
-            workflow_names=workflow_names,
-        )
+    values = ContextValues(
+        topic=manifest.topic if layout.manifest_path.exists() else topic,
+        initialized_at=manifest.initialized_at if layout.manifest_path.exists() else today.isoformat(),
+        bundle_dir=layout.bundle_dir.name,
+        config_dir=layout.config_dir.name,
+        workflow_file=workflow_names[0],
+        workflow_local_file=workflow_names[1],
     )
+    context_writes, context_notices = _context_writes(layout, values=values)
+    writes.extend(context_writes)
+    convention_writes, convention_notices = _convention_writes(layout, values)
+    writes.extend(convention_writes)
     writes.extend(_stale_bundle_context_deletes(layout))
+    notices = (*lane_notices, *obsidian_notices, *workflow_notices, *context_notices, *convention_notices)
     check_dispatch_inputs(manifest_inputs)
     check_dispatch_inputs(workflow_inputs)
 

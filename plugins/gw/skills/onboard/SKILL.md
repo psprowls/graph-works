@@ -7,9 +7,10 @@ description: Invoked explicitly as /gw:onboard. Locates or creates the graph-wor
 
 One command for one job: find the workspace or create it, then turn on the optional
 features it supports. Ask with AskUserQuestion, then immediately apply the answer by
-running the matching `gw` command — never edit a workspace or config file directly.
-All writes land in the committed workspace manifest (`<root>/workspace.yaml`), the
-workspace itself, or the repo's `.claude/settings.local.json`; `gw` is the sole writer.
+running the matching `gw` command — never edit a workspace or config file directly,
+except the `AGENTS.md` head in Describe the workspace. All other writes land in the
+committed workspace manifest (`<root>/workspace.yaml`), the workspace itself, or the
+repo's `.claude/settings.local.json`; `gw` is the sole writer of those.
 
 ## Ground rules
 
@@ -22,7 +23,8 @@ workspace itself, or the repo's `.claude/settings.local.json`; `gw` is the sole 
   runs nothing and moves on.
 - If a `gw` command errors, show the user the exact stderr and stop that step — do
   not improvise file edits.
-- NEVER commit anything. `gw` writes working-tree files only.
+- Never commit anything except the one `AGENTS.md` pathspec commit in Describe the
+  workspace. `gw` writes working-tree files only.
 
 ## Step 0: Locate the workspace
 
@@ -89,6 +91,56 @@ faithfully, not a fault — say so rather than letting it read as one.
 Show that output, confirm with the user, then run the same command **without**
 `--dry-run` to apply it. Report the resulting workspace path.
 
+## Describe the workspace
+
+Runs only on the creation path (the same gate as Q1–Q3; a found workspace skips it).
+
+Bootstrap writes `<workspace>/AGENTS.md` as an owner head followed by gw's
+`## Workspace Conventions` section, which runs to the end of the file. On a fresh
+directory the head is exactly a stub: a `# <topic> workspace` title and one
+placeholder paragraph beginning "Describe this workspace here". Q1 may instead have
+pointed at a directory that already held an `AGENTS.md` (an old workspace layout, a
+hand-written file). Then bootstrap keeps that text as the head (its apply output
+prints a `! AGENTS.md: existing text kept…` notice), or puts the stub above a carried
+`## Local Conventions` tail. That text is the owner's. Read the file and decide which
+case you are in:
+
+- **The head is exactly the stub** — the title and the placeholder paragraph, nothing
+  else. Replace the head with the description below.
+- **The head holds the stub and other text** (a carried `## Local Conventions` tail,
+  anything else). Replace only the stub's title and placeholder paragraph with the
+  description below; keep every other line of the head as it is.
+- **The head holds no stub** (the foreign-file notice appeared, or the text is
+  otherwise not the stub). Show the user the existing head and ask whether to add the
+  description above it. Only on a yes, insert the description at the top of the file
+  and keep the existing head below it unchanged; on a no, write nothing.
+
+Never delete or rewrite owner text — anything in the head other than the stub's title
+and placeholder paragraph. The description is:
+
+- The `# <topic> workspace` title, kept.
+- A short description of what this workspace is for, drawn from what the user said
+  in Q2 and anything else they stated during this walk. Never invent purpose. When
+  the user gave nothing beyond the topic, the expected head is the topic title, one
+  plain sentence saying this workspace catalogs the repositories listed below, and the
+  repository pointers — nothing more.
+- Pointers to the source it catalogs: each entry under `repositories:` in
+  `<workspace>/workspace.yaml`, by name, with its path exactly as declared there.
+
+Boundaries:
+
+- Never write an absolute path — not the workspace's, not a repository's, not one a
+  `gw` command printed. Paths come from `repositories:` verbatim, and those are
+  relative to `workspace.yaml`.
+- Write only above `## Workspace Conventions`. Leave that heading line and everything
+  below it byte-for-byte as bootstrap wrote it; the next `gw bootstrap` regenerates it.
+- Never edit `<config_dir>/conventions/` (`.gw/conventions/` by default) — bootstrap
+  owns, regenerates and prunes those documents.
+
+Show the user the new head before writing it. If they decline it, write nothing and
+leave the head as bootstrap wrote it; there is then nothing to commit. Committing an
+accepted head waits for Q3b, below.
+
 ## Q3b: Workspace repository
 
 Runs only on the creation path (the same gate as Q1–Q3; a found workspace skips it).
@@ -96,12 +148,27 @@ Runs only on the creation path (the same gate as Q1–Q3; a found workspace skip
 1. Run `git -C "<workspace path>" rev-parse --is-inside-work-tree`.
 2. Success — the workspace is already inside a git repository. Say so and move on.
 3. Failure — AskUserQuestion: "Initialize a local git repository in the workspace?"
-   - "Yes" → run `git init "<workspace path>"`. Local only: no remote, no commit.
+   - "Yes" → run `git init "<workspace path>"`. Local only: the init adds no remote
+     and makes no commit itself.
    - "No" → run nothing; note that workspace edits will be untracked.
 
 The closing report lists the `git init` line verbatim when it was run, and lists the
-step as skipped otherwise. This is the only git-affecting step in this skill; the
-Ground rules' "NEVER commit anything" still holds — an init is not a commit.
+step as skipped otherwise. An init is not a commit.
+
+Then commit the workspace description from Describe the workspace — that one file,
+and only when the head was actually written there (a declined head means no write
+and no commit) and the workspace is its own git repository: this step ran `git init`,
+or `git -C "<workspace path>" rev-parse --show-prefix` succeeds and prints an empty
+line (the workspace is the repository's top level). Commit by pathspec:
+
+```
+git -C "<workspace path>" add -- AGENTS.md
+git -C "<workspace path>" commit --only -m "workspace: describe the workspace in AGENTS.md" -- AGENTS.md
+```
+
+Otherwise — the workspace sits inside a code repository (a non-empty prefix), or
+the user declined `git init` — leave `AGENTS.md` uncommitted, as bootstrap's own
+writes are. This is the only commit this skill makes.
 
 ## Q4: Session transcript capture
 
@@ -122,6 +189,8 @@ refuses any other. Off-switch: `gw config hooks disable transcript`.
 Report in one short block:
 
 - The exact `gw` command lines run — copy them verbatim.
+- Describe the workspace: whether the `AGENTS.md` head was rewritten, and whether it
+  was committed (the commit's `workspace:` subject) or left uncommitted, and why.
 - The settings file paths those commands printed.
 - Any step skipped.
 - The off-switch: `gw config hooks disable transcript`.
@@ -163,7 +232,7 @@ first; the `.local` sibling of the workflow file (`workflow.local.yaml` by defau
 configure them in that agent's settings. See
 `../auto-drive/references/dispatch-configuration.md` for the dispatch guide.
 
-Do not commit. Do not re-ask any question.
+Do not commit anything beyond the one `AGENTS.md` commit. Do not re-ask any question.
 
 ## Command
 

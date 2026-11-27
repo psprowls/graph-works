@@ -222,11 +222,20 @@ repo's own root `.gitignore` is never edited — in the `.works` shape
 the workspace; (3) create a missing manifest carrying `workflow_config: workflow.yaml`, or insert
 only a missing `workflow_config` line into authored YAML (an existing pointer,
 even to `dispatch.yaml`, is never rewritten); create a missing workflow file with
-the relay-tail seed, preserving authored files; (4) write `<root>/AGENTS.md` via `render_context_file` — the gw region above
-`## Local Conventions` regenerated whole from `assets/AGENTS.md.template`,
-the tail beneath that heading carried verbatim — and `<root>/CLAUDE.md` as
-the one-line `@AGENTS.md` pointer, both at `layout.root` and never a repo
-root; then plan a `- ` delete for `<bundle_dir>/AGENTS.md` and
+the relay-tail seed, preserving authored files; (4) write `<root>/AGENTS.md` via `render_context_file` — the owner's head above
+the last verified `## Workspace Conventions` line (one followed within three
+lines by the section's fixed ownership sentence) carried byte for byte, the gw section
+from that line down regenerated whole from
+`assets/workspace-conventions.md.template` (a new file gets the
+`assets/agents-stub.md.template` head; a file with neither that heading nor
+the legacy `## Local Conventions` is kept whole as the head, with a `! `
+notice) — and `<root>/CLAUDE.md` as the one-line `@AGENTS.md` pointer, both
+at `layout.root` and never a repo root; then the convention sub-documents
+under `<config_dir>/conventions/` (committed, one per
+`assets/conventions/*.md.template`), each written when its text differs, and
+a `*.md` there that gw no longer ships planned as a `- ` delete only when it
+carries `GENERATED_NOTICE` — otherwise left in place with a `! ` notice;
+then plan a `- ` delete for `<bundle_dir>/AGENTS.md` and
 `<bundle_dir>/CLAUDE.md` when present (`PlannedWrite.mode == "delete"`);
 (5) `okf_ext.bundle.plan_scaffold` for `index.md`,
 `log.md`, `tags.yaml`; (6) each installer in `INSTALLERS` (currently
@@ -294,13 +303,21 @@ hand. `today` is always injected; nothing in this package reads the clock.
   must not import the top-level package. Wiki APIs are imported from their
   defining `gw_wiki` modules.
 
-- **Context files are whole-body regenerated.** Anything a human writes in
-  `<root>/AGENTS.md` above `## Local Conventions` is lost on the next
-  `gw bootstrap`; prose belongs beneath that heading. `CLAUDE.md` at the root
-  is always replaced by the `@AGENTS.md` pointer. The renderer is pure and
-  varies on nothing run to run (`initialized_at` and the configured workflow file pair come from the manifest, the pair passed in by `plan_init` as `workflow_file` / `workflow_local_file`), so
-  a second plan is empty — if it is not, something in the template is
-  reading a run-to-run input.
+- **Context files: the owner's head, gw's section.** The root `AGENTS.md`
+  text above the last verified `## Workspace Conventions` line is the owner's
+  and is never rewritten once the file exists. Verified means the section
+  template's ownership sentence (its first non-blank line after the heading)
+  follows within three lines, so a quoted or fenced heading is never the
+  boundary and never truncates owner text below it; everything from that line down, and
+  every shipped document under `<config_dir>/conventions/` (each carries the
+  generated-file notice, `context_seed.GENERATED_NOTICE`), is regenerated. Any
+  other `*.md` there is deleted only when it carries that notice line; one
+  without it is never touched. `CLAUDE.md` at the root is always the `@AGENTS.md` pointer. The
+  renderer is pure and varies on nothing run to run (`initialized_at`, the
+  topic and the configured workflow file pair come from the manifest, the
+  directory names from the layout, all carried in one `ContextValues`), so a
+  second plan is empty — if it is not, a template is reading a run-to-run
+  input.
 
 See `packages/gw-kernel/README.md` for retained workspace and graph details.
 Pipeline dispatch, gate and integration guidance lives in `packages/gw-orchestrate/AGENTS.md`

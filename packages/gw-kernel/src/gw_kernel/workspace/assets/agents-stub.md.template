@@ -1,0 +1,3 @@
+# {{TOPIC}} workspace
+
+Describe this workspace here: what it is for, who works in it, and which repositories or sources it is built from. Everything above the Workspace Conventions section below is yours; `gw bootstrap` never changes it.

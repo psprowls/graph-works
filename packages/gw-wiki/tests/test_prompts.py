@@ -279,8 +279,9 @@ def test_project_context_comes_from_the_workspace_root_outside_a_repo_too(tmp_pa
     assert "From the workspace root." in prompts.render_project_context(layout)
 
 
-def test_the_config_dir_is_never_consulted_for_project_context(tmp_path):
-    # `ingest` read `config.declarations_dir` -- the control-plane config
+def test_a_claude_md_in_the_config_dir_is_never_consulted_for_project_context(tmp_path):
+    # Only `<config_dir>/conventions/style-and-log.md` is read beneath the
+    # config dir. `ingest` read `config.declarations_dir` -- the control-plane config
     # directory -- which no package ever seeds a CLAUDE.md into, so its
     # project-context block rendered empty on every run.
     layout = layout_for(tmp_path)
@@ -289,13 +290,58 @@ def test_the_config_dir_is_never_consulted_for_project_context(tmp_path):
     assert prompts.render_project_context(layout) == ""
 
 
-def test_the_disambiguation_fragment_points_at_the_workspace_agents_md():
-    # The project context comes from the workspace's own AGENTS.md now --
-    # not a repo root file, and there is no wiki-level CLAUDE.md. A prompt
-    # that says otherwise sends the model looking for a file that is not
-    # there.
+def test_reads_the_conventions_file_first(tmp_path):
+    conv = tmp_path / ".gw" / "conventions"
+    conv.mkdir(parents=True)
+    (conv / "style-and-log.md").write_text(
+        "# S\n\n## Log format\n\nFrom conventions.\n\n## Style\n\nStyle here.\n", encoding="utf-8"
+    )
+    (tmp_path / "AGENTS.md").write_text("## Style\n\nFrom root.\n", encoding="utf-8")
+    out = prompts.render_project_context(layout_for(tmp_path))
+    assert "From conventions." in out and "From root." not in out
+    assert "(.gw/conventions/style-and-log.md §Style)" in out
+
+
+def test_falls_back_to_root_agents_md_when_no_conventions_file(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("## Style\n\nFrom root.\n\n## Log format\n\nLog.\n", encoding="utf-8")
+    out = prompts.render_project_context(layout_for(tmp_path))
+    assert "(AGENTS.md §Style)" in out and "From root." in out
+    assert "(AGENTS.md §Log format)" in out
+
+
+def test_a_conventions_file_outside_the_root_is_labelled_by_name(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    layout = layout_for(tmp_path / "ws", config_dir=str(elsewhere))
+    conv = layout.config_dir / "conventions"
+    conv.mkdir(parents=True)
+    (conv / "style-and-log.md").write_text("## Style\n\nOutside.\n", encoding="utf-8")
+    out = prompts.render_project_context(layout)
+    assert "## Project style (style-and-log.md §Style)" in out
+    assert "Outside." in out
+
+
+def test_a_fenced_heading_does_not_end_the_log_format_section_in_the_conventions_file(tmp_path):
+    conv = tmp_path / ".gw" / "conventions"
+    conv.mkdir(parents=True)
+    (conv / "style-and-log.md").write_text(
+        "# S\n\n## Log format\n\n```\n## 2026-01-01\n\n- entry\n```\n\nAfter the fence.\n\n## Style\n\nStyle.\n",
+        encoding="utf-8",
+    )
+    out = prompts.render_project_context(layout_for(tmp_path))
+    assert "(.gw/conventions/style-and-log.md §Log format)" in out
+    assert "After the fence." in out
+
+
+def test_the_disambiguation_fragment_points_at_the_workspace_convention(tmp_path):
+    # The project context comes from the workspace's style-and-log convention
+    # (or its root AGENTS.md before re-bootstrap) -- not a repo root file, and
+    # there is no wiki-level CLAUDE.md. A prompt that says otherwise sends the
+    # model looking for a file that is not there.
     fragment = prompts.CLAUDE_MD_DISAMBIGUATION
-    assert "the workspace's `AGENTS.md`" in fragment
+    assert "the workspace's style-and-log convention" in fragment
+    assert "root `AGENTS.md` before re-bootstrap" in fragment
+    assert "the label in each heading names the file" in fragment
+    assert "`AGENTS.md` governs the prose" not in fragment
     assert "repo's root" not in fragment
     assert "the wiki's `CLAUDE.md`" not in fragment
     assert "has no `CLAUDE.md` of its own" in fragment

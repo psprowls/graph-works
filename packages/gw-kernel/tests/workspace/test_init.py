@@ -12,6 +12,7 @@ import doc_wiki_okf.init
 import pytest
 import repositories_okf.init
 import work_tracker_okf.init
+from gw_kernel.workspace.context_seed import ContextValues, render_convention, shipped_conventions
 from gw_kernel.workspace.errors import InitError, WorkspaceError
 from gw_kernel.workspace.init import INSTALLERS, SEED_DISPATCH_TEXT, apply_init, plan_init
 from ruamel.yaml import YAML
@@ -432,18 +433,20 @@ def test_a_fresh_init_writes_agents_md_and_the_claude_pointer(tmp_path):
     result = _init(tmp_path / "works", topic="Demo")
     agents = (result.layout.root / "AGENTS.md").read_text(encoding="utf-8")
     claude = (result.layout.root / "CLAUDE.md").read_text(encoding="utf-8")
+    style_and_log = (result.layout.root / ".gw" / "conventions" / "style-and-log.md").read_text(encoding="utf-8")
     assert claude == "@AGENTS.md\n"
-    assert "## Style" in agents
-    assert "## Log format" in agents
+    assert "## Style" in style_and_log
+    assert "## Log format" in style_and_log
     assert "`Demo`" in agents
-    assert agents.endswith("\n\n## Local Conventions\n")
+    assert "## Local Conventions" not in agents
+    assert agents.startswith("# Demo workspace\n")
 
 
 def test_the_rendered_archive_row_names_drained_sources(tmp_path):
     """`gw archive`'s no-target wiki sweep also takes drained Sources."""
     result = _init(tmp_path / "works", topic="Demo")
-    agents = (result.layout.root / "AGENTS.md").read_text(encoding="utf-8")
-    row = next(line for line in agents.splitlines() if line.startswith("| `gw archive` |"))
+    cli = (result.layout.root / ".gw" / "conventions" / "cli.md").read_text(encoding="utf-8")
+    row = next(line for line in cli.splitlines() if line.startswith("| `gw archive` |"))
     assert "drained Sources" in row
 
 
@@ -488,11 +491,11 @@ def test_the_rendered_header_names_the_layout_not_a_machine_path(tmp_path):
 
 def test_agents_template_names_reconciliation_points(tmp_path):
     result = _init(tmp_path / "works")
-    agents = (result.layout.root / "AGENTS.md").read_text(encoding="utf-8")
+    bundle = (result.layout.root / ".gw" / "conventions" / "bundle.md").read_text(encoding="utf-8")
     assert (
         "Work-lane indexes are reconciled by `gw scan`, `gw work regen-index` and auto-drive wrap-up; "
         "lint reports drift in between."
-    ) in agents
+    ) in bundle
 
 
 def test_context_files_land_at_the_workspace_root_never_the_repo_root(tmp_path):
@@ -508,46 +511,207 @@ def test_context_files_land_at_the_workspace_root_never_the_repo_root(tmp_path):
     assert not (repo / "CLAUDE.md").exists()
 
 
-def test_prose_under_local_conventions_survives_reinit(tmp_path):
-    root = tmp_path / "works"
-    _init(root)
-    path = root / "AGENTS.md"
-    edited = path.read_text(encoding="utf-8") + "\nTeam-specific note.\n"
-    path.write_text(edited, encoding="utf-8", newline="")
-    _init(root)
-    assert path.read_text(encoding="utf-8") == edited
-
-
-def test_prose_above_local_conventions_is_replaced_on_reinit(tmp_path):
+def test_prose_appended_below_the_section_is_regenerated_away(tmp_path):
+    # Everything from `## Workspace Conventions` down is gw's: text appended
+    # there is lost on the next bootstrap, by design (D-003).
     root = tmp_path / "works"
     _init(root)
     path = root / "AGENTS.md"
     original = path.read_text(encoding="utf-8")
-    path.write_text("# Someone rewrote the header\n\n" + original, encoding="utf-8", newline="")
+    path.write_text(original + "\nTeam-specific note.\n", encoding="utf-8", newline="")
     _init(root)
     assert path.read_text(encoding="utf-8") == original
 
 
-def test_a_crlf_tail_survives_a_reinit_that_actually_rewrites_the_gw_body(tmp_path):
-    """`_context_writes` must read the existing `AGENTS.md` with `newline=""`
-    -- otherwise Python's universal-newline translation silently turns a
-    CRLF-authored tail into LF the moment the gw body actually changes and
-    the write executes. Stale prose above the heading forces that: the plan
-    must not be empty, so the write path (not just the pure renderer
-    `test_context_seed.py` already covers) is exercised."""
+def test_owner_prose_above_the_section_survives_reinit(tmp_path):
+    """The owner's head is carried byte for byte, CRLF included, even when
+    the gw section beneath it actually changes and the write executes --
+    which is why `_context_writes` reads with `read_bytes().decode(...)`."""
     root = tmp_path / "works"
     _init(root)
     path = root / "AGENTS.md"
-    original = path.read_bytes().decode("utf-8")
-    head, _, _ = original.rpartition("## Local Conventions\n")
-    crlf_tail = "## Local Conventions\r\n\r\nMine.\r\n"
-    path.write_text("# Someone rewrote the header\n\n" + head + crlf_tail, encoding="utf-8", newline="")
-
+    _, sep, section = path.read_bytes().decode("utf-8").rpartition("## Workspace Conventions\n")
+    path.write_text("# Ours\r\n\r\nWhat this is.\r\n\r\n" + sep + section, encoding="utf-8", newline="")
+    assert plan_init(root, today=TODAY).is_empty
+    ownership = section.splitlines(keepends=True)[:2]  # blank line, then the ownership sentence
+    path.write_text(
+        "# Ours\r\n\r\nWhat this is.\r\n\r\n" + sep + "".join(ownership) + "stale\n", encoding="utf-8", newline=""
+    )
     plan = plan_init(root, today=TODAY)
     assert "+ AGENTS.md" in plan.diff().splitlines()
     apply_init(plan)
+    assert path.read_bytes().startswith(b"# Ours\r\n\r\nWhat this is.\r\n\r\n## Workspace Conventions")
+    assert path.read_bytes().decode("utf-8").endswith(section)
 
-    assert path.read_bytes().endswith(crlf_tail.encode("utf-8"))
+
+def _values(root, **overrides):
+    fields = {
+        "topic": None,
+        "initialized_at": "2026-08-13",
+        "bundle_dir": "okf",
+        "config_dir": ".gw",
+        "workflow_file": "workflow.yaml",
+        "workflow_local_file": "workflow.local.yaml",
+    }
+    fields.update(overrides)
+    return ContextValues(**fields)
+
+
+def test_a_first_init_writes_the_root_and_every_convention(tmp_path):
+    root = tmp_path / "works"
+    _init(root)
+    assert sorted(p.name for p in (root / ".gw" / "conventions").iterdir()) == sorted(shipped_conventions())
+    assert "## Workspace Conventions" in (root / "AGENTS.md").read_text(encoding="utf-8")
+    for name in shipped_conventions():
+        on_disk = (root / ".gw" / "conventions" / name).read_bytes().decode("utf-8")
+        assert on_disk == render_convention(name, _values(root))
+    assert plan_init(root, today=TODAY).is_empty
+
+
+def test_the_conventions_are_not_gitignored(tmp_path):
+    root = tmp_path / "works"
+    _init(root)
+    for gitignore in (root / ".gitignore", root / ".gw" / ".gitignore"):
+        assert "conventions" not in gitignore.read_text(encoding="utf-8")
+
+
+def test_every_link_in_the_root_resolves(tmp_path):
+    root = tmp_path / "works"
+    _init(root)
+    targets = re.findall(r"\]\(([^)/][^)]*\.md)\)", (root / "AGENTS.md").read_text(encoding="utf-8"))
+    assert targets
+    for target in targets:
+        assert (root / target).is_file(), target
+
+
+def test_conventions_follow_a_relocated_config_dir(tmp_path):
+    root = tmp_path / "works"
+    root.mkdir()
+    (root / "workspace.yaml").write_text(
+        "version: 1\ninitialized_at: '2026-08-13'\nlayout:\n  config_dir: control\n", encoding="utf-8", newline=""
+    )
+    apply_init(plan_init(root, today=TODAY))
+    assert (root / "control" / "conventions" / "layout.md").is_file()
+    assert not (root / ".gw" / "conventions").exists()
+    targets = re.findall(r"\]\(([^)/][^)]*\.md)\)", (root / "AGENTS.md").read_text(encoding="utf-8"))
+    assert targets
+    for target in targets:
+        assert target.startswith("control/conventions/") and (root / target).is_file()
+    assert plan_init(root, today=TODAY).is_empty
+
+
+def test_a_legacy_file_keeps_its_local_conventions_content(tmp_path):
+    root = tmp_path / "works"
+    root.mkdir()
+    path = root / "AGENTS.md"
+    legacy = "# Graph-Works Workspace\n\nold\n\n## Local Conventions\n\nTeam note.\n"
+    path.write_text(legacy, encoding="utf-8", newline="")
+    apply_init(plan_init(root, today=TODAY))
+    text = path.read_text(encoding="utf-8")
+    assert text.index("Team note.") < text.index("## Workspace Conventions")
+    assert "old\n" not in text
+    assert plan_init(root, today=TODAY).is_empty
+
+
+def _foreign_notices(diff):
+    return [line for line in diff.splitlines() if line.startswith("! AGENTS.md:")]
+
+
+def test_a_file_with_neither_heading_is_kept_and_noticed_once(tmp_path):
+    root = tmp_path / "works"
+    root.mkdir()
+    path = root / "AGENTS.md"
+    path.write_text("# Hand written\n", encoding="utf-8", newline="")
+    plan = plan_init(root, today=TODAY)
+    assert _foreign_notices(plan.diff()) == [
+        "! AGENTS.md: existing text kept above `## Workspace Conventions`; review it and remove anything stale."
+    ]
+    apply_init(plan)
+    assert path.read_text(encoding="utf-8").startswith("# Hand written\n\n## Workspace Conventions\n")
+    second = plan_init(root, today=TODAY)
+    assert second.is_empty
+    assert not _foreign_notices(second.diff())
+
+
+def test_a_stray_generated_convention_is_deleted(tmp_path):
+    root = tmp_path / "works"
+    _init(root)
+    stray = root / ".gw" / "conventions" / "old-name.md"
+    stray.write_text(render_convention("cli.md", _values(root)), encoding="utf-8", newline="")
+    plan = plan_init(root, today=TODAY)
+    assert "- .gw/conventions/old-name.md" in plan.diff().splitlines()
+    assert not plan.is_empty
+    result = apply_init(plan)
+    assert not stray.exists()
+    assert ".gw/conventions/old-name.md" in result.deleted
+    assert plan_init(root, today=TODAY).is_empty
+
+
+def test_a_foreign_file_in_conventions_is_left_and_reported(tmp_path):
+    root = tmp_path / "works"
+    _init(root)
+    mine = root / ".gw" / "conventions" / "mine.md"
+    mine.write_text("# Mine\n", encoding="utf-8", newline="")
+    plan = plan_init(root, today=TODAY)
+    assert "! .gw/conventions/mine.md: not written by gw bootstrap; left in place." in plan.diff().splitlines()
+    assert plan.is_empty
+    apply_init(plan)
+    assert mine.read_text(encoding="utf-8") == "# Mine\n"
+
+
+def test_a_non_markdown_file_in_conventions_is_ignored(tmp_path):
+    root = tmp_path / "works"
+    _init(root)
+    (root / ".gw" / "conventions" / "notes.txt").write_text("hi\n", encoding="utf-8", newline="")
+    (root / ".gw" / "conventions" / "sub.md").mkdir()
+    plan = plan_init(root, today=TODAY)
+    assert plan.is_empty
+    assert "conventions" not in plan.diff()
+
+
+def test_a_non_utf8_stray_in_conventions_is_left_and_reported(tmp_path):
+    root = tmp_path / "works"
+    _init(root)
+    stray = root / ".gw" / "conventions" / "latin.md"
+    stray.write_bytes(b"caf\xe9\n")
+    plan = plan_init(root, today=TODAY)
+    assert "! .gw/conventions/latin.md: not written by gw bootstrap; left in place." in plan.diff().splitlines()
+    assert plan.is_empty
+    apply_init(plan)
+    assert stray.read_bytes() == b"caf\xe9\n"
+
+
+def test_a_non_utf8_shipped_convention_is_regenerated(tmp_path):
+    root = tmp_path / "works"
+    _init(root)
+    path = root / ".gw" / "conventions" / "cli.md"
+    path.write_bytes(b"caf\xe9\n")
+    plan = plan_init(root, today=TODAY)
+    assert "+ .gw/conventions/cli.md" in plan.diff().splitlines()
+    apply_init(plan)
+    assert path.read_bytes().decode("utf-8") == render_convention("cli.md", _values(root))
+    assert plan_init(root, today=TODAY).is_empty
+
+
+def test_a_directory_at_a_shipped_convention_name_is_refused_at_plan_time(tmp_path):
+    root = tmp_path / "works"
+    _init(root)
+    path = root / ".gw" / "conventions" / "cli.md"
+    path.unlink()
+    path.mkdir()
+    with pytest.raises(InitError, match=r"cli\.md"):
+        plan_init(root, today=TODAY)
+
+
+def test_a_hand_edited_convention_is_regenerated(tmp_path):
+    root = tmp_path / "works"
+    _init(root)
+    path = root / ".gw" / "conventions" / "pipeline.md"
+    path.write_text("# Mine now\n", encoding="utf-8", newline="")
+    plan = plan_init(root, today=TODAY)
+    assert "+ .gw/conventions/pipeline.md" in plan.diff().splitlines()
+    apply_init(plan)
+    assert path.read_bytes().decode("utf-8") == render_convention("pipeline.md", _values(root))
 
 
 def test_a_hand_edited_claude_md_is_replaced_by_the_pointer(tmp_path):
@@ -1243,8 +1407,10 @@ def test_agents_md_names_the_configured_workflow_file_and_a_second_plan_is_empty
     apply_init(plan_init(root, today=TODAY))
 
     agents = (root / "AGENTS.md").read_text(encoding="utf-8")
-    assert "dispatch.yaml" in agents
-    assert "dispatch.local.yaml" in agents
-    assert "workflow.yaml" not in agents
-    assert "workflow.local.yaml" not in agents
+    texts = [agents] + [p.read_text(encoding="utf-8") for p in sorted((root / ".gw" / "conventions").iterdir())]
+    everything = "\n".join(texts)
+    assert "dispatch.yaml" in everything
+    assert "dispatch.local.yaml" in everything
+    assert "workflow.yaml" not in everything
+    assert "workflow.local.yaml" not in everything
     assert plan_init(root, today=TODAY).is_empty

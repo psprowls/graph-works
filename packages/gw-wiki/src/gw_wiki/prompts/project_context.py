@@ -1,25 +1,39 @@
 """Project-context renderer for subagent system prompts.
 
-Reads the workspace's own `AGENTS.md` (or `CLAUDE.md` as fallback) from the
-workspace root and emits a compact deterministic block covering the `## Style`
-rules and the `## Log format` section.
+Reads the workspace's style-and-log convention document and emits a compact
+deterministic block covering the `## Style` rules and the `## Log format`
+section.
 
-Pure: no LLM calls, no network, no mutation. Returns the empty string when
-neither file exists, so callers can pass the result through unchanged.
+Pure: no LLM calls, no network, no mutation. Returns the empty string when no
+candidate file exists, so callers can pass the result through unchanged.
 
-The location is the workspace root, `layout.root`, and only that: gw owns the
-context files it writes there and never reads a catalogued repo's own root
-files (work item `feature-unified-context-files-local-overlays`, D-001). It
-takes the **layout**, not a directory, so that two consumers of one renderer
-cannot look in two places — which is exactly what `ingest` and `lint` did,
-and one of the two read a directory nothing ever writes a context file into.
+Three candidates are tried in order, and the first that exists is the only
+one read:
 
-`AGENTS.md` is tried first because `CLAUDE.md` at the workspace root is, by
-construction, the one-line `@AGENTS.md` pointer `workspace.init` writes; a
-`CLAUDE.md`-first order would return `""` for every bootstrapped workspace.
-No `@` pointer is followed (D-002).
+1. `<config_dir>/conventions/style-and-log.md` -- where `gw bootstrap` now
+   writes the `## Style` and `## Log format` sections. It is first because a
+   bootstrapped root `AGENTS.md` no longer carries them at all.
+2. `<root>/AGENTS.md` -- the fallback for a workspace not yet re-bootstrapped,
+   whose root file still holds both sections.
+3. `<root>/CLAUDE.md` -- last, because at the workspace root it is, by
+   construction, the one-line `@AGENTS.md` pointer `workspace.init` writes.
+   No `@` pointer is followed (D-002).
 
-The fence-aware section walker is kept verbatim — it exists so a
+A file that exists but lacks a section simply omits that section; nothing
+falls through to a later candidate per section.
+
+Every location is beneath the workspace layout, never a catalogued repo's own
+root files (work item `feature-unified-context-files-local-overlays`, D-001).
+It takes the **layout**, not a directory, so that two consumers of one
+renderer cannot look in two places -- which is exactly what `ingest` and
+`lint` did, and one of the two read a directory nothing ever writes a context
+file into.
+
+The label in each heading is the file's path relative to the workspace root
+in posix form (`.gw/conventions/style-and-log.md`, `AGENTS.md`), or its bare
+name when it lies outside the root (a relocated `config_dir`).
+
+The fence-aware section walker is kept verbatim -- it exists so a
 `## [YYYY-MM-DD]` sample inside a fenced code block does not falsely terminate
 the `## Log format` section, which is a named regression, not incidental care.
 """
@@ -28,42 +42,54 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from gw_kernel.workspace.context_seed import CONVENTIONS_DIRNAME, STYLE_AND_LOG_CONVENTION
 from gw_kernel.workspace.layout import WorkspaceLayout
 
-# AGENTS.md takes priority; CLAUDE.md is the fallback (it is normally a pointer).
-_CANDIDATES: tuple[str, ...] = ("AGENTS.md", "CLAUDE.md")
+
+def _candidates(layout: WorkspaceLayout) -> tuple[Path, ...]:
+    """The files tried in order: the convention document, then the root pair."""
+    return (
+        layout.config_dir / CONVENTIONS_DIRNAME / STYLE_AND_LOG_CONVENTION,
+        layout.root / "AGENTS.md",
+        layout.root / "CLAUDE.md",
+    )
 
 
 def render_project_context(layout: WorkspaceLayout) -> str:
     """Render a compact project-context block for subagent system prompts.
 
-    Reads `AGENTS.md` if it exists, else `CLAUDE.md`, from the workspace root.
-    Composes `## Project style (<file> §Style)` and
-    `## Log format (<file> §Log format)`, each omitted when its section is
-    absent. Returns `""` when neither file exists, so a workspace that
-    declares no project context simply contributes no block; never raises for
-    a missing file.
+    Reads the first existing file of `<config_dir>/conventions/style-and-log.md`,
+    `<root>/AGENTS.md`, `<root>/CLAUDE.md`. Composes
+    `## Project style (<label> §Style)` and `## Log format (<label> §Log format)`,
+    each omitted when its section is absent. Returns `""` when no candidate
+    exists, so a workspace that declares no project context simply contributes
+    no block; never raises for a missing file.
     """
-    context_dir = layout.root
-    for name in _CANDIDATES:
-        schema = context_dir / name
+    for schema in _candidates(layout):
         if schema.exists():
-            return _render(schema)
+            return _render(schema, _label(schema, layout.root))
     return ""
 
 
-def _render(schema_path: Path) -> str:
-    """Compose the rendered block for one schema file."""
-    filename = schema_path.name
+def _label(path: Path, root: Path) -> str:
+    """*path* relative to *root* in posix form, or its name when outside it."""
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _render(schema_path: Path, label: str) -> str:
+    """Compose the rendered block for one schema file, labelled *label*."""
     sections: list[str] = []
 
     style_body = _extract_section(schema_path, "Style")
     if style_body:
-        sections.append(f"## Project style ({filename} §Style)\n\n{style_body}")
+        sections.append(f"## Project style ({label} §Style)\n\n{style_body}")
 
     log_body = _extract_section(schema_path, "Log format")
     if log_body:
-        sections.append(f"## Log format ({filename} §Log format)\n\n{log_body}")
+        sections.append(f"## Log format ({label} §Log format)\n\n{log_body}")
 
     return "\n\n".join(sections).rstrip()
 

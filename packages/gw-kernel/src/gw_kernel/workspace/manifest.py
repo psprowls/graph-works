@@ -216,7 +216,9 @@ CATALOG: tuple[ConfigEntry, ...] = (
         default=None,
         description=(
             "Shell commands `gw work place` runs in order (`sh -c`) in a freshly placed worktree, after the "
-            "built-in `git submodule update --init --recursive` when the repository has a `.gitmodules`. "
+            "built-in submodule step when the repository has a `.gitmodules`: `git submodule update --init "
+            "--reference <common-dir>/modules/<name> -- <path>` for each submodule the main checkout already "
+            "holds, reusing its objects, then `git submodule update --init --recursive`. "
             "The first non-zero exit refuses the placement as `setup-failed`; commands must be idempotent."
         ),
     ),

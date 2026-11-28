@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import shlex
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -453,9 +454,42 @@ def _run_setup_command(worktree: Path, command: str) -> str | None:
     return f"`{command}` exited {done.returncode}: {tail}"
 
 
-def _setup_commands(ctx: PlaceContext, worktree: Path, repo_name: str, *, submodules: bool) -> tuple[str, ...]:
-    configured = ctx.setup(repo_name) if ctx.setup is not None else ()
-    return (SUBMODULE_SETUP, *configured) if submodules else configured
+def _submodule_commands(ctx: PlaceContext, source: Path, repo_root: Path) -> tuple[str, ...]:
+    """Submodule setup for a worktree whose `.gitmodules` sits in *source*.
+
+    A linked worktree keeps its own submodule git dirs, so a plain update clones
+    every submodule from its remote again. Each submodule the main checkout
+    (*repo_root*) already holds under `<common-dir>/modules/<name>` is first
+    initialized with `--reference` to that store, so only missing objects are
+    fetched; the trailing recursive update covers every other submodule and
+    nested ones. References are an optimisation: any read failure degrades to
+    the recursive update alone, and a missing store is never passed to git.
+    """
+    entries = strict_git(source, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", git=ctx.git)
+    common = strict_git(repo_root, "rev-parse", "--path-format=absolute", "--git-common-dir", git=ctx.git)
+    if isinstance(entries, GitFailure) or isinstance(common, GitFailure):
+        return (SUBMODULE_SETUP,)
+    modules = Path(common.strip()) / "modules"
+    references: list[str] = []
+    for line in entries.splitlines():
+        key, _, path = line.partition(" ")
+        name = key.removeprefix("submodule.").removesuffix(".path")
+        store = modules / name
+        if not path or not store.is_dir():
+            continue
+        if isinstance(
+            strict_git(repo_root, "--git-dir", str(store), "rev-parse", "--git-dir", git=ctx.git), GitFailure
+        ):
+            continue
+        references.append(f"git submodule update --init --reference {shlex.quote(str(store))} -- {shlex.quote(path)}")
+    return (*references, SUBMODULE_SETUP)
+
+
+def _setup_commands(ctx: PlaceContext, placement: Placement, *, source: Path) -> tuple[str, ...]:
+    configured = ctx.setup(placement.repo_name) if ctx.setup is not None else ()
+    if not (source / ".gitmodules").exists():
+        return configured
+    return (*_submodule_commands(ctx, source, placement.repo_root), *configured)
 
 
 def _setup_marker(ctx: PlaceContext, worktree: Path) -> Path | None:
@@ -469,10 +503,8 @@ def _prepare(
     """Run worktree setup after a creation, or after an earlier failed setup; never on verify-only or refresh."""
     if verify_only:
         return None
-    submodules = (
-        (placement.repo_root / ".gitmodules").exists() if ctx.dry_run else (placement.worktree / ".gitmodules").exists()
-    )
-    commands = _setup_commands(ctx, placement.worktree, placement.repo_name, submodules=submodules)
+    source = placement.repo_root if ctx.dry_run else placement.worktree
+    commands = _setup_commands(ctx, placement, source=source)
     if ctx.dry_run:
         return "setup: " + "; ".join(commands) if commands and action != "verified" else None
     marker = _setup_marker(ctx, placement.worktree) if placement.worktree.exists() else None

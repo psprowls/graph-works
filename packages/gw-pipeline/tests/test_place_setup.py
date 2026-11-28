@@ -1,5 +1,10 @@
 """Placement prepares a fresh worktree: submodules always, configured setup commands in order."""
 
+import shlex
+import shutil
+from pathlib import Path
+
+import pytest
 from gw_pipeline import place
 
 
@@ -68,11 +73,30 @@ def test_dry_run_reports_setup_without_executing(place_env):
     assert not chain[0].worktree.exists()
 
 
-def test_gitmodules_triggers_submodule_update_first(place_env):
-    (place_env.repo / ".gitmodules").write_text("")
-    place_env.git("add", ".gitmodules")
-    place_env.git("commit", "-m", "Declare submodules")
-    chain = place_env.chain_for(place_env.file())
+RECURSIVE = "git submodule update --init --recursive"
+
+
+@pytest.fixture
+def file_protocol(monkeypatch):
+    """Local-path submodule URLs need `protocol.file.allow=always` since git 2.38."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "protocol.file.allow")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "always")
+
+
+def _add_submodule(env, tmp_path, name="vendor/lib"):
+    upstream = tmp_path / "upstream-lib"
+    upstream.mkdir()
+    env.git("init", "-q", "-b", "main", cwd=upstream)
+    (upstream / "lib.txt").write_text("lib\n")
+    env.git("add", "lib.txt", cwd=upstream)
+    env.git("-c", "user.email=u@example.test", "-c", "user.name=U", "commit", "-qm", "lib", cwd=upstream)
+    env.git("submodule", "add", str(upstream), name)
+    env.git("commit", "-qm", "Add submodule")
+    return Path(env.git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "modules" / name
+
+
+def _spy(monkeypatch):
     calls = []
     real = place._run_setup_command
 
@@ -80,10 +104,56 @@ def test_gitmodules_triggers_submodule_update_first(place_env):
         calls.append(command)
         return real(worktree, command)
 
-    import pytest
+    monkeypatch.setattr(place, "_run_setup_command", spy)
+    return calls
 
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(place, "_run_setup_command", spy)
-        result = place.ensure(place_env.ctx(setup=_setup("true")), chain)
+
+def test_gitmodules_triggers_submodule_update_first(place_env, monkeypatch):
+    (place_env.repo / ".gitmodules").write_text("")
+    place_env.git("add", ".gitmodules")
+    place_env.git("commit", "-m", "Declare submodules")
+    chain = place_env.chain_for(place_env.file())
+    calls = _spy(monkeypatch)
+    result = place.ensure(place_env.ctx(setup=_setup("true")), chain)
     assert result.ok
-    assert calls == ["git submodule update --init --recursive", "true"]
+    assert calls == [RECURSIVE, "true"]
+
+
+def test_initialized_submodule_reuses_the_main_checkouts_module_store(place_env, tmp_path, file_protocol, monkeypatch):
+    store = _add_submodule(place_env, tmp_path)
+    assert store.is_dir()
+    chain = place_env.chain_for(place_env.file())
+    calls = _spy(monkeypatch)
+    result = place.ensure(place_env.ctx(setup=_setup("true")), chain)
+    assert result.ok, result.refusal
+    reference = f"git submodule update --init --reference {shlex.quote(str(store))} -- vendor/lib"
+    assert calls == [reference, RECURSIVE, "true"]
+    worktree = chain[0].worktree
+    assert (worktree / "vendor/lib/lib.txt").read_text() == "lib\n"
+    sub_git_dir = Path(place_env.git("rev-parse", "--absolute-git-dir", cwd=worktree / "vendor/lib"))
+    alternates = (sub_git_dir / "objects/info/alternates").read_text().strip()
+    assert Path(alternates).resolve() == (store / "objects").resolve()
+
+
+def test_uninitialized_submodule_gets_no_reference_and_still_checks_out(
+    place_env, tmp_path, file_protocol, monkeypatch
+):
+    store = _add_submodule(place_env, tmp_path)
+    place_env.git("submodule", "deinit", "-f", "vendor/lib")
+    shutil.rmtree(store)
+    chain = place_env.chain_for(place_env.file())
+    calls = _spy(monkeypatch)
+    result = place.ensure(place_env.ctx(), chain)
+    assert result.ok, result.refusal
+    assert calls == [RECURSIVE]
+    assert (chain[0].worktree / "vendor/lib/lib.txt").read_text() == "lib\n"
+
+
+def test_dry_run_reports_the_reference_command_without_executing(place_env, tmp_path, file_protocol):
+    store = _add_submodule(place_env, tmp_path)
+    chain = place_env.chain_for(place_env.file())
+    result = place.ensure(place_env.ctx(dry_run=True), chain)
+    assert result.ok
+    detail = result.chain[0].detail or ""
+    assert f"--reference {shlex.quote(str(store))} -- vendor/lib" in detail and RECURSIVE in detail
+    assert not chain[0].worktree.exists()

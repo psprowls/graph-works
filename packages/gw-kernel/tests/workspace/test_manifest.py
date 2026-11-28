@@ -71,6 +71,7 @@ def test_the_catalog_carries_exactly_the_documented_keys():
         "workflow.gate.unit_jobs",
         "workflow.gate.max_concurrent",
         "workflow.workspace_commits",
+        "workflow.guidance",
         "toolchain.git",
         "workspace.dir",
     ]

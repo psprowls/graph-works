@@ -35,22 +35,7 @@ commits exactly what it wrote; this skill never runs `git commit` in the workspa
 
 Run `gw next <work-path> --json`.
 
-`gw next` is `gw work next`. When the item has a usable dispatch, it also
-assembles **guidance** for the stage about to run: present-tense claims and
-decisions about the code the item's `affects` touches, and the agent-facing
-sections of those pages — both filtered to the dispatched stage's phase — then
-answered entries from the item's own, its ancestors' and overlapping items'
-decision ledgers, which are not phase-filtered. The three come in that order,
-cut at 3,000 tokens at an entry boundary.
-Nothing is ranked or scored. The JSON always carries three keys: `guidance`
-(admitted entries, each `{path, id, kind, why, tokens}`), `guidance_warnings`
-(degradations such as "no code graph", and the budget cut), and
-`guidance_file`. `--file` defaults to `auto`, which writes
-`references/guidance-<phase>.md` under the item's owned directory; pass a
-filesystem path to write elsewhere, or `--file ""` to skip the write. The file
-is written only when at least one entry was admitted; otherwise
-`guidance_file` is `null`. Blocked items, gates and terminal items assemble
-nothing.
+`gw next` is `gw work next`. When the item has a usable dispatch and `workflow.guidance` is `on` (the default is `off`), it also assembles **guidance** for the stage about to run: present-tense claims and decisions about the code the item's `affects` touches, and the agent-facing sections of those pages — both filtered to the dispatched stage's phase — then answered entries from the item's own, its ancestors' and overlapping items' decision ledgers, which are not phase-filtered. The three come in that order, cut at 3,000 tokens at an entry boundary. Nothing is ranked or scored. The JSON always carries three keys: `guidance` (admitted entries, each `{path, id, kind, why, tokens}`), `guidance_warnings` (degradations such as "no code graph", and the budget cut), and `guidance_file`. `--file` defaults to `auto`, which writes `references/guidance-<phase>.md` under the item's owned directory; pass a filesystem path to write elsewhere, or `--file ""` to skip the write. The file is written only when at least one entry was admitted; otherwise `guidance_file` is `null`. Blocked items, gates and terminal items assemble nothing. With guidance off, the three keys are still present (`guidance: []`, `guidance_file: null`, one `guidance off (workflow.guidance)` warning), and `--file` does nothing.
 
 The JSON also always carries `carried_context`: `{"slots": {…}, "warnings": […]}`. It is filled only for a usable dispatch, with one entry per producer slot that applies to the dispatched stage, keyed by slot name, each `{title, lines, data, warnings}`; otherwise `slots` is empty. It never changes routing, and a producer that fails shows up as a slot warning with empty `lines`.
 
@@ -198,8 +183,8 @@ another stage, same as the stock skill it replaces.
   Read it before starting this stage.
   ```
 
-  Omit this block entirely when `guidance_file` is null (nothing admitted,
-  `--file ""`, or the write failed). Surface any `guidance_warnings` to the user as plain notes.
+  Omit this block entirely when `guidance_file` is null (guidance off via
+  `workflow.guidance: off`, nothing admitted, `--file ""`, or the write failed). Surface any `guidance_warnings` to the user as plain notes; the `guidance off (workflow.guidance)` warning need not be relayed.
 - **Carried context.** For every stage skill — including the finish relay override, since the block comes from the same `gw next` JSON — when any entry in `carried_context.slots` has non-empty `lines`, add, for each such slot in payload order:
 
   ```

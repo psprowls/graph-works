@@ -73,7 +73,8 @@ loads everything (the walkers need that). The entries are:
   channel and keep the `WorkspaceError` → `SCHEMA_MISMATCH` mapping.
 
   `gw work next --file auto|<path>|""` only parses into core's `GuidanceRequest`
-  (`""` → no write); assembly and the write are `run_next`'s. With `--json` the
+  (`""` → no write); assembly and the write are `run_next`'s, gated by the
+  `workflow.guidance` setting (default off). With `--json` the
   three guidance keys are payload data and nothing extra reaches stderr; text
   mode prints one summary line and routes each guidance warning through
   `rendering.warn`.

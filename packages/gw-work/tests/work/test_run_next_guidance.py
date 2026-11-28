@@ -24,6 +24,10 @@ def _layout(tmp_path: Path):
     (repo / "packages/a").mkdir(parents=True)
     layout = apply_init(plan_init(repo / ".works", today=TODAY, topic="Next")).layout
     (layout.bundle_dir / "work").mkdir(parents=True, exist_ok=True)
+    workflow = layout.root / "workflow.yaml"
+    workflow.write_text(
+        "workflow:\n  guidance: 'on'\n" + workflow.read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+    )
     return layout
 
 

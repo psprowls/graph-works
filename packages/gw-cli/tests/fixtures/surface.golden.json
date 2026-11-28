@@ -953,7 +953,7 @@
     },
     {
       "name": "gw next",
-      "help": "Compute what to dispatch for PATH, and what advancing would change.\n\nWrites: the canonical design-source repair reported as `normalized` -- it\nis applied, not previewed, so the next read agrees with this one -- and,\nbecause `--file` defaults to `auto`, the assembled guidance file (when it\nadmitted anything and has a target) plus the claims cache under\n`<cache_dir>/claims/`. `--file \"\"` skips the guidance file, not the\nassembly.",
+      "help": "Compute what to dispatch for PATH, and what advancing would change.\n\nWrites: the canonical design-source repair reported as `normalized` -- it\nis applied, not previewed, so the next read agrees with this one -- and,\nonly when `workflow.guidance` is `on` (the default is `off`), the\nassembled guidance file (when it admitted anything and has a target; `--file`\ndefaults to `auto`) plus the claims cache under `<cache_dir>/claims/`.\n`--file \"\"` skips the guidance file, not the assembly. While\n`workflow.guidance` is `off`, `--file` does nothing.",
       "short_help": "Compute what to dispatch for PATH, and what advancing would change.",
       "usage": [
         "[OPTIONS]",
@@ -984,7 +984,7 @@
             "--file"
           ],
           "secondary_opts": [],
-          "help": "Where to write the assembled guidance: 'auto' (the item's references/), a path, or '' to skip writing.",
+          "help": "Where to write the assembled guidance when workflow.guidance is on: 'auto' (the item's references/), a path, or '' to skip writing. Does nothing while workflow.guidance is off (the default).",
           "required": false,
           "default": "auto",
           "is_flag": false
@@ -5312,7 +5312,7 @@
     },
     {
       "name": "gw work next",
-      "help": "Compute what to dispatch for PATH, and what advancing would change.\n\nWrites: the canonical design-source repair reported as `normalized` -- it\nis applied, not previewed, so the next read agrees with this one -- and,\nbecause `--file` defaults to `auto`, the assembled guidance file (when it\nadmitted anything and has a target) plus the claims cache under\n`<cache_dir>/claims/`. `--file \"\"` skips the guidance file, not the\nassembly.",
+      "help": "Compute what to dispatch for PATH, and what advancing would change.\n\nWrites: the canonical design-source repair reported as `normalized` -- it\nis applied, not previewed, so the next read agrees with this one -- and,\nonly when `workflow.guidance` is `on` (the default is `off`), the\nassembled guidance file (when it admitted anything and has a target; `--file`\ndefaults to `auto`) plus the claims cache under `<cache_dir>/claims/`.\n`--file \"\"` skips the guidance file, not the assembly. While\n`workflow.guidance` is `off`, `--file` does nothing.",
       "short_help": "Compute what to dispatch for PATH, and what advancing would change.",
       "usage": [
         "[OPTIONS]",
@@ -5343,7 +5343,7 @@
             "--file"
           ],
           "secondary_opts": [],
-          "help": "Where to write the assembled guidance: 'auto' (the item's references/), a path, or '' to skip writing.",
+          "help": "Where to write the assembled guidance when workflow.guidance is on: 'auto' (the item's references/), a path, or '' to skip writing. Does nothing while workflow.guidance is off (the default).",
           "required": false,
           "default": "auto",
           "is_flag": false

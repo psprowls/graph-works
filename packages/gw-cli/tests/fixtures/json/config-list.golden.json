@@ -328,6 +328,24 @@
     "shadowed": null
   },
   {
+    "key": "workflow.guidance",
+    "value": "off",
+    "origin": "default",
+    "entry": {
+      "key": "workflow.guidance",
+      "type": "str",
+      "default": "off",
+      "description": "Whether `gw work next` assembles guidance and writes `references/guidance-<phase>.md`: `on` or `off` (the default). When off, the JSON carries empty guidance and one `guidance off (workflow.guidance)` warning, and `--file` is ignored.",
+      "kind": "manifest",
+      "env_var": null,
+      "allowed": [],
+      "secret": false,
+      "write_policy": "writable",
+      "write_hint": null
+    },
+    "shadowed": null
+  },
+  {
     "key": "toolchain.git",
     "value": null,
     "origin": "default",

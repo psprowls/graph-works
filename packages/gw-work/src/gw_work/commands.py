@@ -88,6 +88,7 @@ from gw_kernel.workspace.dispatch import (
 from gw_kernel.workspace.dispatch_artifacts import missing_design_source, routing_items
 from gw_kernel.workspace.dispatch_config import DispatchConfig, load_dispatch_config
 from gw_kernel.workspace.errors import WorkspaceError
+from gw_kernel.workspace.guidance_setting import guidance_enabled
 from gw_kernel.workspace.lane_facts import gather_lane_facts, has_lane_pages, repository_notes, runner
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.lint_repos import LintRepositories, work_lane_rules
@@ -889,6 +890,10 @@ class GuidanceRequest:
     target: Literal["auto"] | Path | None = "auto"
 
 
+OFF_WARNING = "guidance off (workflow.guidance)"
+"""The one warning `run_next` returns when `workflow.guidance` is off."""
+
+
 def _with_guidance(
     layout: WorkspaceLayout,
     result: NextResult,
@@ -902,7 +907,9 @@ def _with_guidance(
     Guidance never changes routing (design spec section 3.6): an `OSError` or
     `ValueError` escaping assembly -- e.g. the tokenizer failing to fetch its
     encoding -- becomes an empty `Guidance` carrying one warning, and no file
-    is written."""
+    is written. `workflow.guidance: off` (the default) short-circuits both
+    assembly and the write, whatever the request's target, returning an empty
+    `Guidance` carrying `OFF_WARNING`; an invalid value raises `WorkspaceError`."""
     dispatch = result.route.dispatch
     if (
         request is None
@@ -915,6 +922,8 @@ def _with_guidance(
     if item is None:
         return result
     phase = dispatch.stage
+    if not guidance_enabled(layout):
+        return replace(result, guidance=Guidance(phase, (), (OFF_WARNING,), "", 0), guidance_file=None)
     try:
         guidance = assemble_guidance(layout, bundle, items, item, phase=phase)
     except (OSError, ValueError) as exc:
@@ -990,7 +999,7 @@ def run_next(
     standalone CLI.
 
     Writes: the canonical design-source repair (applied branch only) and,
-    only when *guidance* is passed, the assembled guidance file (when it
+    only when *guidance* is passed and `workflow.guidance` is `on`, the assembled guidance file (when it
     admitted anything and has a target) plus the claims cache under
     `<cache_dir>/claims/`. With no *guidance* request it writes exactly what it
     always did; `test_run_next.py` and `test_run_next_guidance.py` pin both.
@@ -2110,6 +2119,7 @@ def run_decision_overturn(
 
 
 __all__ = [
+    "OFF_WARNING",
     "BoardRow",
     "ChildRollup",
     "Decision",

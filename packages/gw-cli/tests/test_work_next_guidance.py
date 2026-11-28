@@ -1,4 +1,4 @@
-"""`gw work next --file`: auto / path / skip, text summary, exit code unaffected."""
+"""`gw work next --file`: auto / path / skip, text summary, exit code unaffected, and `workflow.guidance` off."""
 
 from __future__ import annotations
 
@@ -9,13 +9,19 @@ import pytest
 from click.testing import Result
 from gw_cli.cli import app
 from gw_pipeline.guidance import assembly
+from gw_work.commands import OFF_WARNING
 from typer.testing import CliRunner
 
 runner = CliRunner()
 ITEM = "work/feature-g"
 
 
-def _seed(workspace: Path, *, ledger: bool = True) -> Path:
+def _seed(workspace: Path, *, ledger: bool = True, guidance: bool = True) -> Path:
+    if guidance:
+        workflow = workspace / "workflow.yaml"
+        workflow.write_text(
+            "workflow:\n  guidance: 'on'\n" + workflow.read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+        )
     bundle = workspace / "okf"
     page = bundle / f"{ITEM}.md"
     page.parent.mkdir(parents=True, exist_ok=True)
@@ -114,3 +120,32 @@ def test_a_tokenizer_failure_never_changes_the_exit_code(workspace: Path, monkey
     assert payload["guidance_warnings"] == ["guidance unavailable: token counting failed: ProxyError"]
     assert payload["action"] == json.loads(baseline.stdout)["action"]
     assert not target.exists()
+
+
+def test_off_by_default_json(workspace: Path) -> None:
+    target = _seed(workspace, guidance=False)
+    result = _run(workspace, "--json")
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["guidance"] == []
+    assert payload["guidance_warnings"] == ["guidance off (workflow.guidance)"]
+    assert payload["guidance_warnings"] == [OFF_WARNING]
+    assert payload["guidance_file"] is None
+    assert not target.exists()
+
+
+def test_off_ignores_file_flag(workspace: Path, tmp_path: Path) -> None:
+    _seed(workspace, guidance=False)
+    out = tmp_path / "x.md"
+    result = _run(workspace, "--file", str(out), "--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["guidance_file"] is None
+    assert not out.exists()
+
+
+def test_text_mode_reports_guidance_off(workspace: Path) -> None:
+    _seed(workspace, guidance=False)
+    result = _run(workspace)
+    assert result.exit_code == 0, result.output
+    assert "guidance: none" in result.stdout
+    assert OFF_WARNING in result.stderr

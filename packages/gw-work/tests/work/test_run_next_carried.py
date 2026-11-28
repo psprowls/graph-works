@@ -11,7 +11,7 @@ from gw_wire.work import next_payload
 from gw_work import carried
 from gw_work import commands as work
 from gw_work.carried import CarriedContext, Slot, SlotFill, SlotInput
-from gw_work.commands import GuidanceRequest
+from gw_work.commands import OFF_WARNING, GuidanceRequest
 
 TODAY = date(2026, 9, 29)
 EPIC = "work/epic-a"
@@ -170,8 +170,13 @@ def test_a_raising_producer_is_a_slot_warning_and_leaves_routing_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     layout = _layout(tmp_path)
+    workflow = layout.root / "workflow.yaml"
+    workflow.write_text(
+        "workflow:\n  guidance: 'on'\n" + workflow.read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+    )
     _write(layout, CHILD)
     baseline = work.run_next(layout, CHILD, guidance=GuidanceRequest(None))
+    assert baseline.guidance is not None and baseline.guidance.warnings != (OFF_WARNING,)
     _fake(monkeypatch, _boom)
     result = work.run_next(layout, CHILD, guidance=GuidanceRequest(None))
     (slot,) = result.carried.slots

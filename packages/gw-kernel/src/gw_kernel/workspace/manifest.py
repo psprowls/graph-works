@@ -350,6 +350,16 @@ CATALOG: tuple[ConfigEntry, ...] = (
         ),
     ),
     ConfigEntry(
+        key="workflow.guidance",
+        type="str",
+        default="off",
+        description=(
+            "Whether `gw work next` assembles guidance and writes `references/guidance-<phase>.md`: "
+            "`on` or `off` (the default). When off, the JSON carries empty guidance and one "
+            "`guidance off (workflow.guidance)` warning, and `--file` is ignored."
+        ),
+    ),
+    ConfigEntry(
         key="toolchain.git",
         type="str",
         default=None,

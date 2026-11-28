@@ -369,7 +369,10 @@ def next_stage(
     file: str = typer.Option(
         "auto",
         "--file",
-        help="Where to write the assembled guidance: 'auto' (the item's references/), a path, or '' to skip writing.",
+        help=(
+            "Where to write the assembled guidance when workflow.guidance is on: 'auto' (the item's"
+            " references/), a path, or '' to skip writing. Does nothing while workflow.guidance is off (the default)."
+        ),
     ),
     workspace: str = typer.Option("", "--workspace", help="Workspace path."),
     json_output: bool = rendering.json_option("Emit the routing decision as JSON."),
@@ -378,10 +381,11 @@ def next_stage(
 
     Writes: the canonical design-source repair reported as `normalized` -- it
     is applied, not previewed, so the next read agrees with this one -- and,
-    because `--file` defaults to `auto`, the assembled guidance file (when it
-    admitted anything and has a target) plus the claims cache under
-    `<cache_dir>/claims/`. `--file ""` skips the guidance file, not the
-    assembly.
+    only when `workflow.guidance` is `on` (the default is `off`), the
+    assembled guidance file (when it admitted anything and has a target; `--file`
+    defaults to `auto`) plus the claims cache under `<cache_dir>/claims/`.
+    `--file ""` skips the guidance file, not the assembly. While
+    `workflow.guidance` is `off`, `--file` does nothing.
     """
     warn_if_stale_routing()
     layout = resolve_workspace(workspace)

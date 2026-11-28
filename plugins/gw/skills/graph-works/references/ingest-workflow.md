@@ -81,7 +81,7 @@ For each code entity (package, app, dependency) the source touches, add a root-a
 
 For each cross-cutting idea mentioned:
 - If a page exists: update its claims section, or add to its citations
-- If not: create a stub page in the appropriate Diátaxis lane (`docs/explanations/` for why-shaped syntheses and patterns, `docs/reference/` for what-is-true-of-a-thing facts — see `okf/AGENTS.md`'s lane table) with the minimum (definition, one cited claim, link back to this source)
+- If not: create a stub page in the appropriate Diátaxis lane (`docs/explanations/` for why-shaped syntheses and patterns, `docs/reference/` for what-is-true-of-a-thing facts — see `.gw/conventions/bundle.md`'s lane table) with the minimum (definition, one cited claim, link back to this source)
 
 ### 7. ADR capture (if applicable)
 

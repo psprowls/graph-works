@@ -43,8 +43,11 @@ page, and managed artifacts live under that directory’s `references/` child.
 
 ```
 <repo>/.works/                   # workspace; Obsidian vault opens at okf/
+├── AGENTS.md                    # workspace context, rendered by gw bootstrap (your notes go above ## Workspace Conventions)
+├── CLAUDE.md                    # one line, @AGENTS.md, so Claude Code loads the same file
 ├── workspace.yaml               # workspace manifest
 ├── .gw/                         # control plane (cache/, worktrees/ nest here)
+│   └── conventions/             # progressively disclosed detail AGENTS.md links to
 └── okf/                         # this plugin’s curated OKF bundle
     ├── index.md                 # Content catalog (LLM updates every ingest/scan)
     ├── log.md                   # Append-only timeline
@@ -70,9 +73,7 @@ page, and managed artifacts live under that directory’s `references/` child.
     │   └── references/          # gw ingest’s copies of ingested material
     ├── adrs/                    # Architecture Decision Records
     ├── proposals/                # curated-page proposal ledger
-    ├── .templates/              # Page templates (reference only, not indexed)
-    ├── CLAUDE.md                # wiki schema + conventions (Claude Code)
-    └── AGENTS.md                # same content for Codex/Cursor/Antigravity/OpenCode
+    └── .templates/              # Page templates (reference only, not indexed)
 ```
 
 Every workspace package and app — plus the repository, external dependencies, and
@@ -145,9 +146,9 @@ dispatch.
 
 Every substrate operation goes through the `gw` CLI — one boundary, no in-process imports. Run `gw <verb> --help` for flags. The full set of verbs these skills depend on is the CLI contract at `okf/explanations/graph-works-plugin-cli-contract.md`.
 
-Schema lives in `<workspace>/okf/CLAUDE.md` (Claude Code) or `<workspace>/okf/AGENTS.md` (Codex/Cursor/Antigravity/OpenCode). The plugin ships both. The `gw` CLI runs identically everywhere. See `references/cross-tool-setup.md`.
+Workspace context lives in `<workspace>/AGENTS.md`, which `gw bootstrap` renders: its `## Workspace Conventions` section is regenerated from the installed gw on every run, and your own notes go above that heading, where gw never writes. `<workspace>/CLAUDE.md` is the one-line `@AGENTS.md` pointer, so Claude Code and the `AGENTS.md`-reading tools (Codex/Cursor/Antigravity/OpenCode) see the same text. The detail it links to lives in `<workspace>/.gw/conventions/`. The `gw` CLI runs identically everywhere. See `references/cross-tool-setup.md`.
 
-**Note:** your repo's root `CLAUDE.md` is separate from the wiki's `CLAUDE.md`. The root file defines the repo's build/style conventions; the wiki file defines how the vault is structured. Both are active simultaneously when working from the repo root.
+**Note:** your repo's root `CLAUDE.md` is separate from the workspace's `AGENTS.md`. The root file defines the repo's build/style conventions; the workspace file defines how the vault is structured. Both are active simultaneously when working from the repo root.
 
 ## Page types
 

@@ -25,7 +25,7 @@ READMEs go stale. Architecture diagrams drift. Comments rot. This skill turns an
 | **13 entry-point skills** | `onboard`, `scan`, `ingest`, `query`, `lint`, `log`, `file`, `archive`, `regen-index`, `status`, `workflow`, `proposals`, `auto-drive` — invoked `/gw:<name>` in Claude Code, `$<name>` in Codex |
 | **Substrate operations** | Via `gw`: `bootstrap`, `scan`, `ingest`, `query`, `wiki lint` (+ code-drift) |
 | **12 reference docs** | Schema, page formats, 4 workflows (scan/ingest/query/lint), Obsidian setup, cross-tool setup, monorepo principles, lifecycle rules, sidecar schema |
-| **Wiki templates** | `CLAUDE.md`, `AGENTS.md`, `cursorrules`, `index.md`, `log.md`, plus per-type schemas and section declarations installed at `.gw/schema/` and `.gw/sections/` |
+| **Workspace scaffolding** | `gw bootstrap` renders `AGENTS.md` (workspace conventions), `CLAUDE.md` (an `@AGENTS.md` pointer) and `.gw/conventions/`, seeds `index.md` and `log.md`, and installs per-type schemas and section declarations at `.gw/schema/` and `.gw/sections/` |
 
 ## Quick start
 
@@ -76,14 +76,17 @@ Only the schema loader file changes per tool. The scripts run identically everyw
 | OpenCode / Pi | `<workspace>/AGENTS.md` |
 | Gemini CLI | `<workspace>/AGENTS.md` |
 
-`gw bootstrap` does not generate these loader files — author whichever ones your tools need. Your repo's root `CLAUDE.md` (build/lint conventions) and a workspace-level one (vault conventions) are independent.
+`gw bootstrap` writes `AGENTS.md` (the workspace conventions; your notes go above its `## Workspace Conventions` heading, which is regenerated on every run) and `CLAUDE.md` (the one line `@AGENTS.md`). `.cursorrules` is yours to add, e.g. `ln -sf AGENTS.md .cursorrules`. Your repo's root `CLAUDE.md` (build/lint conventions) and the workspace's `AGENTS.md` (vault conventions) are independent.
 
 ## Architecture
 
 ```
 <repo>/.works/                   # workspace; Obsidian vault opens at okf/
+├── AGENTS.md                    # workspace context, rendered by gw bootstrap (your notes go above ## Workspace Conventions)
+├── CLAUDE.md                    # one line, @AGENTS.md, so Claude Code loads the same file
 ├── workspace.yaml               # workspace manifest
 ├── .gw/                         # control plane (cache/, worktrees/ nest here)
+│   └── conventions/             # progressively disclosed detail AGENTS.md links to
 └── okf/                         # this plugin's curated OKF bundle
     ├── index.md                 # Content catalog (LLM updates every ingest/scan)
     ├── log.md                   # Append-only timeline
@@ -109,9 +112,7 @@ Only the schema loader file changes per tool. The scripts run identically everyw
     │   └── references/          # the ingest flow's copies of ingested material
     ├── adrs/                    # Architecture Decision Records
     ├── proposals/                # curated-page proposal ledger
-    ├── .templates/              # Page templates (reference only, not indexed)
-    ├── CLAUDE.md                # wiki schema + conventions (Claude Code)
-    └── AGENTS.md                # same content for Codex/Cursor/Antigravity/OpenCode
+    └── .templates/              # Page templates (reference only, not indexed)
 ```
 
 **Iron rule:** the code is the source of truth. Ingested material is never edited — the ingest flow (either `gw ingest`'s `--backend bedrock`/`vercel` pipeline, or the `claude_code`-mode `ingest` skill per `/gw:ingest`) copies it into `<workspace>/okf/sources/references/`, leaving the original untouched; all curated writes go under `<workspace>/okf/`. Work items live at `<workspace>/okf/work/` and are referenced from other pages via root-absolute markdown links (e.g. `[bug-flaky-healthkit-tests](/work/release-healthkit/children/epic-reliability/children/bug-flaky-healthkit-tests.md)`).

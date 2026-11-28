@@ -16,8 +16,12 @@ Ingest reads material directly from any filesystem path; there is no staging inb
 
 ```
 <repo>/.works/                      # workspace root
+├── AGENTS.md                       # workspace context, rendered by gw bootstrap (your notes go above ## Workspace Conventions)
+├── CLAUDE.md                       # one line, @AGENTS.md (Claude Code)
+├── .cursorrules                    # (optional, yours) e.g. a symlink to AGENTS.md for older Cursor
 ├── workspace.yaml                  # workspace manifest (owned by gw)
 ├── .gw/                            # control plane
+│   ├── conventions/                # detail AGENTS.md links to (layout, bundle lanes, frontmatter, …)
 │   ├── schema/                     # per-type JSON Schema — authoritative for frontmatter
 │   ├── sections/                   # per-type required headings and placeholders
 │   ├── tags.yaml                   # tag vocabulary
@@ -46,10 +50,7 @@ Ingest reads material directly from any filesystem path; there is no staging inb
     │   └── references/             # copies of ingested material (the ingest flow copies here; originals are never moved)
     ├── adrs/                       # architecture decision records
     ├── proposals/                  # curated-page proposal ledger
-    ├── .templates/                 # page templates (reference only, not indexed)
-    ├── CLAUDE.md                   # wiki schema file for Claude Code
-    ├── AGENTS.md                   # same schema for Codex/Cursor/Antigravity
-    └── .cursorrules                # (optional) Cursor
+    └── .templates/                 # page templates (reference only, not indexed)
 ```
 
 Entity pages are nested under `code-graph/<repo>/entities/`, one folder per kind

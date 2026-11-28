@@ -13,32 +13,30 @@ The graph-works plugin is tool-agnostic. The **scripts** are pure Python stdlib 
 | Google Antigravity | `<workspace>/AGENTS.md` | Standard `AGENTS.md` convention |
 | OpenCode / Pi | `<workspace>/AGENTS.md` | Same convention |
 | Gemini CLI | `<workspace>/AGENTS.md` | Same convention |
-| Aider | `CONVENTIONS.md` or `.aider.conf.yml` | Point Aider at `CLAUDE.md` with `--read` |
+| Aider | `CONVENTIONS.md` or `.aider.conf.yml` | Point Aider at `AGENTS.md` with `--read` (`CLAUDE.md` is only an `@AGENTS.md` pointer) |
 
 `<workspace>` is the graph-works workspace directory (default `<repo>/.works`; workspace path resolved via `gw`). The OKF bundle lives at `<workspace>/okf/`, alongside the control plane `.gw/` and its gitignored `.gw/cache/` and `.gw/worktrees/`.
 
-**Recommendation:** ship **both** `CLAUDE.md` and `AGENTS.md` in every workspace. `gw bootstrap` does not write them — author them once and symlink the second to the first.
+`gw bootstrap` writes **both** for you: `<workspace>/AGENTS.md` carries the workspace conventions, and `<workspace>/CLAUDE.md` is the one line `@AGENTS.md`, so Claude Code reads the same file. Re-running `gw bootstrap` regenerates the `## Workspace Conventions` section of `AGENTS.md` from the installed gw; your own notes go above that heading, where gw never writes. The detail `AGENTS.md` links to lives in `<workspace>/.gw/conventions/`.
 
-## Two CLAUDE.md files — the repo's and the wiki's
+## Two context files — the repo's and the workspace's
 
-Monorepos usually have a root `CLAUDE.md` at the repo root (build commands, package conventions, style rules). When you initialize a graph-works *inside* the repo, there's now a **second** `CLAUDE.md` at `<workspace>/CLAUDE.md` — the workspace's schema file.
+Monorepos usually have a root `CLAUDE.md` at the repo root (build commands, package conventions, style rules). When you initialize a graph-works *inside* the repo, there's now a **second** context file at `<workspace>/AGENTS.md` (loaded by Claude Code through the `<workspace>/CLAUDE.md` pointer).
 
 Both are active when Claude Code runs from the repo root: CC loads all `CLAUDE.md` files up the tree. They don't conflict because they describe different things:
 
 - **Root `CLAUDE.md`** — how to build, lint, test; package naming conventions; style rules
-- **Wiki `CLAUDE.md`** — how the wiki is structured, ingest/scan/lint workflows, page categories
+- **Workspace `AGENTS.md`** — how the wiki is structured, ingest/scan/lint workflows, page categories
 
-If you want to keep them visually separated, name the workspace one `CLAUDE.works.md` and symlink `<workspace>/CLAUDE.md` → `CLAUDE.works.md`. But most of the time they coexist cleanly.
+Leave `<workspace>/CLAUDE.md` as the pointer: `gw bootstrap` rewrites it.
 
 ## Multi-tool workspace
 
-`gw bootstrap` creates the workspace and its OKF bundle; it does not write loader
-files. Author `CLAUDE.md` once at the workspace root and point the others at it:
+`gw bootstrap` creates the workspace, its OKF bundle, `AGENTS.md` and its `CLAUDE.md` pointer. Tools that read `AGENTS.md` need nothing more. Only a tool outside that convention needs a link, for example older Cursor:
 
 ```bash
 cd <workspace>
-ln -sf CLAUDE.md AGENTS.md
-ln -sf CLAUDE.md .cursorrules
+ln -sf AGENTS.md .cursorrules
 ```
 
 ## Per-tool quickstart

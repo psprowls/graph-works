@@ -102,6 +102,14 @@ DEPENDENCY_ALLOWLIST=("tests/test-doc-layout-claims.sh")
 LINT_ALLOWLIST=("tests/test-doc-layout-claims.sh")
 LOG_ALLOWLIST=("tests/test-doc-layout-claims.sh")
 TEMPLATE_ALLOWLIST=("tests/test-doc-layout-claims.sh")
+CONTEXT_FILES_ALLOWLIST=("tests/test-doc-layout-claims.sh")
+
+# gw bootstrap renders <workspace>/AGENTS.md (conventions) and CLAUDE.md
+# (an @AGENTS.md pointer) and deletes the bundle-level pair, so a doc naming
+# okf/AGENTS.md, saying bootstrap writes no loader files, or symlinking
+# AGENTS.md to CLAUDE.md is stale. See
+# work/tech-debt-plugin-skill-docs-still-describe-the.
+RETIRED_CONTEXT_FILES='okf/(AGENTS|CLAUDE)\.md|does not (write|generate) (them|these loader|loader)|ln -sf CLAUDE\.md AGENTS\.md'
 
 sweep_denylist "layout" "$DENYLIST_PATTERN" \
     "carries a stale layout claim" "${LAYOUT_ALLOWLIST[@]}"
@@ -113,6 +121,8 @@ sweep_denylist "log" "$RETIRED_LOG_HEADING|$RETIRED_LOG_GREP" \
     "carries a retired log heading or retrieval recipe" "${LOG_ALLOWLIST[@]}"
 sweep_denylist "templates" "$RETIRED_TEMPLATE_INVENTORY" \
     "names a retired page-templates/ entity template" "${TEMPLATE_ALLOWLIST[@]}"
+sweep_denylist "context-files" "$RETIRED_CONTEXT_FILES" \
+    "carries a retired workspace context-file claim" "${CONTEXT_FILES_ALLOWLIST[@]}"
 
 # --- Rider-presence assertion (work/epic-unforked-plugin-skill-dispatch/
 # children/feature-move-to-brief-behaviors, D-004) ---

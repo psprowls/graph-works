@@ -43,7 +43,7 @@ You integrate a new source (spec, PR, article, ticket, transcript) into the `<wo
 - Or a work item's canonical path (`work/<item>`, with or without `okf/` and `.md`), which enters [Work-item mode](#work-item-mode).
 - The current state of `<workspace>/okf/` (especially `index.md`)
 - The repo's code (for contradiction checks)
-- The bundle's `AGENTS.md` schema (`okf/AGENTS.md`) and `.gw/schema/Source.schema.json`
+- The workspace's `AGENTS.md` (and `.gw/conventions/frontmatter.md`) and `.gw/schema/Source.schema.json`
 
 ## Source kinds
 
@@ -201,7 +201,7 @@ Merge mode (page exists, per the brief's `merge_mode: true`): append a dated `##
 For each code entity (package, app, dependency) the source touches, add a root-absolute markdown link — `[<name>](/code-graph/<repo>/entities/<kind-folder>/<name>.md)` — under the source summary's `## Touches` section. Entity pages are scanner-owned — **do not edit them**. The scanner regenerates each entity's reciprocal reference from these forward-links on the next `/gw:scan`. Set the source page's `entity_uri:` frontmatter to the primary/canonical entity's URI from `entity_match.uri` in the brief (or `null` if none).
 
 ### 6. Update explanation / reference / dependency pages
-For each cross-cutting idea the source mentions: update the relevant `docs/explanations/` page's claims (why-shaped syntheses and reusable patterns both live there) or the relevant `docs/reference/` page's facts (what-is-true-of-a-thing), add a citation, or create a stub page in the appropriate Diátaxis lane — see `okf/AGENTS.md`'s lane table for the full set (`docs/explanations/`, `docs/reference/`, `docs/how-tos/`, `docs/tutorials/`). Dependency pages are graph-derived at `code-graph/<repo>/entities/dependencies/<ecosystem>/*` and are scanner-owned — never hand-edited.
+For each cross-cutting idea the source mentions: update the relevant `docs/explanations/` page's claims (why-shaped syntheses and reusable patterns both live there) or the relevant `docs/reference/` page's facts (what-is-true-of-a-thing), add a citation, or create a stub page in the appropriate Diátaxis lane — see `.gw/conventions/bundle.md`'s lane table for the full set (`docs/explanations/`, `docs/reference/`, `docs/how-tos/`, `docs/tutorials/`). Dependency pages are graph-derived at `code-graph/<repo>/entities/dependencies/<ecosystem>/*` and are scanner-owned — never hand-edited.
 
 Every ADR, Explanation, Reference or HowTo page you create or update carries `about:`
 (the scanner URIs of the entities step 5 linked that the page is about — copy each
@@ -255,7 +255,7 @@ created, and the drain ledger (landed / dropped / pending counts).
 - The source may be any filesystem path — there is no staging layer it must live inside
 - Source file contents are never edited — the ingestor copies the material to `<workspace>/okf/sources/references/`, leaving the original untouched (a `work-item` Source copies nothing; it cites the tree's artifacts in place)
 - If a summary page exists, enters **merge mode** (appends a re-ingest section)
-- **Links are root-absolute markdown links, not wikilinks.** `okf_io.LinkGraph` parses markdown links (`[text](/path.md)`) and cannot see a `[[wikilink]]` at all — see `okf/AGENTS.md`'s iron rule 2.
+- **Links are root-absolute markdown links, not wikilinks.** `okf_io.LinkGraph` parses markdown links (`[text](/path.md)`) and cannot see a `[[wikilink]]` at all — see the workspace `AGENTS.md`'s iron rule 2.
 - **In-repo docs are also read-only.** The doc lives in the repo and the LLM never edits it through this skill — the canonical version stays where it is.
 - **Code is the source of truth.** Vault↔code contradictions get flagged; vault gets updated, not code.
 - **Discuss before writing.**

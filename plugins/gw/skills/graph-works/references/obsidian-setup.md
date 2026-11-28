@@ -9,7 +9,7 @@ Recommended Obsidian configuration for a Code Wiki. None of this is strictly req
 1. Obsidian → "Open folder as vault" → pick `<workspace>/okf/`, e.g. `<repo>/.works/okf/`. The Obsidian sidebar will show `work/`, `code-graph/`, `sources/`, etc. Naming the repo's workspace dir something distinctive makes it obvious which repo the vault belongs to when several are open.
 2. The repo root sits one level up — your repo-level `CLAUDE.md`, source code, and build artifacts stay outside Obsidian's view.
 
-**Note on CLAUDE.md files:** there are typically three relevant files when working from a graph-works workspace: the repo's root `CLAUDE.md` (build/style conventions), `<workspace>/CLAUDE.md` (workspace-level schema, owned by `gw`), and `<workspace>/okf/CLAUDE.md` (wiki schema, owned by this plugin). Claude Code loads all three by walking the tree; they describe different layers and don't conflict.
+**Note on CLAUDE.md files:** there are typically two relevant layers when working from a graph-works workspace: the repo's root `CLAUDE.md` (build/style conventions) and `<workspace>/AGENTS.md` (workspace and wiki conventions, rendered by `gw bootstrap`, which also writes `<workspace>/CLAUDE.md` as its one-line `@AGENTS.md` pointer). Claude Code loads both by walking the tree; they describe different layers and don't conflict.
 
 ## Settings → Files and Links
 

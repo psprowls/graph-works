@@ -102,7 +102,7 @@ from okf_io import parse as parse_document
 from gw_wiki.agent_substrate.agent_tools import strip_code_fence
 from gw_wiki.agent_substrate.roles import make_llm
 from gw_wiki.ingest.entity_match import entity_matcher
-from gw_wiki.ingest.prompts.ingestor import build_ingestor_system
+from gw_wiki.ingest.prompts.ingestor import CLASSIFIER_EXCLUDED_KINDS, build_ingestor_system
 from gw_wiki.ingest.suggest_pages import apply_suggestions, merge_apply_status, plan_suggestions
 from gw_wiki.prompts import render_project_context
 
@@ -184,7 +184,9 @@ def validated_source_kind(frontmatter: Mapping[str, Any], *, hint: str, kinds: S
     could disagree with it.
     """
     proposed = str(frontmatter.get("source_kind") or "").strip().lower()
-    return proposed if proposed in kinds else hint
+    if proposed in kinds and proposed not in CLASSIFIER_EXCLUDED_KINDS:
+        return proposed
+    return hint
 
 
 def state_gate_adapter(config: Config) -> StateGate:

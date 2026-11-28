@@ -30,6 +30,7 @@ from okf_io import Bundle
 from work_tracker_okf import decisions as _decisions
 from work_tracker_okf.hierarchy import decision_owner
 from work_tracker_okf.items import IGNORE, WorkItem, item_index, load_items, unreadable_detail
+from work_tracker_okf.paths import parse_item_path
 from work_tracker_okf.projection import rollup, select_resume
 from work_tracker_okf.vocabulary import SPEC_SOURCE_ID, TERMINAL_STATUSES
 
@@ -93,41 +94,43 @@ def _ingested_origins(bundle: Bundle) -> frozenset[str]:
 
 
 def oracle_ingest_queue(layout: WorkspaceLayout) -> IngestQueueReport:
-    """Terminal items whose `design` source is not yet recorded as ingested.
-    Never writes, and never reads the clock.
+    """Top-level terminal items whose tree is not yet recorded as ingested.
 
-    **Derived, never stored.** There is no frontmatter field, no migration and
-    no second source of truth that can drift from `sources[]`. The predicate is
-    exactly: terminal `work_status`, a `sources[]` entry with
-    `id: design`, and no `Source` page whose (normalized) `origin` identifies
-    that artifact.
-
-    **Band 3 by necessity.** It needs the item's `sources[]`
-    (`work-tracker-okf`) and the set of `Source` pages with their `origin`
-    (`doc-wiki-okf`, which owns `normalize_origin`). Band-2 packages may not
-    couple sideways, so the composition of two band-2 lanes belongs here --
-    the same reason `gw_work.archive.commands` holds the work-item and
-    wiki archive halves together.
-
-    Read-only for the same reason `run_next` is: a queue that mutates while you
-    look at it cannot be polled safely.
+    The full-load form of `run_ingest_queue`'s predicate, written without
+    `ingest_brief.refusal_for`: a root has no ancestors; a descendant is any
+    item whose path extends the root's.
     """
     bundle = load_workspace_bundle(layout, ignore=IGNORE)
     ingested = _ingested_origins(bundle)
+    items = load_items(bundle)
     pending: list[PendingIngest] = []
-    for item in load_items(bundle):
-        if item.work_status not in TERMINAL_STATUSES:
+    for item in items:
+        location = parse_item_path(item.path)
+        if item.work_status not in TERMINAL_STATUSES or location is None or location.ancestor_paths:
             continue
+        descendants = [other for other in items if other.path.startswith(f"{item.path}/")]
+        if item.work_status != "resolved" and not any(other.work_status == "resolved" for other in descendants):
+            continue
+        origin = normalize_origin(str(layout.bundle_dir / item.path), layout.bundle_dir)
         resource = next(
             (source.resource for source in item.sources if source.id == SPEC_SOURCE_ID and source.resource),
             None,
         )
-        if resource is None:
+        design = None
+        if resource is not None:
+            design = normalize_origin(str(layout.bundle_dir / resource.lstrip("/")), layout.bundle_dir)
+        if origin in ingested or design in ingested:
             continue
-        origin = normalize_origin(str(layout.bundle_dir / resource.lstrip("/")), layout.bundle_dir)
-        if origin in ingested:
-            continue
-        pending.append(PendingIngest(path=item.path, work_status=item.work_status, resource=resource, origin=origin))
+        is_open = any(other.work_status not in TERMINAL_STATUSES for other in descendants)
+        pending.append(
+            PendingIngest(
+                path=item.path,
+                work_status=item.work_status,
+                resource=f"/{item.path}.md",
+                origin=origin,
+                refusal="descendants-open" if is_open else None,
+            )
+        )
     return IngestQueueReport(pending=tuple(sorted(pending, key=lambda entry: entry.path)))
 
 

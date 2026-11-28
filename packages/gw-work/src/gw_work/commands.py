@@ -54,7 +54,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, Protocol
+from typing import Literal
 
 from code_wiki_okf.config import Config
 from doc_wiki_okf.sources import SOURCE_TYPE, normalize_origin
@@ -163,6 +163,12 @@ from work_tracker_okf.workflow import Blocker, RouteResult, RouteState, Transiti
 from gw_work import carried as _carried
 from gw_work.artifact_bodies import session_bodies
 from gw_work.carried import CarriedContext, SlotInput
+from gw_work.ingest_brief import (
+    SourceRow,
+    has_resolved_descendant,
+    refusal_for,
+    source_origins,
+)
 from gw_work.path_report import PathReport, StageArtifactReport, artifact_reports, path_report
 
 
@@ -513,12 +519,19 @@ def run_touch_active_work(layout: WorkspaceLayout, path: str, *, today: date) ->
 
 @dataclass(frozen=True, slots=True)
 class PendingIngest:
-    """One terminal item whose design spec has no ingested `Source` page."""
+    """One top-level terminal item whose tree has no ingested `Source` page.
+
+    `resource` is the root's page (`/work/x.md`), `origin` its normalized item
+    path (archive segments stripped). `refusal` is `descendants-open` when a
+    hand edit left a descendant non-terminal, so the root stays visible rather
+    than silently stuck; otherwise `None`.
+    """
 
     path: str
     work_status: str
     resource: str
     origin: str
+    refusal: Literal["descendants-open"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -528,20 +541,7 @@ class IngestQueueReport:
     pending: tuple[PendingIngest, ...]
 
 
-class _SourceRow(Protocol):
-    """Frontmatter fields consumed from the read session's member rows."""
-
-    @property
-    def kind(self) -> str: ...
-
-    @property
-    def type(self) -> str | None: ...
-
-    @property
-    def fm(self) -> Mapping[str, object] | None: ...
-
-
-def _ingested_origins(rows: Iterable[_SourceRow], bundle_dir: Path) -> frozenset[str]:
+def _ingested_origins(rows: Iterable[SourceRow], bundle_dir: Path) -> frozenset[str]:
     """Every normalized `origin` some `Source` row already carries.
 
     A `Source` page with **no** `origin` contributes nothing. It is not evidence
@@ -552,32 +552,36 @@ def _ingested_origins(rows: Iterable[_SourceRow], bundle_dir: Path) -> frozenset
     one "already done, skip", while an under-report silently loses a design
     spec.
     """
-    origins: set[str] = set()
-    for row in rows:
-        if row.kind != "concept" or row.type != SOURCE_TYPE or row.fm is None:
-            continue
-        stored = row.fm.get("origin")
-        if isinstance(stored, str) and stored:
-            origins.add(normalize_origin(stored, bundle_dir))
-    return frozenset(origins)
+    return frozenset(source_origins(rows, bundle_dir))
 
 
 def run_ingest_queue(layout: WorkspaceLayout) -> IngestQueueReport:
-    """Terminal items whose `design` source is not yet recorded as ingested.
+    """Top-level terminal items whose tree is not yet recorded as ingested.
     Never writes, and never reads the clock.
 
     **Derived, never stored.** There is no frontmatter field, no migration and
-    no second source of truth that can drift from `sources[]`. The predicate is
-    exactly: terminal `work_status`, a `sources[]` entry with
-    `id: design`, and no `Source` page whose (normalized) `origin` identifies
-    that artifact.
+    no second source of truth that can drift. The predicate is exactly: the
+    item has no parent; it is `resolved`, or `wontfix`/`superseded` with some
+    `resolved` descendant (archived trees included); and no `Source` page's
+    normalized `origin` equals the item's normalized canonical path or -- the
+    legacy case, from when each design spec was ingested on its own -- its
+    `design` source's normalized file path. Children never appear: their
+    ingest is their root's. The eligibility half is `ingest_brief.refusal_for`,
+    so the queue and the brief cannot disagree; a root the brief refuses as
+    `descendants-open` is still listed, carrying that refusal.
 
-    **Band 3 by necessity.** It needs the item's `sources[]`
-    (`work-tracker-okf`) and the set of `Source` pages with their `origin`
-    (`doc-wiki-okf`, which owns `normalize_origin`). Band-2 packages may not
-    couple sideways, so the composition of two band-2 lanes belongs here --
-    the same reason `gw_work.archive.commands` holds the work-item and
-    wiki archive halves together.
+    A `Source` with no `origin` clears nothing, so the queue over-reports
+    rather than under-reports (see `_ingested_origins`). A root whose own
+    design was ingested under the old scheme counts as done even when its
+    children's artifacts were never read as a tree; a manual
+    `/gw:ingest <work-path>` remains available for it.
+
+    **Band 3 by necessity.** It needs the work snapshot (`work-tracker-okf`)
+    and the set of `Source` pages with their `origin` (`doc-wiki-okf`, which
+    owns `normalize_origin`). Band-2 packages may not couple sideways, so the
+    composition of two band-2 lanes belongs here -- the same reason
+    `gw_work.archive.commands` holds the work-item and wiki archive halves
+    together.
 
     Read-only for the same reason `run_next` is: a queue that mutates while you
     look at it cannot be polled safely.
@@ -591,17 +595,34 @@ def run_ingest_queue(layout: WorkspaceLayout) -> IngestQueueReport:
     for item in items:
         if item.work_status not in TERMINAL_STATUSES:
             continue
-        resource = next(
-            (source.resource for source in item.sources if source.id == SPEC_SOURCE_ID and source.resource),
-            None,
+        refusal, _detail, _open = refusal_for(items, item.path)
+        if refusal is not None and refusal != "descendants-open":
+            continue
+        queued_refusal: Literal["descendants-open"] | None = None if refusal is None else "descendants-open"
+        if item.work_status != "resolved" and not has_resolved_descendant(items, item.path):
+            continue
+        origin = normalize_origin(str(layout.bundle_dir / item.path), layout.bundle_dir)
+        if origin in ingested or _design_origin(item, layout.bundle_dir) in ingested:
+            continue
+        pending.append(
+            PendingIngest(
+                path=item.path,
+                work_status=item.work_status,
+                resource=f"/{item.path}.md",
+                origin=origin,
+                refusal=queued_refusal,
+            )
         )
-        if resource is None:
-            continue
-        origin = normalize_origin(str(layout.bundle_dir / resource.lstrip("/")), layout.bundle_dir)
-        if origin in ingested:
-            continue
-        pending.append(PendingIngest(path=item.path, work_status=item.work_status, resource=resource, origin=origin))
     return IngestQueueReport(pending=tuple(sorted(pending, key=lambda entry: entry.path)))
+
+
+def _design_origin(item: WorkItem, bundle_dir: Path) -> str | None:
+    """The normalized path of *item*'s `design` source, or `None` without one."""
+    resource = next(
+        (source.resource for source in item.sources if source.id == SPEC_SOURCE_ID and source.resource),
+        None,
+    )
+    return None if resource is None else normalize_origin(str(bundle_dir / resource.lstrip("/")), bundle_dir)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2137,4 +2158,5 @@ __all__ = [
     "run_work_board",
     "run_work_list",
     "run_work_queue",
+    "source_origins",
 ]

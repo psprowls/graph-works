@@ -49,6 +49,10 @@ from gw_wiki.prompts._fragments.iron_rules import IRON_RULES
 from gw_wiki.prompts._fragments.page_categories import render_page_categories
 from gw_wiki.prompts._fragments.style_rules import STYLE_RULES
 
+#: Kinds the classifier is never offered and never accepts from a model. A work
+#: item is filed by `gw work` from its own tree, never classified from a document.
+CLASSIFIER_EXCLUDED_KINDS: frozenset[str] = frozenset({"work-item"})
+
 _ROLE_INTRO = (
     "You are a code wiki ingestor. Read one source document and write the Source\n"
     "page that records it in the wiki.\n\n"
@@ -74,7 +78,7 @@ def _source_landing(kinds: Sequence[str]) -> str:
         "Emit a `description` field: one line, what this material is. Emit a "
         "`source_kind` field from this closed enum, classified from the document's "
         "content:\n\n"
-        + "\n".join(f"- `{kind}`" for kind in kinds)
+        + "\n".join(f"- `{kind}`" for kind in kinds if kind not in CLASSIFIER_EXCLUDED_KINDS)
         + f"\n\nOmit the field when the material has no clear genre. An omitted "
         "value, or one outside the enum, is discarded and the caller's own hint "
         f"decides -- which defaults to `{DEFAULT_SOURCE_KIND}`. `source_kind` is "

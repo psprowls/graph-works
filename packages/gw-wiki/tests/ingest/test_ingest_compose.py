@@ -261,3 +261,23 @@ def test_an_unattended_ingest_may_not_drop_as_superseded_or_duplicate():
         ledger, note = carried_drain({"drain": [{"claim": 1, "dropped": reason}]}, body=_BODY)
         assert ledger is None
         assert note and note.startswith("ingestor drain ledger dropped:") and repr(reason) in note
+
+
+def test_classifier_never_returns_work_item():
+    """`work-item` is filed by `gw work`, never classified from a document: a
+    model that names it is discarded, and the caller's hint stands."""
+    assert "work-item" in _KINDS
+    assert validated_source_kind({"source_kind": "work-item"}, hint="doc", kinds=_KINDS) == "doc"
+    assert validated_source_kind({"source_kind": " Work-Item "}, hint="article", kinds=_KINDS) == "article"
+
+
+def test_classifier_prompt_does_not_offer_work_item(tmp_path):
+    from gw_kernel.workspace.layout import layout_for
+    from gw_wiki.ingest.prompts.ingestor import build_ingestor_system
+    from ingest_helpers import declarations
+    from suggest_fixtures import make_bundle
+
+    schema_set, _ = declarations(make_bundle(tmp_path))
+    text = build_ingestor_system(layout=layout_for(tmp_path / ".works"), kinds=_KINDS, schema_set=schema_set)
+    assert "`code-review`" in text
+    assert "`work-item`" not in text

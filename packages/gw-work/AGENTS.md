@@ -13,6 +13,7 @@ Application slice over resolved kernel primitives. May import the declared `gw_p
 - `commands`: work filing, routing, display reads, lint, indexes, decision ledgers and path mutations.
 - `place`: `run_place`, item and repository resolution for `gw work place` over the gw-pipeline engine.
 - `carried`, `epic_brief`: inherited epic guidance.
+- `ingest_brief`: the read-only whole-item ingest brief (`run_ingest_brief`) and the eligibility decision (`refusal_for`) the ingest queue in `commands` shares; composes `work_tracker_okf.manifest` with `doc_wiki_okf.sources`.
 - `reconcile`, `obligations`: artifact and obligation operations.
 - `path_report`, `affecting`, `ahead_behind`, `artifact_bodies`: path, target and body projections.
 - `transactions`: delegation to pipeline transaction APIs; preserve monkeypatch seams.

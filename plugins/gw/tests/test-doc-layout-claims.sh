@@ -538,6 +538,68 @@ assert_not_matches "skills/workflow/SKILL.md" "archives the source and repoints"
 assert_contains "skills/workflow/SKILL.md" "drain sweep" \
     "workflow says drained sources are archived by the sweep"
 
+# --- Whole-work-item ingest ---------------------------------------------------
+# work/feature-ingest-whole-work-item: /gw:ingest <work-path> reads the
+# `gw work ingest-brief` payload, synthesizes one `work-item` Source for the
+# whole tree, and files deferred work as proposals, never as work items.
+assert_contains "skills/ingest/SKILL.md" "## Work-item mode" \
+    "ingest documents its work-item mode"
+assert_contains "skills/ingest/SKILL.md" "gw work ingest-brief" \
+    "ingest's work-item mode reads gw work ingest-brief"
+assert_contains "skills/ingest/SKILL.md" "Drift between intent and result" \
+    "ingest's work-item synthesis names its five headings"
+for doc in "skills/ingest/SKILL.md" "skills/graph-works/references/page-formats.md" \
+    "skills/graph-works/references/wiki-schema.md" "skills/graph-works/references/ingest-workflow.md"; do
+    assert_contains "$doc" "work-item" "$doc lists the work-item source_kind"
+    assert_not_matches "$doc" 'transcript \| code-review( *$|[^ ])|`transcript`, `code-review`\.|\*\*transcript\*\*, \*\*code-review\*\*\.' \
+        "$doc's source_kind enum copy does not end at code-review"
+done
+assert_contains "skills/graph-works/references/ingest-workflow.md" "eight values" \
+    "ingest-workflow counts eight source_kind values"
+work_item_section="$(awk '/^## Work-item mode$/ { inside = 1; print; next } inside && /^## / { inside = 0 } inside' \
+    "$PLUGIN_ROOT/skills/ingest/SKILL.md")"
+if [[ -z "$work_item_section" ]]; then
+    fail "ingest's work-item section never runs gw work file"
+    echo "      skills/ingest/SKILL.md has no '## Work-item mode' section"
+elif grep -Fq -- 'gw work file --kind' <<<"$work_item_section"; then
+    fail "ingest's work-item section never runs gw work file"
+    grep -Fn -- 'gw work file --kind' <<<"$work_item_section" | sed 's/^/      /'
+else
+    pass "ingest's work-item section never runs gw work file"
+fi
+if grep -Fq -- 'gw wiki proposal file --type' <<<"$work_item_section"; then
+    pass "ingest's work-item section files deferred work through gw wiki proposal file"
+else
+    fail "ingest's work-item section files deferred work through gw wiki proposal file"
+fi
+# Terminal handling ingests the whole tree once, at its root: a child defers,
+# a resolved root dispatches /gw:ingest on its canonical path, and the old
+# design-source-only ingest is gone (from the skill and its editing guide).
+assert_contains "skills/workflow/SKILL.md" "ingest deferred to" \
+    "workflow's Terminal handling defers a child's ingest to its root"
+assert_contains "skills/workflow/SKILL.md" "/gw:ingest <work-path>" \
+    "workflow's Terminal handling ingests a resolved root by its work path"
+assert_contains "skills/workflow/SKILL.md" "gw work ingest-queue" \
+    "workflow's Terminal handling points a discarded root with resolved descendants at the queue"
+assert_contains "skills/workflow/SKILL.md" "no ingest for a discarded item" \
+    "workflow's Terminal handling skips ingest for a discarded root"
+for doc in "skills/workflow/SKILL.md" "skills/workflow/references/editing-work-items.md"; do
+    assert_not_matches "$doc" "Ingest accepts design sources only|Ingest the design|ingest the design" \
+        "$doc no longer ingests the design source alone"
+done
+assert_contains "skills/workflow/references/editing-work-items.md" "ingest deferred to" \
+    "the editing guide mirrors terminal handling's root-deferred ingest"
+# Terminal handling also runs on a re-run against an already-finished root, so
+# it checks the ingest queue first and skips a tree that is already ingested.
+assert_contains "skills/workflow/SKILL.md" "already ingested (" \
+    "workflow's Terminal handling skips a root that is already ingested"
+assert_contains "skills/workflow/references/editing-work-items.md" "a manual \`/gw:ingest <work-path>\` is available" \
+    "the editing guide mirrors the manual-ingest hint for a discarded root"
+# An archive-free item path that names nothing stops rather than falling into
+# the single-file flow (the brief resolves archived items itself).
+assert_contains "skills/ingest/SKILL.md" "never fall through to the single-file flow" \
+    "ingest's W1 stops on an unknown item-shaped path"
+
 # Findings are a workflow obligation shared by stock and gw-owned stages.
 assert_contains "skills/workflow/references/brief-riders.md" \
     "An exit-advance refusal is an escalation to the human or coordinator" \

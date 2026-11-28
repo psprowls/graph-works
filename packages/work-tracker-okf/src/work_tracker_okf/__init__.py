@@ -30,6 +30,7 @@ bare names.
 The layout and writer surface follows the same rule:
 
     paths -> {filing, sources, results, mutation, reparent, archive, decisions, checkpoints, obligations}
+    {items, paths, snapshot} -> manifest
     decisions, checkpoints -> holds
 
     from work_tracker_okf.paths import artifact_ref, item_page
@@ -70,6 +71,7 @@ __version__ = "0.7.0"
 
 from work_tracker_okf.init import BundleInstall, InitError, install_bundle, plan_install
 from work_tracker_okf.items import ARCHIVE_DIR, ARCHIVE_IGNORE, IGNORE, WORK_DIR, WorkItem, load_items
+from work_tracker_okf.manifest import ManifestArtifact, ManifestNode, item_manifest
 from work_tracker_okf.resources import SEED_RELATIVE_PATHS, seed_files
 from work_tracker_okf.snapshot import WorkSnapshot, as_snapshot
 
@@ -81,11 +83,14 @@ __all__ = [
     "WORK_DIR",
     "BundleInstall",
     "InitError",
+    "ManifestArtifact",
+    "ManifestNode",
     "WorkItem",
     "WorkSnapshot",
     "__version__",
     "as_snapshot",
     "install_bundle",
+    "item_manifest",
     "load_items",
     "plan_install",
     "seed_files",

@@ -275,7 +275,7 @@ def _artifact_layer(
             raise WorkspaceError(f"{where}: must be a mapping")
         if "source" in entry:
             raise WorkspaceError(
-                f"{where}.source: not settable; gw:ingest, the workflow skill's terminal handling and "
+                f"{where}.source: not settable; gw work ingest-queue's legacy design-origin match and "
                 f"missing_design_source read the source id, so it stays {packaged[stage].source!r}"
             )
         unknown = sorted(str(key) for key in entry if key not in _ARTIFACT_KEYS)

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "cli": "gw-cli",
-  "version": "0.3.12",
+  "version": "0.5.0",
   "commands": [
     {
       "name": "gw agent-config",
@@ -3166,6 +3166,7 @@
         "dispatch",
         "file",
         "gate",
+        "ingest-brief",
         "ingest-queue",
         "integrate",
         "lint",
@@ -5044,9 +5045,54 @@
       ]
     },
     {
+      "name": "gw work ingest-brief",
+      "help": "Brief one whole-item ingest: a top-level terminal item and every descendant. Never writes.\n\nLists each item's authored artifacts, the Source `origin` (the root's\ncanonical path), any Source already carrying it (merge mode) and word\ncounts. A child, a non-terminal root, a root with open descendants or a\ndiscarded root with nothing resolved is refused as data: the refusal is\nprinted and the command still exits 0.",
+      "short_help": "Brief one whole-item ingest: a top-level terminal item and every descendant.",
+      "usage": [
+        "[OPTIONS]",
+        "{path}"
+      ],
+      "arguments": [
+        {
+          "name": "path",
+          "required": true,
+          "nargs": 1
+        }
+      ],
+      "options": [
+        {
+          "name": "workspace",
+          "opts": [
+            "--workspace"
+          ],
+          "secondary_opts": [],
+          "help": "Workspace path.",
+          "required": false,
+          "default": "",
+          "is_flag": false
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit the brief as JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
+      "commands": [],
+      "path": [
+        "work",
+        "ingest-brief"
+      ]
+    },
+    {
       "name": "gw work ingest-queue",
-      "help": "List terminal work items whose design spec has not been ingested.\n\nDerived from `sources[]` and the ingested `Source` pages' `origin` \u2014 never\nstored, and never written. Drain it with `/gw:ingest <resource>`;\nthe ingest itself is what clears an entry.",
-      "short_help": "List terminal work items whose design spec has not been ingested.",
+      "help": "List top-level terminal work items whose tree has not been ingested.\n\nDerived from the work items and the ingested `Source` pages' `origin` \u2014\nnever stored, and never written. Drain it with `/gw:ingest <path>`;\nthe ingest itself is what clears an entry.",
+      "short_help": "List top-level terminal work items whose tree has not been ingested.",
       "usage": [
         "[OPTIONS]"
       ],

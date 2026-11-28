@@ -420,13 +420,22 @@ def test_source_kinds_raises_naming_the_root_when_the_enum_is_absent(tmp_path: P
         source_kinds(load_schemas(str(declarations)))
 
 
-def test_seed_source_kinds_is_the_shipped_seven() -> None:
+def test_seed_source_kinds_is_the_shipped_eight() -> None:
     """It reads the seed file rather than restating it, so this assertion and
-    `test_seed_schemas.test_source_kind_is_a_closed_vocabulary_of_seven` cannot
+    `test_seed_schemas.test_source_kind_is_a_closed_vocabulary` cannot
     drift apart -- there is one authored list behind both."""
     from doc_wiki_okf.sources import seed_source_kinds
 
-    assert seed_source_kinds() == ("spec", "article", "ticket", "skill", "doc", "transcript", "code-review")
+    assert seed_source_kinds() == (
+        "spec",
+        "article",
+        "ticket",
+        "skill",
+        "doc",
+        "transcript",
+        "code-review",
+        "work-item",
+    )
 
 
 _SOURCE_PAGE = """---

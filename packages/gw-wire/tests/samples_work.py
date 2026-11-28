@@ -29,6 +29,7 @@ from gw_work.affecting import AffectingRow, WorkAffecting
 from gw_work.ahead_behind import AheadBehindRow
 from gw_work.carried import CarriedContext, FilledSlot, SlotFill
 from gw_work.commands import BoardRow, DispatchExplanation, ItemRead, ItemSource
+from gw_work.ingest_brief import IngestBrief
 from gw_work.migrate_placement import (
     MigrationBlocker,
     MigrationOrphan,
@@ -39,7 +40,9 @@ from gw_work.migrate_placement import (
 )
 from gw_work.obligations import ObligationRecord
 from gw_work.reconcile import CitedDecision, CommitRef, LandedSibling, ReconcileContext
+from work_tracker_okf.manifest import ManifestArtifact, ManifestNode
 from work_tracker_okf.obligations import Obligation, ObligationPlan
+from work_tracker_okf.paths import ArtifactRef
 from work_tracker_okf.workflow import Blocker
 
 BUNDLE = Path("/ws/okf")
@@ -536,6 +539,45 @@ MIGRATION_RESULT = MigrationResult(
     ),
 )
 
+
+def _ingest_brief(*, existing_source: str | None) -> IngestBrief:
+    child = ManifestNode(
+        path="work/epic-a/children/bug-b",
+        page="work/epic-a/children/bug-b.md",
+        type="Bug",
+        title="B",
+        work_status="resolved",
+        phase=None,
+        archived=False,
+        artifacts=(),
+        children=(),
+    )
+    design = ArtifactRef(rel="work/epic-a/references/01-design.md", source_id="design")
+    root = ManifestNode(
+        path="work/epic-a",
+        page="work/epic-a.md",
+        type="Epic",
+        title="A",
+        work_status="resolved",
+        phase="done",
+        archived=False,
+        artifacts=(ManifestArtifact(source_id="design", ref=design),),
+        children=(child,),
+    )
+    return IngestBrief(
+        requested="okf/work/epic-a.md",
+        path="work/epic-a",
+        root="work/epic-a",
+        refusal=None,
+        detail=None,
+        manifest=root,
+        origin="work/epic-a",
+        existing_source=existing_source,
+        suggested_summary_path="sources/2026-08-epic-a.md",
+        word_counts=MappingProxyType({"work/epic-a.md": 10, "work/epic-a/references/01-design.md": 300}),
+    )
+
+
 WORK: dict[str, tuple[Callable[[], object], ...]] = {
     "work.migrate_placement_payload": (
         lambda: work.migrate_placement_payload(MIGRATION_PLAN),
@@ -901,9 +943,39 @@ WORK: dict[str, tuple[Callable[[], object], ...]] = {
             ns(path="work/a", phase=None, pointer_path=None, refusal="inactive-phase", detail="why")
         ),
     ),
+    "work.ingest_brief_payload": (
+        lambda: work.ingest_brief_payload(_ingest_brief(existing_source="sources/2026-08-epic-a.md")),
+        lambda: work.ingest_brief_payload(_ingest_brief(existing_source=None)),
+        lambda: work.ingest_brief_payload(
+            IngestBrief(
+                requested="work/epic-a",
+                path="work/epic-a",
+                root="work/epic-a",
+                refusal="descendants-open",
+                detail="non-terminal descendants: work/epic-a/children/bug-b",
+                manifest=None,
+                origin=None,
+                existing_source=None,
+                suggested_summary_path=None,
+                word_counts=MappingProxyType({}),
+                open_paths=("work/epic-a/children/bug-b",),
+            )
+        ),
+    ),
     "work.ingest_queue_payload": (
         lambda: work.ingest_queue_payload(
-            ns(pending=(ns(path="work/a", work_status="resolved", resource="/work/a/r.md", origin="design"),))
+            ns(
+                pending=(
+                    ns(path="work/a", work_status="resolved", resource="/work/a.md", origin="work/a", refusal=None),
+                    ns(
+                        path="work/b",
+                        work_status="resolved",
+                        resource="/work/b.md",
+                        origin="work/b",
+                        refusal="descendants-open",
+                    ),
+                )
+            )
         ),
     ),
     "work.lint_payload": (lambda: work.lint_payload(ns(ok=False, findings=(FINDING,))),),

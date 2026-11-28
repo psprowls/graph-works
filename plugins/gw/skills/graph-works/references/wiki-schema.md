@@ -286,8 +286,8 @@ on every other lane.
 type: Source
 title: "Auth Migration Spec"
 description: Spec for moving from session tokens to JWTs; addresses compliance flags.
-source_kind: spec              # spec | article | ticket | skill | doc | transcript | code-review
-source_path: sources/references/2026-04-auth-migration-spec.md   # the copy: sources/references/<YYYY-MM>-<slug>.<ext>, always
+source_kind: spec              # spec | article | ticket | skill | doc | transcript | code-review | work-item
+source_path: sources/references/2026-04-auth-migration-spec.md   # the copy: sources/references/<YYYY-MM>-<slug>.<ext>; a work-item Source names the root item's page instead
 origin: /abs/path/to/auth-migration.md   # where the material was read from; never edited
 source_date: 2026-04-01
 ingested: 2026-04-20

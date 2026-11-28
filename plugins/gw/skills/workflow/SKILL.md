@@ -412,16 +412,10 @@ reported a terminal-status / `phase=done` blocker (step 1). This is post-pipelin
 cleanup, not a pipeline stage — run it inline (it does not get its own fresh
 context window).
 
-1. **Ingest the design (resolved only).** If `work_status` is `resolved`, read
-   `<workspace>/okf/<work-path>.md` and find the `sources[]` entry with
-   `id: design`. If its root-absolute `resource` resolves beneath the OKF
-   bundle, dispatch the ingest skill (`gw:ingest`) on that artifact inline; the ingestor runs its own
-   confirmation dialog and, on success, repoints the pointer. The ingested Source
-   stays under `sources/` until its key claims drain, and then the drain sweep
-   (`gw wiki archive` with no target) archives it. Skip the ingest (announce "no design to ingest") when `work_status` is
-   `wontfix`/`superseded`, when no `design` source exists, or when the resource is already gone
-   (already ingested). Ingest accepts design sources only — never hand it a
-   plan artifact.
+1. **Ingest the whole tree, once, at its root.** A work item's tree is ingested as one Source by `/gw:ingest <work-path>` on its top-level item, so what to do depends on where the item sits and how it ended:
+   - **The item has a parent** (its canonical path contains a `/children/` segment): announce "ingest deferred to `<root path>`", where `<root path>` is the canonical path up to the first `/children/`, and do nothing else. This holds for any terminal status; the root's own terminal handling, or `gw work ingest-queue` if the root is resolved some other way, picks the tree up.
+   - **The item is top-level and `resolved`**: first check whether the tree is already ingested, because Terminal handling also runs when `gw work next` reports an item that finished earlier. Run `gw work ingest-queue --json`; if no `pending` entry has the item's `path`, the tree is already ingested (by a `work-item` Source, or by a legacy Source of the root's design spec, which the queue also counts as done). Announce "already ingested (`<Source>`)", naming the brief's `existing_source` from `gw work ingest-brief <work-path> --json` (or "a legacy design Source" when that is null), and skip the ingest. Otherwise dispatch the ingest skill (`gw:ingest`) inline with the item's canonical path, as `/gw:ingest <work-path>`. The ingestor reads `gw work ingest-brief`, runs its own confirmation dialog, and writes one `work-item` Source for the item and every descendant; a refusal from the brief (for example `descendants-open`) is reported and the ingest skipped. The Source stays under `sources/` until its key claims drain, and then the drain sweep (`gw wiki archive` with no target) archives it.
+   - **The item is top-level and `wontfix` or `superseded`**: announce "no ingest for a discarded item". If `gw work ingest-queue` lists it (at least one descendant resolved), say that a manual `/gw:ingest <work-path>` is available for the resolved part of the tree; do not run it.
 
 2. **Point at archiving; never offer it (any terminal status).** Say that
    `<work-path>` stays in `work/` and can be archived later, from a fresh

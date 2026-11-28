@@ -26,7 +26,7 @@ guard against that.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -38,7 +38,7 @@ from doc_wiki_okf.archive import apply_archive as apply_wiki_archive
 from doc_wiki_okf.archive import plan_archive as plan_wiki_archive
 from doc_wiki_okf.archive import wiki_lanes
 from doc_wiki_okf.resources import seeded_schema_set
-from doc_wiki_okf.sources import entry_keys_from
+from doc_wiki_okf.sources import SOURCE_TYPE, entry_keys_from
 from gw_kernel.workspace import provenance
 from gw_kernel.workspace.bundle import load_workspace_bundle
 from gw_kernel.workspace.bundle_lock import commit_pending
@@ -51,7 +51,7 @@ from gw_pipeline.transactions import MutationApplication, apply_mutation
 from okf_ext.bundle import SCHEMA_DIRNAME
 from okf_ext.moves import MovePlan, stranded_warning
 from okf_ext.schemas import SchemaSet, load_schemas
-from okf_io import append_log_entry, load
+from okf_io import Bundle, append_log_entry, load
 from okf_io import parse as parse_document
 from work_tracker_okf.archive import plan_archive
 from work_tracker_okf.items import ARCHIVE_IGNORE, load_items
@@ -107,6 +107,9 @@ class ArchiveRun:
     wiki_commit: CommitOutcome | None = None
     pruned: PruneReport | None = None
     prune_warnings: tuple[str, ...] = ()
+    #: Wiki tokens a sweep held back to the next sweep because their plan
+    #: touched a Source whose `source_path` this archive rebases.
+    deferred: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -126,6 +129,11 @@ def stranded_warnings(run: ArchiveRun) -> tuple[str, ...]:
         warning = stranded_warning(entries)
         if warning is not None:
             warnings.append(f"{label}: {warning}")
+    # `getattr`: interface tests hand this duck-typed runs that predate `deferred`.
+    warnings.extend(
+        f"wiki {token}: deferred to the next sweep; it touches a Source whose source_path this archive rebases"
+        for token in getattr(run, "deferred", ())
+    )
     if run.wiki_commit is not None and run.wiki_commit.status == "failed":
         warnings.append(f"{COMMIT_FAILED_PREFIX}{run.wiki_commit.reason}")
     return tuple(warnings)
@@ -188,6 +196,103 @@ def _plan_with_log_entry(plan: WorkMutationPlan, bundle_root: Path, today: date,
     return replace(plan, writes=tuple(sorted((*others, merged), key=lambda write: write.member)))
 
 
+def _archived_member(path_mapping: Mapping[str, str], member: str) -> str | None:
+    """Where *member* lands under *path_mapping* (extensionless item ids):
+    an item's own page `<id>.md`, or anything beneath its sibling directory
+    `<id>/`. `None` when the archive does not move it."""
+    for source, dest in path_mapping.items():
+        if member == f"{source}.md":
+            return f"{dest}.md"
+        if member.startswith(f"{source}/"):
+            return f"{dest}/{member[len(source) + 1 :]}"
+    return None
+
+
+def _source_rebases(plan: WorkMutationPlan, bundle: Bundle) -> dict[str, str]:
+    """The new `source_path` for every Source page that points at a member
+    this archive moves (`path_mapping`: an item's page or anything under its
+    directory), keyed by the Source's member path.
+
+    Every Source kind is rebased, not only `work-item`: whatever names a
+    member the work archive moves would otherwise dangle. A `work-item`
+    Source names its item's page in place (`work/x.md`), and `okf_ext.moves`
+    rebases only `resource`-shaped keys, so without this the archived item
+    would leave the Source with a `schemas.unresolved-member`. A leading `/`
+    is matched through and kept on the rewritten value. A Source the work
+    archive itself moves is left alone. Reads only.
+    """
+    rebases: dict[str, str] = {}
+    if not plan.path_mapping:
+        return rebases
+    for concept_id in bundle.by_type(SOURCE_TYPE):
+        member = f"{concept_id}.md"
+        if _archived_member(plan.path_mapping, member) is not None:
+            continue
+        value = bundle.concepts[concept_id].fm_data().get("source_path")
+        if not isinstance(value, str):
+            continue
+        slash = "/" if value.startswith("/") else ""
+        dest = _archived_member(plan.path_mapping, value[len(slash) :])
+        if dest is not None:
+            rebases[member] = f"{slash}{dest}"
+    return rebases
+
+
+def _plan_with_source_rebase(plan: WorkMutationPlan, bundle: Bundle, rebases: Mapping[str, str]) -> WorkMutationPlan:
+    """Fold each of *rebases* (`_source_rebases`) into *plan* as a
+    `PlannedWrite`, chaining onto any write reference repair already planned
+    for the same page, so the preview shows it, apply performs it, and the
+    cross-lane overlap guard sees the page as a work-touched member.
+
+    Always edits a fresh parse, never `bundle.concepts[...]` itself: the same
+    bundle snapshot goes on to plan and apply the wiki half.
+    """
+    if not rebases:
+        return plan
+    existing = {write.member: write for write in plan.writes}
+    rebased: dict[str, PlannedWrite] = {}
+    for member, value in rebases.items():
+        prior = existing.get(member)
+        original = bundle.concepts[member[:-3]].serialize()
+        document = parse_document(
+            prior.after.decode("utf-8") if prior is not None else original, path=bundle.root / member
+        )
+        document.set("source_path", value)
+        before_digest = (
+            prior.before_digest if prior is not None else hashlib.sha256(original.encode("utf-8")).hexdigest()
+        )
+        source_member = prior.source_member if prior is not None else None
+        rebased[member] = PlannedWrite(member, before_digest, document.serialize().encode("utf-8"), source_member)
+    others = tuple(write for write in plan.writes if write.member not in rebased)
+    return replace(plan, writes=tuple(sorted((*others, *rebased.values()), key=lambda write: write.member)))
+
+
+def _defer_rebased_sources(
+    wiki_plan: WikiArchivePlan,
+    rebased: Set[str],
+    replan: Callable[[tuple[str, ...]], WikiArchivePlan],
+) -> tuple[WikiArchivePlan, tuple[str, ...]]:
+    """Drop from a sweep's *wiki_plan* every token whose own plan touches a
+    member of *rebased*, re-planning until the two are disjoint.
+
+    A token that moves a rebased Source, or rewrites a link inside one (a
+    proposal or Source the rebased page links to), is held back. Each token's
+    plan is computed alone only when the combined plan overlaps, so the common
+    sweep pays nothing; if no single token explains a combined overlap, every
+    remaining token is held back, so the loop always terminates disjoint.
+    Returns the final plan and the deferred tokens, sorted.
+    """
+    deferred: set[str] = set()
+    while wiki_plan.tokens and _touched_members(wiki_plan.moves) & rebased:
+        # The all-tokens fallback is defensive: it only fires if no single token explains the overlap.
+        offending = {token for token in wiki_plan.tokens if _touched_members(replan((token,)).moves) & rebased} or set(
+            wiki_plan.tokens
+        )
+        deferred |= offending
+        wiki_plan = replan(tuple(token for token in wiki_plan.tokens if token not in offending))
+    return wiki_plan, tuple(sorted(deferred))
+
+
 def run_archive(
     layout: WorkspaceLayout,
     paths: Sequence[str] | str | None = None,
@@ -245,9 +350,24 @@ def run_archive(
     bundle = load_workspace_bundle(layout, ignore=(*ARCHIVE_IGNORE, *WIKI_ARCHIVE_IGNORE))
     plan = plan_archive(bundle, load_items(bundle), paths)
     schema_set = _wiki_schema_set(layout)
-    wiki_plan = plan_wiki_archive(
-        bundle, wiki_slugs, lanes=wiki_lanes(schema_set), entry_keys=entry_keys_from(schema_set)
-    )
+    lanes = wiki_lanes(schema_set)
+    wiki_plan = plan_wiki_archive(bundle, wiki_slugs, lanes=lanes, entry_keys=entry_keys_from(schema_set))
+    # A Source whose `source_path` the work half rebases cannot also be moved or
+    # edited by the wiki half this run: the two plans would overlap on it. A
+    # sweep defers every wiki token whose plan touches such a Source to the
+    # next sweep (reported in `deferred`), by which point the rebased
+    # `source_path` already names the archived item. Targeted wiki tokens are
+    # never dropped: an unavoidable overlap stays a visible `conflict` refusal,
+    # never a silently skipped rebase.
+    rebases = _source_rebases(plan, bundle)
+    deferred: tuple[str, ...] = ()
+    if wiki_slugs is None and rebases:
+        wiki_plan, deferred = _defer_rebased_sources(
+            wiki_plan,
+            rebases.keys(),
+            lambda tokens: plan_wiki_archive(bundle, tokens, lanes=lanes, entry_keys=entry_keys_from(schema_set)),
+        )
+    plan = _plan_with_source_rebase(plan, bundle, rebases)
     work_touched = {
         *(move.source for move in plan.moves),
         *(move.dest for move in plan.moves),
@@ -272,7 +392,7 @@ def run_archive(
     defer_log = logged is not None and any(edit.member == "log.md" for edit in wiki_plan.moves.edits)
     if logged is not None and not defer_log:
         plan = _plan_with_log_entry(plan, bundle.root, today, logged)
-    candidate = ArchiveRun(plan=plan, wiki_plan=wiki_plan, conflict=conflict, logged=logged)
+    candidate = ArchiveRun(plan=plan, wiki_plan=wiki_plan, conflict=conflict, logged=logged, deferred=deferred)
     if plan.ok and wiki_plan.ok and not conflict and (dry_run or before_apply is not None):
         # Nothing has moved yet, so the preview prunes the items where they are. The
         # candidate handed to `before_apply` carries it too, so an applier's re-plan
@@ -293,7 +413,7 @@ def run_archive(
     )
     result = apply_mutation(layout, plan, repo_roots=resolve_repos(layout), commit=WorkspaceCommit(work_subject))
     if not result.ok:
-        return ArchiveRun(plan=plan, wiki_plan=wiki_plan, result=result, logged=logged)
+        return ArchiveRun(plan=plan, wiki_plan=wiki_plan, result=result, logged=logged, deferred=deferred)
 
     # The work journal is complete before wiki mutation begins. A wiki preflight
     # refusal above therefore blocks both sides; a failed work transaction never
@@ -337,6 +457,7 @@ def run_archive(
         wiki_commit=wiki_commit,
         pruned=pruned,
         prune_warnings=prune_warnings,
+        deferred=deferred,
     )
 
 

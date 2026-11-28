@@ -9,7 +9,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from work_tracker_okf.pipeline import STAGE_TABLE
-from work_tracker_okf.vocabulary import PLAN_SOURCE_ID, SPEC_SOURCE_ID
+from work_tracker_okf.vocabulary import FINISH_RECEIPT_SOURCE_ID, PLAN_SOURCE_ID, SPEC_SOURCE_ID
 
 _BASENAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _ARTIFACT_RE = re.compile(r"[0-9]{2}-(?P<source_id>[a-z0-9]+(?:-[a-z0-9]+)*)\.[a-z0-9]+")
@@ -31,6 +31,24 @@ MANAGED_ARTIFACTS: Mapping[str, str] = MappingProxyType(
         "finish-receipt": "04-finish-receipt.md",
         "finish-transcript": "04-finish-transcript.jsonl",
     }
+)
+
+#: The authored managed artifacts a whole-item ingest reads, in read order.
+INGESTED_ARTIFACTS: tuple[str, ...] = (
+    "decisions",
+    SPEC_SOURCE_ID,
+    PLAN_SOURCE_ID,
+    "execute-results",
+    "execute-coverage",
+    "finish-results",
+    FINISH_RECEIPT_SOURCE_ID,
+)
+
+#: Managed artifacts a whole-item ingest never reads: transcripts and gate
+#: receipts. Together with :data:`INGESTED_ARTIFACTS` it partitions
+#: :data:`MANAGED_ARTIFACTS`.
+NOT_INGESTED_ARTIFACTS: frozenset[str] = frozenset(
+    {"gate-receipts", "design-transcript", "plan-transcript", "execute-transcript", "finish-transcript"}
 )
 
 #: The managed-artifact ordinal each parkable phase's own artifacts carry
@@ -168,7 +186,9 @@ def checkpoint_ref(item_path: str, phase: str, decision_id: str) -> ArtifactRef:
 
 
 __all__ = [
+    "INGESTED_ARTIFACTS",
     "MANAGED_ARTIFACTS",
+    "NOT_INGESTED_ARTIFACTS",
     "PHASE_ORDINALS",
     "ArtifactRef",
     "ItemLocation",

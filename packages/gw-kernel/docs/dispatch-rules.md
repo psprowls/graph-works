@@ -160,7 +160,7 @@ Example: with the `features-skip-plan` rule above, a `Feature` walks `design`, `
 | `plan` | `02-plan.md` | `plan` | `true` |
 | `execute` | `03-execute-coverage.md` | `execute-coverage` | `false` |
 
-Keys are `design`, `plan` and `execute` only. Each entry takes `file` (required) and `required` (optional boolean, default `true`). `file` is a bare basename ending `.md`, with no `/` or `\`, not starting with `.`, unique across stages, and not another managed artifact's filename. `required: false` means the artifact is reported but does not gate, as the packaged execute coverage file is. An absent optional artifact is not registered as a source and does not create a plan-table link. `source` is refused: source ids are fixed because `gw:ingest`, the workflow skill's terminal handling and the design-source check read them by id.
+Keys are `design`, `plan` and `execute` only. Each entry takes `file` (required) and `required` (optional boolean, default `true`). `file` is a bare basename ending `.md`, with no `/` or `\`, not starting with `.`, unique across stages, and not another managed artifact's filename. `required: false` means the artifact is reported but does not gate, as the packaged execute coverage file is. An absent optional artifact is not registered as a source and does not create a plan-table link. `source` is refused: source ids are fixed because `gw work ingest-queue` (matching roots ingested under the older design-only scheme) and the design-source check read them by id.
 
 A layer's entry for a stage replaces the lower layer's entry for that stage outright, `required` included, so overriding only `file` on `execute` makes coverage gating. `artifacts: {}` adds nothing; `artifacts: null` is invalid.
 

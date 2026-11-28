@@ -227,7 +227,7 @@ def test_orchestrate_hard_fails_on_a_malformed_stage_skill(workspace: Path) -> N
     assert "rule 0.skill" in result.stderr
 
 
-def test_ingest_queue_lists_a_terminal_item_with_an_uningested_design(workspace: Path) -> None:
+def test_ingest_queue_lists_a_top_level_terminal_item_with_an_uningested_tree(workspace: Path) -> None:
     layout = work_main.resolve_workspace(str(workspace))
     page = layout.bundle_dir / "work" / "bug-a.md"
     page.parent.mkdir(parents=True, exist_ok=True)
@@ -252,8 +252,9 @@ def test_ingest_queue_lists_a_terminal_item_with_an_uningested_design(workspace:
         {
             "path": "work/bug-a",
             "work_status": "resolved",
-            "resource": "/work/bug-a/references/01-design.md",
-            "origin": "work/bug-a/references/01-design.md",
+            "resource": "/work/bug-a.md",
+            "origin": "work/bug-a",
+            "refusal": None,
         }
     ]
 
@@ -262,7 +263,97 @@ def test_ingest_queue_renders_an_empty_queue_in_human_mode(workspace: Path) -> N
     result = runner.invoke(app, ["work", "ingest-queue", "--workspace", str(workspace)])
 
     assert result.exit_code == 0, result.stdout
-    assert "0 design spec(s) pending ingest" in result.stdout
+    assert "0 work item(s) pending ingest" in result.stdout
+
+
+def _terminal_item(workspace: Path, item_path: str, *, type: str = "Bug") -> None:
+    layout = work_main.resolve_workspace(str(workspace))
+    page = layout.bundle_dir / f"{item_path}.md"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(
+        f"---\ntype: {type}\ntitle: t\ndescription: d\nstatus: stable\n"
+        "work_status: resolved\nphase: done\neffort: small\n"
+        "opened: 2026-08-01\nupdated: 2026-08-02\naffects:\n- packages/a\n---\n\n## Summary\nd\n",
+        encoding="utf-8",
+    )
+    artifact = layout.bundle_dir / item_path / "references" / "01-design.md"
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    artifact.write_text("one two three\n", encoding="utf-8")
+
+
+def test_ingest_queue_renders_roots_and_their_refusal_in_human_mode(workspace: Path) -> None:
+    _terminal_item(workspace, "work/bug-a")
+    _terminal_item(workspace, "work/epic-b", type="Epic")
+    _terminal_item(workspace, "work/epic-b/children/bug-c")
+    child = work_main.resolve_workspace(str(workspace)).bundle_dir / "work/epic-b/children/bug-c.md"
+    opened = child.read_text(encoding="utf-8").replace("work_status: resolved", "work_status: open")
+    child.write_text(opened, encoding="utf-8")
+
+    result = runner.invoke(app, ["work", "ingest-queue", "--workspace", str(workspace)])
+
+    assert result.exit_code == 0, result.output
+    assert "2 work item(s) pending ingest" in result.stdout
+    assert "  work/bug-a — resolved\n" in result.stdout
+    assert "  work/epic-b — resolved (blocked: descendants-open)\n" in result.stdout
+    assert "children/bug-c" not in result.stdout
+    assert "Drain with: /gw:ingest <path>" in result.stdout
+
+
+def test_ingest_brief_json_on_a_resolved_leaf(workspace: Path) -> None:
+    _terminal_item(workspace, "work/bug-a")
+
+    result = runner.invoke(app, ["work", "ingest-brief", "okf/work/bug-a.md", "--workspace", str(workspace), "--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["refusal"] is None
+    assert payload["root"] == "work/bug-a"
+    assert payload["origin"] == "work/bug-a"
+    assert payload["merge_mode"] is False
+    assert payload["manifest"]["artifacts"] == [
+        {"source_id": "design", "resource": "/work/bug-a/references/01-design.md"}
+    ]
+    assert payload["word_counts"]["work/bug-a/references/01-design.md"] == 3
+
+
+def test_ingest_brief_human_output_on_a_brief(workspace: Path) -> None:
+    _terminal_item(workspace, "work/bug-a")
+
+    result = runner.invoke(app, ["work", "ingest-brief", "work/bug-a", "--workspace", str(workspace)])
+
+    assert result.exit_code == 0, result.output
+    assert "work/bug-a" in result.stdout
+    assert "work/bug-a/references/01-design.md" in result.stdout
+
+
+def test_ingest_brief_human_output_names_the_merge_target(workspace: Path) -> None:
+    _terminal_item(workspace, "work/bug-a")
+    layout = work_main.resolve_workspace(str(workspace))
+    source = layout.bundle_dir / "sources" / "2026-08-bug-a.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("---\ntype: Source\ntitle: T\norigin: work/bug-a\n---\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["work", "ingest-brief", "work/bug-a", "--workspace", str(workspace)])
+
+    assert result.exit_code == 0, result.output
+    assert "merge into: sources/2026-08-bug-a.md" in result.stdout
+
+
+def test_ingest_brief_refusal_is_not_a_process_failure(workspace: Path) -> None:
+    _terminal_item(workspace, "work/epic-x", type="Epic")
+    _terminal_item(workspace, "work/epic-x/children/bug-c")
+
+    result = runner.invoke(app, ["work", "ingest-brief", "work/epic-x/children/bug-c", "--workspace", str(workspace)])
+
+    assert result.exit_code == 0, result.output
+    assert "refused (not-top-level)" in result.stdout
+    assert "work/epic-x" in result.stdout
+
+    result = runner.invoke(
+        app, ["work", "ingest-brief", "work/epic-x/children/bug-c", "--workspace", str(workspace), "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["refusal"] == "not-top-level"
 
 
 def test_next_and_orchestrate_json_share_profile_and_provenance(workspace: Path):

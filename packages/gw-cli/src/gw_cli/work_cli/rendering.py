@@ -296,12 +296,39 @@ def render_status(payload: dict[str, Any]) -> None:
 
 def render_ingest_queue(payload: dict[str, Any]) -> None:
     pending = payload["pending"]
-    typer.echo(f"{len(pending)} design spec(s) pending ingest")
+    typer.echo(f"{len(pending)} work item(s) pending ingest")
     for entry in pending:
-        typer.echo(f"  {entry['path']} — {entry['work_status']}")
-        typer.echo(f"    {entry['resource']}")
+        blocked = f" (blocked: {entry['refusal']})" if entry["refusal"] else ""
+        typer.echo(f"  {entry['path']} — {entry['work_status']}{blocked}")
     if pending:
-        typer.echo("  Drain with: /gw:ingest <resource>")
+        typer.echo("  Drain with: /gw:ingest <path>")
+
+
+def _render_manifest_node(node: dict[str, Any], word_counts: dict[str, int], depth: int) -> None:
+    indent = "  " * depth
+    typer.echo(
+        f"{indent}{node['path']} — {node['type']}, {node['work_status']} ({word_counts.get(node['page'], 0)} words)"
+    )
+    for artifact in node["artifacts"]:
+        rel = artifact["resource"].lstrip("/")
+        typer.echo(f"{indent}  {rel} ({word_counts.get(rel, 0)} words)")
+    for child in node["children"]:
+        _render_manifest_node(child, word_counts, depth + 1)
+
+
+def render_ingest_brief(payload: dict[str, Any]) -> None:
+    refusal = payload["refusal"]
+    if refusal is not None:
+        typer.echo(f"{payload['requested']}: refused ({refusal}) — {payload['detail']}")
+        return
+    word_counts = payload["word_counts"]
+    typer.echo(f"Ingest brief for {payload['root']} ({sum(word_counts.values())} words)")
+    typer.echo(f"  origin: {payload['origin']}")
+    if payload["merge_mode"]:
+        typer.echo(f"  merge into: {payload['existing_source']}")
+    else:
+        typer.echo(f"  new Source: {payload['suggested_summary_path']}")
+    _render_manifest_node(payload["manifest"], word_counts, 1)
 
 
 class _LintFindingView(Protocol):

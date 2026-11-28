@@ -25,6 +25,8 @@ for confirmation. Regenerates the affected indexes and appends a `scan` log entr
 7. Flag contradictions with `> ⚠️ Contradiction:` callouts
 8. Update the indexes, append an `ingest` log entry, report touched pages as links
 
+`/gw:ingest <work-path>` ingests a finished top-level work item and its whole tree into one Source. `gw work ingest-brief <work-path> --json` returns the tree's manifest of authored artifacts (decisions, design, plan, execute results and coverage, finish results and receipt) or a refusal (`not-top-level`, `not-terminal`, `descendants-open`, `nothing-resolved`). The skill digests each item, synthesizes what the specs alone cannot say (drift between intent and result, later decisions, dropped or deferred scope, the cross-child picture, shipped operational facts), and writes a `source_kind: work-item` Source whose `source_path` is the root's page in place, with nothing copied to `sources/references/`. Deferred work no open item covers is filed as a work-type proposal, never with `gw work file`. `gw work ingest-queue` lists the finished top-level items still waiting for this ingest.
+
 ### Query — `/gw:query "<question>"` → `gw query`
 
 Read `index.md` first, pick 3–10 relevant pages across lanes, read them in full, follow

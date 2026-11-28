@@ -40,6 +40,7 @@ from gw_wire import work as wire_work
 from gw_wire._jsonable import commit_payload
 from gw_work import commands as work
 from gw_work.archive.commands import run_archive, stranded_warnings
+from gw_work.ingest_brief import run_ingest_brief
 from gw_work.migrate_placement import apply_migrate_placement, plan_migrate_placement
 from gw_work.place import run_place
 
@@ -279,10 +280,10 @@ def ingest_queue(
     workspace: str = typer.Option("", "--workspace", help="Workspace path."),
     json_output: bool = rendering.json_option("Emit the queue as JSON."),
 ) -> None:
-    """List terminal work items whose design spec has not been ingested.
+    """List top-level terminal work items whose tree has not been ingested.
 
-    Derived from `sources[]` and the ingested `Source` pages' `origin` — never
-    stored, and never written. Drain it with `/gw:ingest <resource>`;
+    Derived from the work items and the ingested `Source` pages' `origin` —
+    never stored, and never written. Drain it with `/gw:ingest <path>`;
     the ingest itself is what clears an entry.
     """
     layout = resolve_workspace(workspace)
@@ -296,6 +297,33 @@ def ingest_queue(
         rendering.emit(payload)
     else:
         rendering.render_ingest_queue(payload)
+
+
+@work_app.command(name="ingest-brief")
+def ingest_brief(
+    path: str = typer.Argument(..., help="Work item path; `okf/`, a leading `/` and `.md` are accepted."),
+    workspace: str = typer.Option("", "--workspace", help="Workspace path."),
+    json_output: bool = rendering.json_option("Emit the brief as JSON."),
+) -> None:
+    """Brief one whole-item ingest: a top-level terminal item and every descendant. Never writes.
+
+    Lists each item's authored artifacts, the Source `origin` (the root's
+    canonical path), any Source already carrying it (merge mode) and word
+    counts. A child, a non-terminal root, a root with open descendants or a
+    discarded root with nothing resolved is refused as data: the refusal is
+    printed and the command still exits 0.
+    """
+    layout = resolve_workspace(workspace)
+    try:
+        brief = run_ingest_brief(layout, path, today=_today())
+    except (OSError, ValueError) as exc:
+        rendering.fail(str(exc), reason="io", cause=exc)
+
+    payload = wire_work.ingest_brief_payload(brief)
+    if json_output:
+        rendering.emit(payload)
+    else:
+        rendering.render_ingest_brief(payload)
 
 
 @work_app.command()

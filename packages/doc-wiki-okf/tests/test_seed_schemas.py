@@ -126,14 +126,14 @@ def test_source_requires_the_four_keys() -> None:
     ]
 
 
-def test_source_kind_is_a_closed_vocabulary_of_seven() -> None:
+def test_source_kind_is_a_closed_vocabulary() -> None:
     """K-B: nine values cut to seven -- `example` and `note` dropped, `pr`
-    widened to `code-review`. This is the one authored copy; a follow-up
-    deletes the duplicated `SOURCE_TYPES` tuple and the duplicated prose copy
+    widened to `code-review` -- then `work-item` added, for eight. This is
+    the one authored copy; a follow-up deletes the duplicated `SOURCE_TYPES` tuple and the duplicated prose copy
     in the ingestor prompt so that every consumer derives from this enum at
     run time."""
     enum = _schema_set().schemas["Source"]["properties"]["source_kind"]["enum"]
-    assert enum == ["spec", "article", "ticket", "skill", "doc", "transcript", "code-review"]
+    assert enum == ["spec", "article", "ticket", "skill", "doc", "transcript", "code-review", "work-item"]
 
 
 def test_source_type_is_gone() -> None:

@@ -26,6 +26,7 @@ def test_package_shape_and_exports():
 EXPECTED = [
     "ArchiveRun",
     "FilingRun",
+    "IngestBrief",
     "IngestQueueReport",
     "ItemRead",
     "ItemSource",
@@ -38,6 +39,7 @@ EXPECTED = [
     "apply_mutation",
     "run_archive",
     "run_file",
+    "run_ingest_brief",
     "run_ingest_queue",
     "run_item_read",
     "run_lint",

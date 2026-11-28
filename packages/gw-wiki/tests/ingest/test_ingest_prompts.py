@@ -7,7 +7,7 @@ from doc_wiki_okf.sources import seed_source_kinds
 from gw_kernel.workspace.layout import layout_for
 from gw_wiki import prompts
 from gw_wiki.ingest.prompts.extractor import build_extractor_system
-from gw_wiki.ingest.prompts.ingestor import build_ingestor_system
+from gw_wiki.ingest.prompts.ingestor import CLASSIFIER_EXCLUDED_KINDS, build_ingestor_system
 from gw_wiki.ingest.prompts.proposal_reasoner import build_proposal_reasoner_system
 from ingest_helpers import declarations
 from suggest_fixtures import add_runbook, make_bundle
@@ -62,10 +62,13 @@ def test_the_no_code_fence_rule_is_last(tmp_path):
     assert _system(tmp_path).rstrip().endswith("MUST be `---`.")
 
 
-def test_the_ingestor_names_every_source_kind(tmp_path):
+def test_the_ingestor_names_every_classifiable_source_kind(tmp_path):
     text = _system(tmp_path)
     for kind in seed_source_kinds():
-        assert f"`{kind}`" in text
+        if kind in CLASSIFIER_EXCLUDED_KINDS:
+            assert f"`{kind}`" not in text
+        else:
+            assert f"`{kind}`" in text
 
 
 def test_the_ingestor_names_the_bundles_vocabulary_not_the_seeds(tmp_path):

@@ -157,7 +157,7 @@ def test_empty_artifacts_layer_adds_nothing(tmp_path: Path, empty: str) -> None:
         ("  artifacts:\n    design: {file: f.md, title: x}\n", ["artifacts.design: unknown keys ['title']"]),
         (
             "  artifacts:\n    design: {file: f.md, source: spec}\n",
-            ["artifacts.design.source", "gw:ingest", "'design'"],
+            ["artifacts.design.source", "gw work ingest-queue", "'design'"],
         ),
         ("  artifacts:\n    design: {file: notes/f.md}\n", ["artifacts.design.file", "bare *.md basename"]),
         ('  artifacts:\n    design: {file: "bad\\0name.md"}\n', ["artifacts.design.file"]),

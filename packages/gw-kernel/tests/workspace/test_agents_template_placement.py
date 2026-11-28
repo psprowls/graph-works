@@ -21,3 +21,12 @@ def test_agents_template_describes_computed_placement() -> None:
         text = template.read_text(encoding="utf-8")
         for retired in ("record-placement", "`worktree`, `branch`", "feature-work worktrees"):
             assert retired not in text, f"{retired!r} in {template.name}"
+
+
+def test_conventions_describe_whole_work_item_ingest() -> None:
+    cli = CLI_TEMPLATE.read_text(encoding="utf-8")
+    ops = (ASSETS / "conventions" / "wiki-operations.md.template").read_text(encoding="utf-8")
+    assert "`ingest-brief`, `ingest-queue`" in cli
+    assert "/gw:ingest <work-path>" in ops
+    assert "gw work ingest-brief <work-path> --json" in ops
+    assert "`source_kind: work-item`" in ops

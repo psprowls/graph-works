@@ -2,7 +2,7 @@
 
 The detailed flow the LLM follows when the user runs `/gw:ingest <path>`.
 
-Sources in a graph-works bundle are one of the `source_kind` enum's seven values (`.gw/schema/Source.schema.json`): **spec**, **article**, **ticket**, **skill**, **doc**, **transcript**, **code-review**. The ingest flow is the same for all — only the summary's framing changes. (`skill` classifies but has no guidance-page flow of its own; it ingests like any other source.)
+Sources in a graph-works bundle are one of the `source_kind` enum's eight values (`.gw/schema/Source.schema.json`): **spec**, **article**, **ticket**, **skill**, **doc**, **transcript**, **code-review**, **work-item**. The ingest flow is the same for all — only the summary's framing changes — except **work-item**, which `/gw:ingest <work-path>` sets for a whole finished work-item tree (see [Work items](#work-items-source_kind-work-item) below and the ingest skill's Work-item mode). (`skill` classifies but has no guidance-page flow of its own; it ingests like any other source.)
 
 ## Source locations
 
@@ -69,7 +69,7 @@ gw wiki proposal file --type <TypeName> --title "<title>" \
 
 ### 4. Create / merge the source summary page
 
-Path: `<workspace>/okf/sources/<YYYY-MM>-<slug>.md`. Required frontmatter per `.gw/schema/Source.schema.json`: `type: Source`, `title`, `description`, `source_path`, plus `source_kind` (the classification) and the `ingested` date. Set `source_path` to the copy destination `sources/references/<YYYY-MM>-<slug>.<ext>` (step 12 copies the file there) — this is unconditional, with no in-repo-doc exception. Also set `origin:` frontmatter to the resolved absolute path of the original source file — this is what the autonomous pipeline stamps, and what future re-ingest duplicate-detection relies on. Required section headings per `.gw/sections/Source.yaml`: `## TL;DR`, `## Key claims`, `## Touches`, `## Evidence / rationale`, `## Surprises / contradictions`, `## Decisions triggered`, `## Where it's cited in this wiki`.
+Path: `<workspace>/okf/sources/<YYYY-MM>-<slug>.md`. Required frontmatter per `.gw/schema/Source.schema.json`: `type: Source`, `title`, `description`, `source_path`, plus `source_kind` (the classification) and the `ingested` date. Set `source_path` to the copy destination `sources/references/<YYYY-MM>-<slug>.<ext>` (step 12 copies the file there) — this is unconditional, with no in-repo-doc exception. Also set `origin:` frontmatter to the resolved absolute path of the original source file — this is what the autonomous pipeline stamps, and what future re-ingest duplicate-detection relies on. A `work-item` Source is the one exception to both: see [Work items](#work-items-source_kind-work-item). Required section headings per `.gw/sections/Source.yaml`: `## TL;DR`, `## Key claims`, `## Touches`, `## Evidence / rationale`, `## Surprises / contradictions`, `## Decisions triggered`, `## Where it's cited in this wiki`.
 
 **Merge mode** (brief reports `merge_mode: true`): append a new `## Re-ingest <date>` section at the bottom with what changed. Do not overwrite the original summary.
 
@@ -121,7 +121,7 @@ under the day's `## YYYY-MM-DD` heading.
 
 ### 12. Copy the source material
 
-The default `claude_code` backend writes nothing — perform this copy yourself: copy the source material to `<workspace>/okf/sources/references/<YYYY-MM>-<slug>.<ext>` (Bash `cp`, or the Write tool for text). The original file, wherever it lives, is never moved or edited. If a copy already exists at that destination, replace it (re-ingest semantics). The source page's `source_path` (step 4) must match this destination.
+The default `claude_code` backend writes nothing — perform this copy yourself: copy the source material to `<workspace>/okf/sources/references/<YYYY-MM>-<slug>.<ext>` (Bash `cp`, or the Write tool for text). The original file, wherever it lives, is never moved or edited. If a copy already exists at that destination, replace it (re-ingest semantics). The source page's `source_path` (step 4) must match this destination. A `work-item` Source skips this step.
 
 ### 13. Report back to the user
 
@@ -160,6 +160,13 @@ Summary the user sees in chat:
 - An in-repo `.md` passed by repo-relative path; the file lives in the repo. Not auto-surfaced — point `/gw:ingest` at it directly.
 - `source_path` is still the reference copy's destination, same as any other source — there is no in-repo-doc exception. The doc stays canonical — the summary doesn't duplicate it; it cross-references explanations, packages, ADRs, etc. inferred from the doc's content.
 - Often produces explanation pages (for high-level syntheses) or ADRs depending on the doc's content. Treat like a spec by default.
+
+### Work items (source_kind: work-item)
+- `/gw:ingest <work-path>` on a finished top-level work item reads `gw work ingest-brief <work-path> --json` and ingests the item and every descendant into one Source. A child path is refused (`not-top-level`) in favour of its root.
+- It reads only the authored artifacts the brief's `manifest` lists (decision ledger, design, plan, execute results and coverage, finish results and receipt), digesting each item separately, never transcripts.
+- `source_path` is the root item's page in place (the brief's `manifest.page`) and `origin` is the brief's `origin`, the root's canonical path. Nothing is copied to `sources/references/`.
+- Key claims are a flat numbered list, each tagged in bold with one of five headings: Drift between intent and result, Decisions made after design, Scope dropped or deferred, The cross-child picture, Shipped operational facts. Each cites its artifact by root-absolute link.
+- Deferred work no open item covers is filed with `gw wiki proposal file --type <work type>`, never `gw work file`.
 
 ## Formats
 

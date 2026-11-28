@@ -17,7 +17,7 @@ top-level verbs:
 | `gw next <path>` | Compute what to dispatch for a work item |
 | `gw archive` | Sweep eligible work items, proposals and drained Sources into `_archive/` |
 | `gw wiki …` | `lint`, `stats`, `index`, `archive`, `proposals`, `proposal` |
-| `gw work …` | `file`, `status`, `next`, `advance`, `lint`, `regen-index`, `orchestrate`, `archive`, `reparent`, `adopt`, `decision`, `place` |
+| `gw work …` | `file`, `status`, `next`, `advance`, `lint`, `regen-index`, `orchestrate`, `archive`, `reparent`, `adopt`, `decision`, `place`, `ingest-brief`, `ingest-queue` |
 | `gw config …` | `get` / `set` / `list` / `unset` / `sync` / `hooks` over the manifest |
 | `gw graph …` | Code-graph queries |
 | `gw util …` | Diagnostics: log, tokens, traces, surface freeze |

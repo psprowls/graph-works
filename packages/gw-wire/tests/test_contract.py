@@ -96,6 +96,7 @@ EXPECTED: set[str] = {
     "work.gate_check_payload",
     "work.gate_run_payload",
     "work.gate_wait_payload",
+    "work.ingest_brief_payload",
     "work.ingest_queue_payload",
     "work.integrate_payload",
     "work.item_payload",

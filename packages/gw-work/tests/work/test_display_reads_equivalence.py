@@ -78,7 +78,8 @@ def test_v01_body_citations_omit_row_sources_but_keep_item_detail(tmp_path: Path
     rows_pending = {e.path for e in work.run_ingest_queue(layout).pending}
     full_pending = {e.path for e in oracle.oracle_ingest_queue(layout).pending}
     assert rows_pending == full_pending
-    assert "work/bug-legacy" not in full_pending
+    # queued on both backends: the root's own path, not its design source, keys the queue
+    assert "work/bug-legacy" in full_pending
     (row,) = [item for item in work.run_work_list(layout) if item.path == "work/bug-legacy"]
     (full,) = [item for item in oracle.oracle_work_list(layout) if item.path == "work/bug-legacy"]
     assert row.sources == ()

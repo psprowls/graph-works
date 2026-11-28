@@ -219,7 +219,7 @@ One per ingested source (article, spec, ticket, transcript, design doc). Summari
 material at `sources/references/<YYYY-MM>-<slug>.<ext>`; the original is never edited.
 
 Required frontmatter: `type`, `title`, `description`, `source_path`. Declared optional
-keys: `source_kind` (`spec | article | ticket | skill | doc | transcript | code-review`),
+keys: `source_kind` (`spec | article | ticket | skill | doc | transcript | code-review | work-item`),
 `origin`, `ingested`, `updated`, `source_date`, `authors`, `entity_uri`, `tokens`,
 `tags`, `sources`, `drain`. Omit an optional key rather than writing `null` or an empty value.
 
@@ -288,6 +288,16 @@ reports `sources.undrained` with reason `no-key-claims` and never sweeps.
 
 Drift on an in-repo doc is a diff against its `sources/references/` copy. There is no
 `last_sync_commit` / `last_sync_at` stamp.
+
+### Work-item Sources
+
+A `source_kind: work-item` Source covers one finished top-level work item and its whole tree, written by `/gw:ingest <work-path>`. It differs from the shape above in three places: `source_path` is the root item's page in place (e.g. `work/feature-x.md`), `origin` is the root's canonical path (e.g. `work/feature-x`, with no `_archive/` segment), and there is no `sources/references/` copy, since every artifact it cites is already bundle content. Its `## Key claims` stay a flat numbered list so drain ordinals hold, each claim tagged in bold with its synthesis heading and citing its artifact:
+
+```markdown
+## Key claims
+1. **Drift between intent and result.** The queue lists top-level items only, not every terminal item the spec named ([execute results](/work/feature-x/references/03-execute-results.md)).
+2. **Decisions made after design.** D-004: lint accepts a work page as `source_path` ([decisions](/work/feature-x/references/00-decisions.md)).
+```
 
 ## 6. ADR page
 

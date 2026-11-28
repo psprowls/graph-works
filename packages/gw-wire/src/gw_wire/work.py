@@ -55,10 +55,12 @@ from gw_work.commands import (
     Transition,
     WorkItem,
 )
+from gw_work.ingest_brief import IngestBrief
 from gw_work.migrate_placement import MigrationPlan, MigrationResult
 from gw_work.obligations import ObligationRecord
 from gw_work.path_report import PathReport, PathRuleRef, StageArtifactReport
 from gw_work.reconcile import ReconcileContext
+from work_tracker_okf.manifest import ManifestNode
 from work_tracker_okf.workflow import RouteResult, blocker_messages
 
 from gw_wire._jsonable import commit_payload, jsonable
@@ -881,6 +883,40 @@ def work_ahead_behind_payload(rows: Sequence[AheadBehindRow]) -> dict[str, Any]:
     }
 
 
+def _manifest_node(node: ManifestNode) -> dict[str, Any]:
+    return {
+        "path": node.path,
+        "page": node.page,
+        "type": node.type,
+        "title": node.title,
+        "work_status": node.work_status,
+        "phase": node.phase,
+        "archived": node.archived,
+        "artifacts": [
+            {"source_id": artifact.source_id, "resource": artifact.ref.resource} for artifact in node.artifacts
+        ],
+        "children": [_manifest_node(child) for child in node.children],
+    }
+
+
+def ingest_brief_payload(brief: IngestBrief) -> dict[str, Any]:
+    """A whole-item ingest brief; `suggested_summary_path` and `merge_mode` match `DocumentBrief`'s names."""
+    return {
+        "requested": brief.requested,
+        "path": brief.path,
+        "root": brief.root,
+        "refusal": brief.refusal,
+        "detail": brief.detail,
+        "open_paths": list(brief.open_paths),
+        "origin": brief.origin,
+        "existing_source": brief.existing_source,
+        "merge_mode": brief.existing_source is not None,
+        "suggested_summary_path": brief.suggested_summary_path,
+        "word_counts": dict(brief.word_counts),
+        "manifest": None if brief.manifest is None else _manifest_node(brief.manifest),
+    }
+
+
 def ingest_queue_payload(report: IngestQueueReport) -> dict[str, Any]:
     return {
         "pending": [
@@ -889,6 +925,7 @@ def ingest_queue_payload(report: IngestQueueReport) -> dict[str, Any]:
                 "work_status": entry.work_status,
                 "resource": entry.resource,
                 "origin": entry.origin,
+                "refusal": entry.refusal,
             }
             for entry in report.pending
         ]

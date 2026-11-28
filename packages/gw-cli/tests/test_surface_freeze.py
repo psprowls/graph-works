@@ -85,6 +85,7 @@ def test_the_golden_pins_every_verb_this_item_shipped() -> None:
         ("work", "adopt"),
         ("work", "ask"),
         ("work", "ask-answer"),
+        ("work", "ingest-brief"),
         ("work", "ingest-queue"),
         ("work", "place"),
         ("work", "reparent"),

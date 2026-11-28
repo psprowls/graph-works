@@ -1,4 +1,4 @@
-"""`run_ingest_queue`: terminal items whose design spec has no matching
+"""`run_ingest_queue`: top-level terminal items whose tree has no matching
 ingested `Source` page. Read-only, and derived — nothing is stored."""
 
 from __future__ import annotations
@@ -101,19 +101,29 @@ def _write_source(layout, slug: str, origin: str) -> None:
     page.write_text(_SOURCE_PAGE.format(slug=slug, origin=origin), encoding="utf-8")
 
 
-def test_a_terminal_item_with_an_uningested_design_is_queued(tmp_path: Path) -> None:
+def test_a_terminal_item_with_an_uningested_tree_is_queued(tmp_path: Path) -> None:
     layout = _workspace(tmp_path)
-    resource = _write_item(layout, "work/bug-a")
+    _write_item(layout, "work/bug-a")
 
     report = work.run_ingest_queue(layout)
 
     assert [entry.path for entry in report.pending] == ["work/bug-a"]
     assert report.pending[0].work_status == "resolved"
-    assert report.pending[0].resource == resource
-    assert report.pending[0].origin == "work/bug-a/references/01-design.md"
+    assert report.pending[0].resource == "/work/bug-a.md"
+    assert report.pending[0].origin == "work/bug-a"
+    assert report.pending[0].refusal is None
 
 
 def test_a_matching_source_page_clears_the_item(tmp_path: Path) -> None:
+    layout = _workspace(tmp_path)
+    _write_item(layout, "work/bug-a")
+    _write_source(layout, "bug-a", str(layout.bundle_dir / "work/bug-a"))
+
+    assert work.run_ingest_queue(layout).pending == ()
+
+
+def test_a_legacy_design_origin_clears_the_root(tmp_path: Path) -> None:
+    """A Source ingested under the old scheme, keyed on the design file, still counts."""
     layout = _workspace(tmp_path)
     _write_item(layout, "work/bug-a")
     _write_source(layout, "bug-a", str(layout.bundle_dir / "work/bug-a/references/01-design.md"))
@@ -125,9 +135,23 @@ def test_an_archived_lane_origin_still_clears_the_item(tmp_path: Path) -> None:
     """The proof survives the archive move in either direction."""
     layout = _workspace(tmp_path)
     _write_item(layout, "work/_archive/bug-a")
-    _write_source(layout, "bug-a", str(layout.bundle_dir / "work/bug-a/references/01-design.md"))
+    _write_item(layout, "work/_archive/bug-b")
+    _write_source(layout, "bug-a", str(layout.bundle_dir / "work/bug-a"))
+    _write_source(layout, "bug-b", str(layout.bundle_dir / "work/bug-b/references/01-design.md"))
 
     assert work.run_ingest_queue(layout).pending == ()
+
+
+def test_an_archived_root_reports_its_archived_page(tmp_path: Path) -> None:
+    layout = _workspace(tmp_path)
+    _write_item(layout, "work/_archive/bug-a")
+
+    [entry] = work.run_ingest_queue(layout).pending
+    assert (entry.path, entry.resource, entry.origin) == (
+        "work/_archive/bug-a",
+        "/work/_archive/bug-a.md",
+        "work/bug-a",
+    )
 
 
 def test_a_source_page_without_an_origin_never_clears_anything(tmp_path: Path) -> None:
@@ -144,12 +168,12 @@ def test_a_source_page_without_an_origin_never_clears_anything(tmp_path: Path) -
     assert [entry.path for entry in work.run_ingest_queue(layout).pending] == ["work/bug-a"]
 
 
-def test_an_item_with_no_design_source_is_never_queued(tmp_path: Path) -> None:
+def test_an_item_with_no_design_source_is_still_queued_when_resolved(tmp_path: Path) -> None:
     layout = _workspace(tmp_path)
     page = layout.bundle_dir / "work" / "bug-b.md"
     page.write_text(_ITEM_NO_DESIGN.format(slug="bug-b"), encoding="utf-8")
 
-    assert work.run_ingest_queue(layout).pending == ()
+    assert [entry.path for entry in work.run_ingest_queue(layout).pending] == ["work/bug-b"]
 
 
 def test_a_nonterminal_item_is_never_queued(tmp_path: Path) -> None:
@@ -159,15 +183,43 @@ def test_a_nonterminal_item_is_never_queued(tmp_path: Path) -> None:
     assert work.run_ingest_queue(layout).pending == ()
 
 
-def test_wontfix_and_superseded_are_queued_like_resolved(tmp_path: Path) -> None:
+def test_a_child_is_never_queued(tmp_path: Path) -> None:
+    layout = _workspace(tmp_path)
+    _write_item(layout, "work/epic-a")
+    _write_item(layout, "work/epic-a/children/bug-b")
+    _write_item(layout, "work/_archive/epic-c")
+    _write_item(layout, "work/_archive/epic-c/children/bug-d")
+
+    assert [entry.path for entry in work.run_ingest_queue(layout).pending] == [
+        "work/_archive/epic-c",
+        "work/epic-a",
+    ]
+
+
+def test_a_discarded_root_is_queued_only_with_a_resolved_descendant(tmp_path: Path) -> None:
     layout = _workspace(tmp_path)
     _write_item(layout, "work/bug-a", work_status="wontfix")
     _write_item(layout, "work/bug-c", work_status="superseded")
+    _write_item(layout, "work/epic-d", work_status="wontfix")
+    _write_item(layout, "work/epic-d/children/bug-e", work_status="wontfix")
+    _write_item(layout, "work/epic-d/children/bug-e/children/bug-f")
+    _write_item(layout, "work/epic-g", work_status="superseded")
+    _write_item(layout, "work/epic-g/children/bug-h", work_status="wontfix")
 
-    assert [entry.path for entry in work.run_ingest_queue(layout).pending] == [
-        "work/bug-a",
-        "work/bug-c",
-    ]
+    report = work.run_ingest_queue(layout)
+
+    assert [(entry.path, entry.work_status) for entry in report.pending] == [("work/epic-d", "wontfix")]
+
+
+def test_a_root_with_an_open_descendant_is_queued_with_its_refusal(tmp_path: Path) -> None:
+    layout = _workspace(tmp_path)
+    _write_item(layout, "work/epic-a")
+    _write_item(layout, "work/epic-a/children/bug-b", work_status="open")
+    _write_item(layout, "work/epic-c", work_status="wontfix")
+    _write_item(layout, "work/epic-c/children/bug-d", work_status="open")
+
+    [entry] = work.run_ingest_queue(layout).pending
+    assert (entry.path, entry.refusal) == ("work/epic-a", "descendants-open")
 
 
 def _snapshot(root: Path) -> dict[str, bytes]:

@@ -15,11 +15,16 @@ from gw_kernel import apply_init, plan_init
 from gw_kernel.testing.transactions import git as _git
 from gw_kernel.testing.transactions import init_git as _init_git
 from gw_kernel.workspace import provenance
+from gw_kernel.workspace.bundle import load_workspace_bundle
 from gw_kernel.workspace.commits import CommitOutcome
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_work.archive import commands as archive
 from okf_ext.bundle import SCHEMA_DIRNAME
 from okf_ext.moves import Stranded
+from okf_ext.schemas import load_schemas, schema_rule
+from okf_io import load, load_bundle, validate
+from work_tracker_okf.archive import plan_archive
+from work_tracker_okf.items import ARCHIVE_IGNORE, load_items
 
 TODAY = date(2026, 8, 23)
 DONE = "work/feature-done"
@@ -561,3 +566,210 @@ def test_archive_moves_outdated_child_index_verbatim(tmp_path: Path) -> None:
     result = archive.run_archive(layout, today=TODAY, dry_run=False)
     assert result.result is not None and result.result.ok, result.result
     assert (layout.bundle_dir / "work/_archive/epic-done/children/index.md").read_bytes() == original
+
+
+def test_archiving_an_item_rebases_a_work_item_source_path(tmp_path: Path) -> None:
+    """A `work-item` Source points `source_path` in place at its item's page;
+    archiving the item must carry that pointer to `work/_archive/`, or the
+    Source is left with a `schemas.unresolved-member`."""
+    layout = _layout(tmp_path)
+    _write(layout, "work/x", work_status="resolved", phase="done")
+    source = layout.bundle_dir / "sources/2026-11-x.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        "---\ntype: Source\ntitle: X\ndescription: d\nsource_kind: work-item\nsource_path: work/x.md\n"
+        "origin: work/x\n---\n\n## Key claims\n- One.\n",
+        encoding="utf-8",
+        newline="",
+    )
+
+    preview = archive.run_archive(layout, ["work/x"], today=TODAY)
+    assert preview.ok
+    assert any(write.member == "sources/2026-11-x.md" for write in preview.plan.writes)
+    assert "source_path: work/x.md" in source.read_text(encoding="utf-8"), "a dry run writes nothing"
+
+    run = archive.run_archive(layout, ["work/x"], today=TODAY, dry_run=False)
+
+    assert run.result is not None and run.result.ok, run.result.failures if run.result is not None else None
+    fm = load(source).fm_data()
+    assert fm["source_path"] == "work/_archive/x.md"
+    assert fm["origin"] == "work/x"
+    rule = schema_rule(load_schemas(layout.config_dir / SCHEMA_DIRNAME))
+    report = validate(load_bundle(layout.bundle_dir), today=TODAY, extra_rules=(rule,))
+    assert not [
+        f for f in report.findings if f.code == "schemas.unresolved-member" and f.path == "sources/2026-11-x.md"
+    ]
+
+
+def test_a_rooted_source_path_rebases_alongside_reference_repair(tmp_path: Path) -> None:
+    """A `/`-rooted `source_path` keeps its root, and a Source whose body also
+    links the item gets one write carrying both the link repair and the
+    `source_path` rewrite -- never two writes to the same member."""
+    layout = _layout(tmp_path)
+    _write(layout, "work/x", work_status="resolved", phase="done")
+    source = layout.bundle_dir / "sources/2026-11-x.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        "---\ntype: Source\ntitle: X\ndescription: d\nsource_kind: work-item\nsource_path: /work/x.md\n"
+        "---\n\n## Key claims\n- One, from [X](/work/x.md).\n",
+        encoding="utf-8",
+        newline="",
+    )
+    (layout.bundle_dir / "sources/2026-11-other.md").write_text(
+        "---\ntype: Source\ntitle: O\ndescription: d\nsource_path: /elsewhere.md\n---\n\nbody\n",
+        encoding="utf-8",
+        newline="",
+    )
+
+    preview = archive.run_archive(layout, ["work/x"], today=TODAY)
+    assert [write.member for write in preview.plan.writes].count("sources/2026-11-x.md") == 1
+    assert all(write.member != "sources/2026-11-other.md" for write in preview.plan.writes)
+
+    run = archive.run_archive(layout, ["work/x"], today=TODAY, dry_run=False)
+
+    assert run.result is not None and run.result.ok, run.result.failures if run.result is not None else None
+    text = source.read_text(encoding="utf-8")
+    assert "source_path: /work/_archive/x.md" in text
+    assert "[X](/work/_archive/x.md)" in text
+
+
+def _drained_work_item_source(layout, source_path: str) -> Path:
+    """A `work-item` Source the wiki sweep would archive: every key claim
+    landed in a cited ADR."""
+    root = layout.bundle_dir
+    (root / "adrs").mkdir(parents=True, exist_ok=True)
+    (root / "adrs/a.md").write_text(
+        "---\ntype: Adr\ntitle: A\ndescription: d\nstatus: accepted\ndecisions:\n  - id: D1\n    claim: One.\n"
+        "sources:\n  - id: s\n    resource: /sources/2026-11-x.md\n---\n\n## Decision\nd\n",
+        encoding="utf-8",
+    )
+    source = root / "sources/2026-11-x.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        "---\ntype: Source\ntitle: X\ndescription: d\nsource_kind: work-item\n"
+        f"source_path: {source_path}\norigin: work/x\n"
+        "drain:\n  - claim: 1\n    landed: [/adrs/a.md#D1]\n---\n\n## Key claims\n- One.\n\n"
+        "## Where it's cited in this wiki\n- [A](/adrs/a.md)\n",
+        encoding="utf-8",
+        newline="",
+    )
+    return source
+
+
+def test_a_combined_sweep_defers_a_drained_source_whose_item_archives(tmp_path: Path) -> None:
+    """Both lanes sweep (`paths=None`, `wiki_slugs=None`): the item archives
+    and its drained Source would too. Moving the Source in the wiki half while
+    the work half rewrites its `source_path` would overlap and refuse every
+    run, so the sweep rebases it now and leaves its own archive to the next
+    sweep -- which then succeeds with a `source_path` that still resolves."""
+    layout = _layout(tmp_path)
+    _write(layout, "work/x", work_status="resolved", phase="done")
+    source = _drained_work_item_source(layout, "work/x.md")
+
+    preview = archive.run_archive(layout, None, None, today=TODAY)
+    assert preview.ok and not preview.conflict
+    assert "sources/2026-11-x" not in preview.wiki_plan.tokens
+    assert preview.deferred == ("sources/2026-11-x",)
+
+    run = archive.run_archive(layout, None, None, today=TODAY, dry_run=False)
+
+    assert run.ok and run.result is not None and run.result.ok
+    assert (layout.bundle_dir / "work/_archive/x.md").is_file()
+    assert load(source).fm_data()["source_path"] == "work/_archive/x.md"
+
+    again = archive.run_archive(layout, None, None, today=TODAY, dry_run=False)
+
+    assert again.ok and again.wiki is not None and again.wiki.ok
+    archived = layout.bundle_dir / "sources/_archive/2026-11-x.md"
+    assert archived.is_file() and not source.exists()
+    assert load(archived).fm_data()["source_path"] == "work/_archive/x.md"
+
+
+def test_an_explicitly_archived_source_with_its_item_is_a_visible_conflict(tmp_path: Path) -> None:
+    """Naming the Source explicitly alongside its item is never resolved by
+    silently skipping the rebase: the overlap stays a `conflict` refusal and
+    nothing is applied."""
+    layout = _layout(tmp_path)
+    _write(layout, "work/x", work_status="resolved", phase="done")
+    source = _drained_work_item_source(layout, "work/x.md")
+    before = _snapshot(layout.bundle_dir)
+
+    run = archive.run_archive(layout, ["work/x"], ["sources/2026-11-x"], today=TODAY, dry_run=False)
+
+    assert not run.ok and run.conflict == ("sources/2026-11-x.md",)
+    assert run.result is None and run.deferred == ()
+    assert _snapshot(layout.bundle_dir) == before
+    assert source.is_file()
+
+
+def test_a_combined_sweep_defers_a_wiki_page_whose_move_edits_a_rebased_source(tmp_path: Path) -> None:
+    """A link-only overlap: the work-item Source links a rejected proposal
+    the wiki sweep archives, so that proposal's move would rewrite a link
+    inside the Source. The sweep holds the proposal back (with a warning)
+    rather than dropping the rebase, so the Source never keeps a dangling
+    `source_path`; the next sweep archives the proposal."""
+    layout = _layout(tmp_path)
+    _write(layout, "work/x", work_status="resolved", phase="done")
+    proposal = layout.bundle_dir / "proposals/one.md"
+    proposal.parent.mkdir(parents=True, exist_ok=True)
+    proposal.write_text(
+        "---\ntype: Proposal\ntitle: One\ndescription: d\ntarget: adrs/one.md\npage_status: rejected\n---\n\nbody\n",
+        encoding="utf-8",
+        newline="",
+    )
+    source = layout.bundle_dir / "sources/2026-11-x.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        "---\ntype: Source\ntitle: X\ndescription: d\nsource_kind: work-item\nsource_path: work/x.md\n"
+        "---\n\n## Key claims\n- Filed [one](/proposals/one.md).\n",
+        encoding="utf-8",
+        newline="",
+    )
+
+    run = archive.run_archive(layout, None, None, today=TODAY, dry_run=False)
+
+    assert run.ok and run.result is not None and run.result.ok
+    assert run.deferred == ("proposals/one",)
+    assert any("proposals/one" in warning and "next sweep" in warning for warning in archive.stranded_warnings(run))
+    assert load(source).fm_data()["source_path"] == "work/_archive/x.md"
+    assert proposal.is_file()
+
+    again = archive.run_archive(layout, None, None, today=TODAY, dry_run=False)
+
+    assert again.ok and again.deferred == () and again.wiki is not None and again.wiki.ok
+    assert (layout.bundle_dir / "proposals/_archive/one.md").is_file()
+    assert "[one](/proposals/_archive/one.md)" in source.read_text(encoding="utf-8")
+    assert load(source).fm_data()["source_path"] == "work/_archive/x.md"
+
+
+def test_a_source_path_under_the_items_directory_rebases(tmp_path: Path) -> None:
+    layout = _layout(tmp_path)
+    _write(layout, "work/x", work_status="resolved", phase="done")
+    design = layout.bundle_dir / "work/x/references/01-design.md"
+    design.parent.mkdir(parents=True, exist_ok=True)
+    design.write_text("# Design\n", encoding="utf-8")
+    source = _drained_work_item_source(layout, "work/x/references/01-design.md")
+
+    run = archive.run_archive(layout, ["work/x"], today=TODAY, dry_run=False)
+
+    assert run.result is not None and run.result.ok, run.result.failures if run.result is not None else None
+    assert load(source).fm_data()["source_path"] == "work/_archive/x/references/01-design.md"
+    assert (layout.bundle_dir / "work/_archive/x/references/01-design.md").is_file()
+
+
+def test_planning_a_rebase_leaves_the_shared_bundle_untouched(tmp_path: Path) -> None:
+    """The rebase edits a fresh parse: the same bundle snapshot goes on to
+    plan and apply the wiki half, so its documents must stay pristine."""
+    layout = _layout(tmp_path)
+    _write(layout, "work/x", work_status="resolved", phase="done")
+    _drained_work_item_source(layout, "work/x.md")
+    bundle = load_workspace_bundle(layout, ignore=ARCHIVE_IGNORE)
+    before = bundle.concepts["sources/2026-11-x"].serialize()
+    plan = plan_archive(bundle, load_items(bundle), ["work/x"])
+
+    rebases = archive._source_rebases(plan, bundle)
+    planned = archive._plan_with_source_rebase(plan, bundle, rebases)
+
+    assert rebases == {"sources/2026-11-x.md": "work/_archive/x.md"}
+    assert any(write.member == "sources/2026-11-x.md" for write in planned.writes)
+    assert bundle.concepts["sources/2026-11-x"].serialize() == before

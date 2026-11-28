@@ -29,10 +29,12 @@ from gw_work.commands import (
     run_reparent,
     run_status,
 )
+from gw_work.ingest_brief import IngestBrief, run_ingest_brief
 
 __all__ = [
     "ArchiveRun",
     "FilingRun",
+    "IngestBrief",
     "IngestQueueReport",
     "ItemRead",
     "ItemSource",
@@ -45,6 +47,7 @@ __all__ = [
     "apply_mutation",
     "run_archive",
     "run_file",
+    "run_ingest_brief",
     "run_ingest_queue",
     "run_item_read",
     "run_lint",

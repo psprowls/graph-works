@@ -204,7 +204,13 @@ def advance(
             path, result, None, "phase-mismatch", f"expected phase {expected_phase!r}; observed phase {actual_phase!r}"
         )
     repair = result.repair if not return_ and tuple(b.kind for b in result.blockers) == ("phase-off-path",) else None
-    if result.blockers and repair is None:
+    reopened_return = (
+        return_
+        and result.on_return is not None
+        and result.repair == result.on_return
+        and tuple(b.kind for b in result.blockers) == ("waiting-on-children",)
+    )
+    if result.blockers and repair is None and not reopened_return:
         return _refused(path, result, None, "blocked", "; ".join(blocker_messages(result)))
     trigger: Trigger
     transition: Transition | None

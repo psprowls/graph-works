@@ -860,3 +860,51 @@ def test_off_path_advance_repairs_phase_without_completing_the_skipped_stage():
     assert advance((item,), item.path, today=TODAY, return_=True).refusal == "blocked"
     held = HoldFact(path=item.path, decision_id="D-001", shape="question", phase="plan")
     assert advance((item,), item.path, today=TODAY, hold=held).refusal == "blocked"
+
+
+# --- a return for an epic reopened by later children ------------------------
+
+
+def _reopened_epic():
+    child_path = "work/parent-int/children/bug-late"
+    parent = _stamped("Epic", child_paths=(child_path,))
+    child = make_item(
+        child_path,
+        type="Bug",
+        parent_path=parent.path,
+        ancestor_paths=(parent.path,),
+        work_status="open",
+        phase="execute",
+    )
+    return parent, child
+
+
+def test_a_reopened_epic_accepts_a_return():
+    parent, child = _reopened_epic()
+    plan = advance((parent, child), parent.path, today=TODAY, return_=True)
+    assert plan.refusal is None
+    assert plan.trigger == "return"
+    assert FieldChange("phase", "finish", "execute") in plan.changes
+
+
+def test_a_reopened_epic_without_return_is_still_blocked():
+    parent, child = _reopened_epic()
+    plan = advance((parent, child), parent.path, today=TODAY, resolved_in="abc1234")
+    assert plan.refusal == "blocked"
+    assert plan.changes == ()
+
+
+def test_a_return_stays_refused_for_a_non_reopened_blocked_route():
+    item = make_item("a", type="Widget", phase="finish")
+    plan = advance((item,), item.path, today=TODAY, return_=True)
+    assert plan.refusal == "blocked"
+
+
+def test_router_repair_and_advance_return_agree_for_a_reopened_epic():
+    parent, child = _reopened_epic()
+    plan = advance((parent, child), parent.path, today=TODAY, return_=True)
+    route = plan.route
+    assert route is not None
+    assert route.repair is not None
+    assert route.repair == route.on_return
+    assert plan.transition == route.on_return

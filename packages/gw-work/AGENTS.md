@@ -16,7 +16,6 @@ Application slice over resolved kernel primitives. May import the declared `gw_p
 - `ingest_brief`: the read-only whole-item ingest brief (`run_ingest_brief`) and the eligibility decision (`refusal_for`) the ingest queue in `commands` shares; composes `work_tracker_okf.manifest` with `doc_wiki_okf.sources`.
 - `reconcile`, `obligations`: artifact and obligation operations.
 - `path_report`, `affecting`, `ahead_behind`, `artifact_bodies`: path, target and body projections.
-- `transactions`: delegation to pipeline transaction APIs; preserve monkeypatch seams.
 - `archive.commands`: archival plans and execution.
 
 ## Tests

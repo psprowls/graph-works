@@ -953,3 +953,97 @@ def test_direct_mutations_store_a_multiline_question_on_one_line(tmp_path: Path)
 
     decisions.supersede(ledger, "D-001", lock=lock, question=MULTILINE_QUESTION, prose="**Answer:** go")
     _assert_stored_on_one_line(ledger, "D-002", "answered")
+
+
+# -- Non-UTF-8 ledgers: lenient read, strict write ------------------------------
+
+OPEN_ENTRY = "# Decisions\n\n## D-001 — Choose a path?\nstatus: open\naffects: [work/feature-a]\n"
+ONE_BAD_BYTE = (OPEN_ENTRY + "\n**Rationale:** caf").encode("utf-8") + b"\xe9\n"
+
+
+def test_load_recovers_entries_from_a_ledger_with_one_bad_byte(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.write_bytes(ONE_BAD_BYTE)
+    parsed = load(ledger)
+    assert [e.id for e in parsed.entries] == ["D-001"]
+    assert parsed.damage is not None
+    assert parsed.warnings[0] == parsed.damage
+    assert str(ledger) in parsed.damage
+    assert f"byte {len(ONE_BAD_BYTE) - 2}" in parsed.damage
+
+
+def test_load_recovers_an_open_entry_from_a_cp1252_ledger(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.write_bytes(OPEN_ENTRY.encode("cp1252"))
+    parsed = load(ledger)
+    assert [(e.id, e.question, e.status, e.affects) for e in parsed.entries] == [
+        ("D-001", "Choose a path?", "open", ("work/feature-a",))
+    ]
+    assert parsed.damage is not None
+
+
+def test_load_does_not_raise_on_a_utf16_ledger(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.write_bytes(OPEN_ENTRY.encode("utf-16"))
+    parsed = load(ledger)
+    assert parsed.entries == []
+    assert parsed.damage is not None
+    assert parsed.warnings[0] == parsed.damage
+
+
+def test_load_reports_no_damage_for_a_valid_or_absent_ledger(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    assert load(ledger).damage is None
+    ledger.write_text(CANONICAL, encoding="utf-8", newline="\n")
+    assert load(ledger).damage is None
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        lambda ledger: plan_append(
+            ledger,
+            question="q?",
+            status="open",
+            answer=None,
+            rationale=None,
+            if_wrong=None,
+            affects=(),
+            on=DAY,
+            decided_by="user",
+        ),
+        lambda ledger: plan_update(ledger, "D-001", answer="a", rationale=None, on=DAY, decided_by="user"),
+        lambda ledger: plan_amend(
+            ledger, "D-001", answer="a", note="n", rationale=None, affects=None, on=DAY, decided_by="user"
+        ),
+        lambda ledger: plan_supersede(
+            ledger, "D-001", question="q?", answer="a", rationale=None, on=DAY, decided_by="user"
+        ),
+        lambda ledger: plan_refusal(ledger, "hold-affects", "detail"),
+        lambda ledger: append(ledger, lock=ledger.with_suffix(".lock"), question="q?", status="open"),
+        lambda ledger: set_fields(ledger, "D-001", lock=ledger.with_suffix(".lock"), status="open"),
+        lambda ledger: supersede(
+            ledger, "D-001", lock=ledger.with_suffix(".lock"), question="q?", prose="p", decided="today"
+        ),
+    ],
+    ids=["append", "update", "amend", "supersede", "refusal", "direct-append", "set-fields", "direct-supersede"],
+)
+def test_every_write_path_refuses_an_undecodable_ledger(tmp_path: Path, plan) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.write_bytes(ONE_BAD_BYTE)
+    with pytest.raises(decisions.LedgerUndecodable) as caught:
+        plan(ledger)
+    message = str(caught.value)
+    assert str(ledger) in message
+    assert "re-save it as UTF-8; nothing was written" in message
+    assert ledger.read_bytes() == ONE_BAD_BYTE
+
+
+def test_apply_refuses_a_ledger_damaged_after_planning(tmp_path: Path) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.write_text(CANONICAL, encoding="utf-8", newline="\n")
+    plan = plan_update(ledger, "D-001", answer="a", rationale=None, on=DAY, decided_by="user")
+    ledger.write_bytes(ONE_BAD_BYTE)
+    with pytest.raises(decisions.LedgerUndecodable):
+        apply_plan(plan, lock=_lock(tmp_path))
+    assert ledger.read_bytes() == ONE_BAD_BYTE

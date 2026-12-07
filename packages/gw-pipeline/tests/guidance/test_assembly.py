@@ -654,10 +654,36 @@ def test_a_repo_warning_survives_a_graph_failure_and_comes_first(
     assert g.warnings[1].startswith("code graph unreadable: disk gone")
 
 
-def test_an_undecodable_ledger_drops_only_stream_three(tmp_path: Path) -> None:
+def test_an_undecodable_ledger_is_reported_and_the_others_still_run(tmp_path: Path) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
-    (layout.bundle_dir / LEAF / "references" / "00-decisions.md").write_bytes(b"# Decisions\n\n\xff\xfe bad\n")
+    ledger = layout.bundle_dir / LEAF / "references" / "00-decisions.md"
+    ledger.write_bytes(b"# Decisions\n\n\xff\xfe bad\n")
+    bundle, items, leaf = _load(layout)
+    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
+    damaged = [w for w in g.warnings if w.startswith("decision ledgers unreadable: ")]
+    assert len(damaged) == 1
+    assert str(ledger) in damaged[0]
+    assert [e.kind for e in g.entries] == ["ledger", "ledger"]
+
+
+def test_a_damaged_ledger_keeps_its_recovered_entries(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    ledger = layout.bundle_dir / LEAF / "references" / "00-decisions.md"
+    ledger.write_bytes(ledger.read_bytes() + b"\ncaf\xe9\n")
+    bundle, items, leaf = _load(layout)
+    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
+    assert any(w.startswith("decision ledgers unreadable: ") for w in g.warnings)
+    assert [e.kind for e in g.entries] == ["ledger", "ledger", "ledger"]
+
+
+def test_a_ledger_that_cannot_be_read_drops_only_stream_three(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    ledger = layout.bundle_dir / LEAF / "references" / "00-decisions.md"
+    ledger.unlink()
+    ledger.mkdir()
     bundle, items, leaf = _load(layout)
     g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
     assert any(w.startswith("decision ledgers unreadable: ") for w in g.warnings)

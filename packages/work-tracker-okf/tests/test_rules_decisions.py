@@ -741,3 +741,18 @@ def test_the_resolved_detail_is_in_number_order(tmp_path: Path) -> None:
     _child_with_spec(tmp_path, "# Spec\n\nD-100, D-10 and D-2.\n")
     (message,) = _codes(tmp_path, "decisions.cite-missing")
     assert message.endswith(f"resolved citations: D-2 -> {_rel(_EPIC)}, D-10 -> {_rel(_EPIC)}")
+
+
+def test_a_non_utf8_ledger_is_reported_and_does_not_raise(tmp_path: Path) -> None:
+    _epic(tmp_path)
+    _ledger(tmp_path, "## D-001 — a?\nstatus: open\n")
+    ledger = artifact_ref(_EPIC, MANAGED_ARTIFACTS["decisions"]).path(tmp_path)
+    ledger.write_bytes(ledger.read_bytes() + b"\ncaf\xe9\n")
+    warns = [
+        finding
+        for finding in lane_report(tmp_path).findings
+        if finding.code == "decisions.entry-invalid" and finding.severity == "warn"
+    ]
+    assert len(warns) == 1
+    assert str(ledger) in warns[0].message
+    assert "UTF-8" in warns[0].message

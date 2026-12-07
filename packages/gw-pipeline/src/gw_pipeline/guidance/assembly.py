@@ -249,8 +249,9 @@ def ledger_candidates(
     "Same repository" compares resolved repos -- the nearest `repo:` over each
     item's ancestor chain (`declared_repo`), else *fallback_repo* -- so a child
     that inherits its parent's `repo:` counts, and the overlap agrees with the
-    closure's repository resolution. Propagates `OSError` / `UnicodeDecodeError` from a
-    ledger read; `assemble_guidance` drops the stream on those.
+    closure's repository resolution. Propagates `OSError` from a ledger read;
+    `assemble_guidance` drops the stream on it. A ledger that is not UTF-8 keeps
+    its recovered entries and adds its `damage` to the returned warnings.
 
     The nearest Epic/Release ancestor's ledger is skipped (`covered_epic`): the
     `epic_brief` carried-context slot carries its answered entries inline, unbudgeted.
@@ -282,11 +283,15 @@ def ledger_candidates(
 
     titles = {other.path: other.title for other in items}
     candidates: list[Candidate] = []
+    warnings: list[str] = []
     missing = 0
     for owner, relation in why.items():  # insertion order: own, ancestors, overlaps
         ref = ledger_ref(owner)
         group = page_heading(titles.get(owner) or owner, ref.resource)
-        for decision in _decisions.load(ref.path(bundle_root)).entries:
+        parsed = _decisions.load(ref.path(bundle_root))
+        if parsed.damage is not None:
+            warnings.append(f"decision ledgers unreadable: {parsed.damage}")
+        for decision in parsed.entries:
             if decision.status != "answered":
                 continue
             answer = prose_block(decision, "Answer")
@@ -296,8 +301,9 @@ def ledger_candidates(
             text = ledger_block(decision.id, decision.question, answer)
             entry = GuidanceEntry("ledger", ref.resource, decision.id, relation, text, _tokens(text))
             candidates.append(Candidate("ledger", group, entry))
-    warnings = (MISSING_ANSWER_WARNING.format(count=missing),) if missing else ()
-    return candidates, warnings
+    if missing:
+        warnings.append(MISSING_ANSWER_WARNING.format(count=missing))
+    return candidates, tuple(warnings)
 
 
 def _claims_stream(
@@ -369,7 +375,7 @@ def assemble_guidance(
     fallback_repo = next(iter(declared)) if len(declared) == 1 else None
     try:
         ledger, ledger_warnings = ledger_candidates(bundle.root, items, item, fallback_repo=fallback_repo)
-    except (OSError, UnicodeDecodeError) as exc:
+    except OSError as exc:
         warnings.append(f"decision ledgers unreadable: {exc}; ledger decisions skipped")
     else:
         candidates += ledger

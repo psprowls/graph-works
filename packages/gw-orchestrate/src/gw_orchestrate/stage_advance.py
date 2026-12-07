@@ -103,11 +103,13 @@ class StageAdvance:
     every git-derived field above it is `None` for one known reason rather
     than for an unknown one.
 
-    `warnings` carries the gate's note for a workspace-only item and the
-    plan-exit affects-drift check. Gate *failures*
-    are refusals, never warnings.
-    At `plan -> execute` it also carries the advisory affects-drift check
-    (plan-named files outside `affects`), on a dry run too.
+    `warnings` carries four things. At `plan -> execute`, the advisory
+    affects-drift check (plan-named files outside `affects`), on a dry run
+    too. On a transition that stamps a spec baseline, that stamp's warnings.
+    On a completed `execute`, the gate's note: either the workspace-only pass
+    or the `gate receipt: <owner> run <id>` line with any receipt-read warnings
+    joined onto it. On a live publish, `finish_obligations: coverage
+    unreadable`. Gate *failures* are refusals, never warnings.
     """
 
     outcome: AdvanceOutcome
@@ -190,11 +192,6 @@ class AdvanceRequest:
     """
 
 
-def _is_top_level(item: WorkItem) -> bool:
-    """Whether *item* is physically top-level: it falls back to the declared checkout, a descendant to its anchor."""
-    return item.parent_path is None
-
-
 def run_stage_advance(
     layout: WorkspaceLayout,
     request: AdvanceRequest,
@@ -224,14 +221,21 @@ def run_stage_advance(
     call; exceptions propagate. The callback must not mutate the candidate or
     workspace. Dry runs never invoke it. Omitting it preserves CLI behavior.
 
-    The callback sees the routed advance under the decision-owner lock, before
-    the commit gate. That gate may still refuse or add diagnostics;
-    it cannot select a different transition after validation.
+    The callback sees the routed advance before the commit gate. That gate may
+    still refuse or add diagnostics; it cannot select a different transition
+    after validation.
 
-    Live advances hold the decision owner's lock across the read, hold
-    resolution, routing, commit gate and mutation. Dry runs resolve holds
-    without locking except for receipt-guarded finish verification. On win32,
-    `okf_ext.locking` gives up after ten one-second
+    A live advance of an item the bundle holds runs the read, hold resolution,
+    routing, `before_apply`, the commit gate and mutation under the decision
+    owner's lock. Two kinds of live call are answered by the unlocked path
+    instead. An advance of an item the bundle does not hold is routed there to
+    a refusal; `before_apply` still sees that refused candidate, unless the call
+    is a return or passes `return_scope` without `return_`. A return is first
+    previewed there, and a refused preview is the answer, which `before_apply`
+    never sees.
+
+    Dry runs resolve holds without locking except for receipt-guarded finish
+    verification. On win32, `okf_ext.locking` gives up after ten one-second
     retries and raises `OSError` naming the lock; the CLI reports it as `io`.
 
     Raises:

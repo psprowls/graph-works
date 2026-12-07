@@ -99,7 +99,9 @@ def test_only_the_changed_unit_reruns_and_advance_accepts_mixed_evidence(env: Ga
     reused = {unit.name: unit.reused_from for unit in second.units if not unit.ran}
     assert reused == dict.fromkeys(("a", "b"), Reuse(env.path, first.run_id))
     assert run_gate_check(env.layout, env.path).status == "satisfied"
-    result = stage.run_stage_advance(env.layout, env.path, today=TODAY, repo=env.main, dry_run=False)
+    result = stage.run_stage_advance(
+        env.layout, stage.AdvanceRequest(env.path, today=TODAY, repo=env.main, dry_run=False)
+    )
     assert result.outcome.written, result.outcome.plan.detail
     assert result.gate_receipt is not None
     assert {unit.name: (unit.owner, unit.run_id) for unit in result.gate_receipt.units} == {

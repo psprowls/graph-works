@@ -11,7 +11,7 @@ from gw_kernel import apply_init, plan_init
 from gw_kernel.testing.transactions import init_git as _init_git
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_orchestrate.commands import run_orchestrate
-from gw_orchestrate.stage_advance import run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
 from gw_work import commands as work
 from ruamel.yaml import YAML
 
@@ -84,7 +84,9 @@ def test_advance_agrees_with_next_on_a_workspace_path(tmp_path: Path) -> None:
     _spec(layout, FEATURE)
     _set_shared_path(layout, SKIP_PLAN)
     repo = _init_git(layout.root.parent)
-    advanced = run_stage_advance(layout, FEATURE, today=TODAY, expected_phase="design", cwd=repo, dry_run=True)
+    advanced = run_stage_advance(
+        layout, AdvanceRequest(FEATURE, today=TODAY, expected_phase="design", cwd=repo, dry_run=True)
+    )
     phase = next(change.after for change in advanced.outcome.plan.changes if change.key == "phase")
     assert phase == work.run_next(layout, FEATURE).route.on_complete.phase == "execute"
 
@@ -97,7 +99,9 @@ def test_malformed_path_blocks_advance_and_writes_nothing(tmp_path: Path) -> Non
     _break_local(layout)
     before = {p: p.read_bytes() for p in layout.bundle_dir.rglob("*") if p.is_file()}
     with pytest.raises(WorkspaceError, match=r"workflow\.local\.yaml"):
-        run_stage_advance(layout, FEATURE, today=TODAY, expected_phase="design", cwd=repo, dry_run=False)
+        run_stage_advance(
+            layout, AdvanceRequest(FEATURE, today=TODAY, expected_phase="design", cwd=repo, dry_run=False)
+        )
     assert {p: p.read_bytes() for p in layout.bundle_dir.rglob("*") if p.is_file()} == before
 
 
@@ -113,7 +117,7 @@ def test_advance_without_dispatch_rules_names_the_manifest(tmp_path: Path) -> No
     yaml.dump(data, buffer)
     layout.manifest_path.write_text(buffer.getvalue(), encoding="utf-8", newline="")
     with pytest.raises(WorkspaceError, match=r"workflow_config") as raised:
-        run_stage_advance(layout, FEATURE, today=TODAY, expected_phase="design", cwd=repo, dry_run=True)
+        run_stage_advance(layout, AdvanceRequest(FEATURE, today=TODAY, expected_phase="design", cwd=repo, dry_run=True))
     assert str(layout.manifest_path) in str(raised.value)
 
 
@@ -124,7 +128,7 @@ def test_advance_without_the_shared_dispatch_file_refuses(tmp_path: Path) -> Non
     repo = _init_git(layout.root.parent)
     (layout.root / "workflow.yaml").unlink()
     with pytest.raises(WorkspaceError, match=r"workflow\.yaml"):
-        run_stage_advance(layout, FEATURE, today=TODAY, expected_phase="design", cwd=repo, dry_run=True)
+        run_stage_advance(layout, AdvanceRequest(FEATURE, today=TODAY, expected_phase="design", cwd=repo, dry_run=True))
 
 
 def test_orchestrate_plans_the_same_stage_next_dispatches(tmp_path: Path) -> None:
@@ -160,7 +164,9 @@ def test_unstamped_design_has_spec_advance_matches_next(tmp_path: Path, dry_run:
     page = layout.bundle_dir / f"{FEATURE}.md"
     before = page.read_bytes()
     preview = work.run_next(layout, FEATURE)
-    advanced = run_stage_advance(layout, FEATURE, today=TODAY, expected_phase="design", cwd=repo, dry_run=dry_run)
+    advanced = run_stage_advance(
+        layout, AdvanceRequest(FEATURE, today=TODAY, expected_phase="design", cwd=repo, dry_run=dry_run)
+    )
     assert advanced.outcome.plan.refusal is None
     phase = next(change.after for change in advanced.outcome.plan.changes if change.key == "phase")
     assert phase == preview.route.on_complete.phase == "execute"

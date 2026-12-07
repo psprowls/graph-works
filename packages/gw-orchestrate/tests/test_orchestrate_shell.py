@@ -240,7 +240,7 @@ def test_dry_run_stage_advance_writes_nothing(tmp_path: Path) -> None:
     path = "work/feature-a"
     _write(layout, path)
     before = (layout.bundle_dir / f"{path}.md").read_bytes()
-    result = stage.run_stage_advance(layout, path, today=TODAY)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY))
     assert result.application is None
     assert (layout.bundle_dir / f"{path}.md").read_bytes() == before
 
@@ -260,7 +260,7 @@ def test_live_stage_exit_is_journaled_and_does_not_stamp_the_pointer(tmp_path: P
     from gw_work import commands as work
 
     assert work.run_regen_indexes(layout, dry_run=False).application.ok
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
     assert result.application is not None and result.application.ok
     assert result.application.journal.is_file()
     assert result.outcome.plan.trigger == "complete"
@@ -281,7 +281,7 @@ def test_stage_advance_commits_pending_guidance(tmp_path: Path) -> None:
     guidance = layout.bundle_dir / path / "references/guidance-design.md"
     guidance.write_text("# Guidance\n", encoding="utf-8", newline="\n")
 
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     assert result.application is not None and result.application.commit is not None
     assert result.application.commit.status == "committed"
@@ -301,7 +301,7 @@ def test_live_stage_exit_leaves_an_existing_pointer_on_the_session_phase(tmp_pat
     _write(layout, path)
     assert work.run_regen_indexes(layout, dry_run=False).application.ok
     provenance.write_active_work(layout, path, "plan", updated=TODAY.isoformat())
-    stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
     assert _pointer(layout) == {"path": path, "phase": "plan", "updated": TODAY.isoformat()}
 
 
@@ -312,7 +312,7 @@ def test_live_dispatch_transition_stamps_the_entered_phase(tmp_path: Path) -> No
     from gw_work import commands as work
 
     assert work.run_regen_indexes(layout, dry_run=False).application.ok
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
     assert result.outcome.plan.trigger == "dispatch"
     assert result.pointer_path == layout.cache_dir / "active-work.json"
     assert _pointer(layout) == {"path": path, "phase": "design", "updated": TODAY.isoformat()}
@@ -325,7 +325,7 @@ def test_execute_dispatch_transition_without_a_phase_change_still_stamps(tmp_pat
     from gw_work import commands as work
 
     assert work.run_regen_indexes(layout, dry_run=False).application.ok
-    result = stage.run_stage_advance(layout, path, today=TODAY, owner="pat", dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, owner="pat", dry_run=False))
     assert result.application is not None and result.application.ok
     assert result.outcome.plan.trigger == "dispatch"
     assert _pointer(layout) == {"path": path, "phase": "execute", "updated": TODAY.isoformat()}
@@ -340,7 +340,9 @@ def test_return_transition_does_not_restamp_the_pointer(tmp_path: Path) -> None:
     _write(layout, path, phase="finish", work_status="in-progress")
     assert work.run_regen_indexes(layout, dry_run=False).application.ok
     provenance.write_active_work(layout, path, "finish", updated=TODAY.isoformat())
-    result = stage.run_stage_advance(layout, path, today=TODAY, return_=True, return_scope=("Rework",), dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest(path, today=TODAY, return_=True, return_scope=("Rework",), dry_run=False)
+    )
     assert result.application is not None and result.application.ok
     assert result.outcome.plan.trigger == "return"
     assert result.pointer_path is None
@@ -355,7 +357,7 @@ def test_refused_stage_advance_writes_no_page_pointer_or_journal(tmp_path: Path)
     _write(layout, child)
     page = layout.bundle_dir / f"{epic}.md"
     before = page.read_bytes()
-    result = stage.run_stage_advance(layout, epic, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(epic, today=TODAY, dry_run=False))
     assert result.outcome.plan.refusal is not None
     assert result.application is None
     assert result.results_path is None and result.pointer_path is None
@@ -367,13 +369,13 @@ def test_release_finish_forwards_released_at_to_the_domain_plan(tmp_path: Path) 
     layout = _workspace(tmp_path)
     path = "work/release-v1"
     _write(layout, path, type="Release", phase="finish", affects=("gw:workspace",))
-    result = stage.run_stage_advance(layout, path, today=TODAY, released_at=TODAY)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, released_at=TODAY))
     assert result.outcome.plan.refusal is None
     assert any(change.key == "released_at" and change.after == TODAY for change in result.outcome.plan.changes)
 
 
 def test_stage_advance_unknown_path_returns_domain_refusal(tmp_path: Path) -> None:
-    result = stage.run_stage_advance(_workspace(tmp_path), "work/missing", today=TODAY)
+    result = stage.run_stage_advance(_workspace(tmp_path), stage.AdvanceRequest("work/missing", today=TODAY))
     assert result.outcome.plan.refusal == "unknown-path"
 
 
@@ -528,7 +530,7 @@ def test_the_plan_exit_warns_on_affects_drift_and_still_advances(tmp_path: Path,
     path = "work/feature-a"
     _ready(layout, path, phase="plan")
     _plan_text(layout, path, _DRIFT_PLAN)
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=dry_run)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=dry_run))
     assert result.outcome.plan.refusal is None
     assert [w for w in result.warnings if w.startswith("affects drift")] == [_DRIFT_WARNING]
     if not dry_run:
@@ -540,7 +542,7 @@ def test_a_covered_plan_adds_no_drift_warning(tmp_path: Path) -> None:
     path = "work/feature-a"
     _ready(layout, path, phase="plan")
     _plan_text(layout, path, "**Files:**\n- Modify: `packages/a/x.py`\n")
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=True)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=True))
     assert not [w for w in result.warnings if w.startswith("affects drift")]
 
 
@@ -548,7 +550,7 @@ def test_a_plan_with_no_file_bullets_says_so(tmp_path: Path) -> None:
     layout = _initialized_workspace(tmp_path)
     path = "work/feature-a"
     _ready(layout, path, phase="plan")
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=True)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=True))
     assert "affects drift: no file bullets found in the plan" in result.warnings
 
 
@@ -556,7 +558,7 @@ def test_the_drift_check_runs_only_at_plan_exit(tmp_path: Path) -> None:
     layout = _initialized_workspace(tmp_path)
     path = "work/feature-a"
     _ready(layout, path, phase="execute")
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=True)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=True))
     assert not [w for w in result.warnings if w.startswith("affects drift")]
 
 
@@ -580,7 +582,7 @@ def test_the_execute_stage_writes_the_results_stub(tmp_path: Path) -> None:
     _ready(layout, path)
     wt = place_item(layout, repo, path)
     gate_ready(layout, repo, path, tree_of=wt)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.results_path is not None and result.results_path.is_file()
     assert "Execute — results" in result.results_path.read_text(encoding="utf-8")
 
@@ -593,7 +595,7 @@ def test_the_execute_stage_reads_the_recorded_baseline_with_no_flag(tmp_path: Pa
     _ready(layout, path, extra=f"start_sha: {fork}\n")
     wt = place_item(layout, repo, path)
     gate_ready(layout, repo, path, tree_of=wt)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.results_path is not None and result.results_path.is_file()
 
 
@@ -604,7 +606,9 @@ def test_the_finish_stage_never_derives_a_start_sha(tmp_path: Path) -> None:
     repo, _fork = _code_repo(tmp_path / "c")
     path = "work/feature-a"
     _ready(layout, path, phase="finish")
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, resolved_in="pr-1", dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, resolved_in="pr-1", dry_run=False)
+    )
     assert result.results_path is None
 
 
@@ -714,7 +718,7 @@ def test_a_dirty_execute_stage_is_refused_and_writes_nothing(tmp_path: Path) -> 
     _dirty(wt)
     page = layout.bundle_dir / f"{path}.md"
     before = page.read_bytes()
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal == "uncommitted-work"
     assert "packages/a/left-behind.py" in result.outcome.plan.detail
     assert result.outcome.plan.trigger is None
@@ -731,7 +735,7 @@ def test_dirt_outside_the_declared_affects_does_not_refuse(tmp_path: Path) -> No
     wt = place_item(layout, repo, path)
     _dirty(wt, "elsewhere/unrelated.py")
     gate_ready(layout, repo, path, tree_of=wt)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal is None
 
 
@@ -741,7 +745,7 @@ def test_an_execute_stage_with_no_commits_of_its_own_is_refused(tmp_path: Path) 
     path = "work/feature-a"
     _ready(layout, path)
     place_item(layout, repo, path, commit=False)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal == "no-commits"
 
 
@@ -752,7 +756,7 @@ def test_a_clean_execute_stage_with_commits_advances_unchanged(tmp_path: Path) -
     _ready(layout, path)
     wt = place_item(layout, repo, path)
     gate_ready(layout, repo, path, tree_of=wt)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal is None
     assert result.outcome.written
 
@@ -764,7 +768,7 @@ def test_the_gate_scopes_its_read_to_code_affects(tmp_path: Path) -> None:
     _ready(layout, path, affects=("gw:workspace", "packages/a"))
     wt = place_item(layout, repo, path)
     _dirty(wt)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal == "uncommitted-work"
 
 
@@ -786,7 +790,7 @@ def test_no_code_repository_refuses_no_repo(tmp_path: Path) -> None:
     layout = _workspace(tmp_path)
     path = "work/feature-a"
     _write(layout, path, phase="execute", work_status="in-progress")
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
     _refused_inertly(layout, path, result, "no-repo")
 
 
@@ -795,7 +799,7 @@ def test_an_empty_affects_refuses_no_affects(tmp_path: Path) -> None:
     repo, _fork = _code_repo(tmp_path / "c")
     path = "work/feature-a"
     _ready(layout, path, affects=())
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     _refused_inertly(layout, path, result, "no-affects")
 
 
@@ -803,7 +807,7 @@ def test_a_workspace_only_item_passes_without_a_repo(tmp_path: Path) -> None:
     layout = _initialized_workspace(tmp_path)
     path = "work/feature-a"
     _write(layout, path, phase="execute", work_status="in-progress", affects=("gw:workspace",))
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
     assert result.outcome.plan.refusal is None
     assert "phase: finish" in (layout.bundle_dir / f"{path}.md").read_text(encoding="utf-8")
     assert any("workspace-only" in warning for warning in result.warnings)
@@ -815,7 +819,7 @@ def test_a_non_repo_checkout_has_no_placement_and_refuses_worktree_missing(tmp_p
     (loose / "packages/a").mkdir(parents=True)
     path = "work/feature-a"
     _ready(layout, path)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=loose, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=loose, dry_run=False))
     _refused_inertly(layout, path, result, "worktree-missing")
 
 
@@ -831,7 +835,7 @@ def test_a_configured_broken_git_refuses_git_unavailable(tmp_path: Path) -> None
     broken.chmod(0o755)
     layout.local_manifest_path.write_text(f"toolchain:\n  git: {broken}\n", encoding="utf-8", newline="\n")
     stage.provenance._VALIDATED.clear()
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     _refused_inertly(layout, path, result, "git-unavailable")
     assert "license" in result.outcome.plan.detail
 
@@ -842,7 +846,7 @@ def test_a_missing_computed_worktree_refuses_instead_of_reading_the_repo(tmp_pat
     path = "work/feature-a"
     _ready(layout, path)
     declare_code(layout, repo)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     _refused_inertly(layout, path, result, "worktree-missing")
 
 
@@ -856,7 +860,9 @@ def test_a_missing_computed_worktree_refuses_even_when_cwd_is_another_checkout(t
     path = "work/feature-a"
     _ready(layout, path)
     declare_code(layout, repo)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, cwd=other, dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, cwd=other, dry_run=False)
+    )
     _refused_inertly(layout, path, result, "worktree-missing")
 
 
@@ -865,7 +871,9 @@ def test_finish_never_claims_the_recorded_execute_baseline(tmp_path: Path) -> No
     repo, fork = _code_repo(tmp_path / "c")
     path = "work/feature-a"
     _ready(layout, path, phase="finish", extra=f"start_sha: {fork}\n")
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, resolved_in="pr-1", dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, resolved_in="pr-1", dry_run=False)
+    )
     assert result.results_path is None
 
 
@@ -877,7 +885,7 @@ def test_an_unreadable_range_refuses_range_unreadable(tmp_path: Path, monkeypatc
     place_item(layout, repo, path)
     failure = stage.provenance.GitFailure("error", "boom")
     monkeypatch.setattr(stage.provenance, "strict_branch_range", lambda *args, **kwargs: failure)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     _refused_inertly(layout, path, result, "range-unreadable")
     assert "boom" in result.outcome.plan.detail
 
@@ -892,7 +900,7 @@ def test_a_parent_without_a_local_tip_refuses_range_unreadable(tmp_path: Path) -
     wt = place_item(layout, repo, path)
     subprocess.run(["git", "update-ref", "-d", "refs/heads/main"], cwd=repo, check=True, capture_output=True)
     assert wt.is_dir()
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     _refused_inertly(layout, path, result, "range-unreadable")
 
 
@@ -909,7 +917,7 @@ def test_a_dry_run_reports_the_same_refusal_and_writes_nothing(tmp_path: Path, c
         _net_zero_range(wt)
     page = layout.bundle_dir / f"{path}.md"
     before = page.read_bytes()
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=True)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=True))
     assert result.outcome.plan.refusal == code
     assert page.read_bytes() == before
 
@@ -922,7 +930,10 @@ def test_the_gate_fires_only_at_the_execute_boundary(tmp_path: Path, phase: str)
     _ready(layout, path, phase=phase, affects=("gw:workspace",) if phase == "finish" else ("packages/a",))
     _dirty(repo)
     result = stage.run_stage_advance(
-        layout, path, today=TODAY, repo=repo, resolved_in="pr-1" if phase == "finish" else None, dry_run=False
+        layout,
+        stage.AdvanceRequest(
+            path, today=TODAY, repo=repo, resolved_in="pr-1" if phase == "finish" else None, dry_run=False
+        ),
     )
     assert result.outcome.plan.refusal is None
 
@@ -933,7 +944,8 @@ def test_returning_an_item_at_finish_moves_it_back_to_execute(tmp_path: Path) ->
     path = "work/feature-a"
     _ready(layout, path, phase="finish")
     result = stage.run_stage_advance(
-        layout, path, today=TODAY, repo=repo, return_=True, return_scope=("Rework",), dry_run=False
+        layout,
+        stage.AdvanceRequest(path, today=TODAY, repo=repo, return_=True, return_scope=("Rework",), dry_run=False),
     )
     assert result.outcome.plan.refusal is None
     assert result.outcome.written
@@ -947,7 +959,8 @@ def test_returning_an_item_that_is_not_at_finish_is_refused(tmp_path: Path) -> N
     path = "work/feature-a"
     _ready(layout, path)
     result = stage.run_stage_advance(
-        layout, path, today=TODAY, repo=repo, return_=True, return_scope=("Rework",), dry_run=False
+        layout,
+        stage.AdvanceRequest(path, today=TODAY, repo=repo, return_=True, return_scope=("Rework",), dry_run=False),
     )
     assert result.outcome.plan.refusal == "return-not-available"
 
@@ -982,7 +995,7 @@ def test_commits_that_touch_nothing_in_scope_are_refused(tmp_path: Path) -> None
     _ready(layout, path)
     wt = place_item(layout, repo, path, commit=False)
     _net_zero_range(wt)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal == "no-affects-touched"
     assert "packages/a" in result.outcome.plan.detail
     assert result.outcome.plan.changes == ()
@@ -994,7 +1007,7 @@ def test_zero_commits_reports_no_commits_not_no_affects_touched(tmp_path: Path) 
     path = "work/feature-a"
     _ready(layout, path)
     place_item(layout, repo, path, commit=False)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal == "no-commits"
 
 
@@ -1005,7 +1018,7 @@ def test_commits_touching_the_declared_scope_advance(tmp_path: Path) -> None:
     _ready(layout, path)
     wt = place_item(layout, repo, path)
     gate_ready(layout, repo, path, tree_of=wt)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal is None
     assert result.outcome.plan.transition is not None
     assert result.outcome.plan.transition.phase == "finish"
@@ -1019,7 +1032,9 @@ def test_the_signal_does_not_fire_outside_execute_to_finish(tmp_path: Path, phas
     path = "work/feature-a"
     _ready(layout, path, phase=phase)
     _net_zero_range(repo)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, resolved_in="pr-1", dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, resolved_in="pr-1", dry_run=False)
+    )
     assert result.outcome.plan.refusal != "no-affects-touched"
 
 
@@ -1034,7 +1049,7 @@ def test_a_refusal_writes_nothing(tmp_path: Path) -> None:
     _net_zero_range(wt)
     page = layout.bundle_dir / f"{path}.md"
     before = page.read_bytes()
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal == "no-affects-touched"
     assert page.read_bytes() == before
     assert result.results_path is None
@@ -1051,7 +1066,7 @@ def test_an_execute_advance_registers_a_present_coverage_file(tmp_path: Path) ->
     coverage.parent.mkdir(parents=True, exist_ok=True)
     coverage.write_text("- [x] one\n- [ ] two\n", encoding="utf-8")
 
-    stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     page = load(layout.bundle_dir / f"{path}.md")
     ids = {source.id: source.resource for source in page.fm.sources}
@@ -1065,7 +1080,7 @@ def test_an_execute_advance_without_a_coverage_file_is_unchanged(tmp_path: Path)
     path = "work/feature-b"
     _ready(layout, path, phase="execute")
 
-    stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     page = load(layout.bundle_dir / f"{path}.md")
     assert "execute-coverage" not in {source.id for source in page.fm.sources}
@@ -1081,7 +1096,7 @@ def test_the_coverage_registration_rides_the_page_write(tmp_path: Path) -> None:
     coverage.parent.mkdir(parents=True, exist_ok=True)
     coverage.write_text("- [x] one\n", encoding="utf-8")
 
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     assert result.application is not None and result.application.ok
     assert result.application.written == (f"{path}.md",)
@@ -1109,7 +1124,7 @@ def test_the_execute_advance_records_unchecked_lines_as_coverage_obligations(tmp
     _ready(layout, path, phase="execute", affects=("gw:workspace",), extra=_DEFERRED_EXTRA)
     _coverage(layout, path, "- [x] one\n- [ ] live Orca test not run\n")
 
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     assert result.application is not None and result.application.ok
     assert result.application.written == (f"{path}.md",)
@@ -1127,9 +1142,11 @@ def test_a_return_then_re_advance_replaces_coverage_and_keeps_deferred(tmp_path:
     path = "work/feature-a"
     _ready(layout, path, phase="execute", affects=("gw:workspace",), extra=_DEFERRED_EXTRA)
     _coverage(layout, path, "- [ ] first caveat\n- [ ] second caveat\n")
-    assert stage.run_stage_advance(layout, path, today=TODAY, dry_run=False).application.ok
+    assert stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False)).application.ok
 
-    returned = stage.run_stage_advance(layout, path, today=TODAY, return_=True, return_scope=("Rework",), dry_run=False)
+    returned = stage.run_stage_advance(
+        layout, stage.AdvanceRequest(path, today=TODAY, return_=True, return_scope=("Rework",), dry_run=False)
+    )
     assert returned.application is not None and returned.application.ok
     assert len(_obligations(layout, path)) == 3
 
@@ -1140,7 +1157,7 @@ def test_a_return_then_re_advance_replaces_coverage_and_keeps_deferred(tmp_path:
         f"- [x] first caveat\n- [ ] second caveat\n\n## Returned scope {rid}\n\n"
         "Report state: reported\n\n- [x] R1: Rework -- completed\n",
     )
-    assert stage.run_stage_advance(layout, path, today=TODAY, dry_run=False).application.ok
+    assert stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False)).application.ok
 
     assert [(entry["origin"], entry["text"]) for entry in _obligations(layout, path)] == [
         ("deferred", "Tag the release"),
@@ -1154,7 +1171,7 @@ def test_an_advance_without_a_coverage_file_clears_coverage_obligations(tmp_path
     extra = _DEFERRED_EXTRA + "- text: stale caveat\n  origin: coverage\n  recorded: '2026-08-01'\n"
     _ready(layout, path, phase="execute", affects=("gw:workspace",), extra=extra)
 
-    stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     assert [entry["origin"] for entry in _obligations(layout, path)] == ["deferred"]
 
@@ -1166,7 +1183,7 @@ def test_an_undecodable_coverage_file_warns_and_still_advances(tmp_path: Path) -
     _ready(layout, path, phase="execute", affects=("gw:workspace",), extra=extra)
     _coverage(layout, path, b"- [ ] \xff\xfe broken\n")
 
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     assert result.application is not None and result.application.ok
     assert any(w.startswith("finish_obligations: coverage unreadable:") for w in result.warnings)
@@ -1181,7 +1198,7 @@ def test_no_coverage_and_no_obligations_leaves_the_key_absent(tmp_path: Path) ->
     path = "work/feature-d"
     _ready(layout, path, phase="execute", affects=("gw:workspace",))
 
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     assert "finish_obligations" not in (layout.bundle_dir / f"{path}.md").read_text(encoding="utf-8")
     assert "finish_obligations" not in {change.key for change in result.outcome.plan.changes}
@@ -1192,7 +1209,7 @@ def test_execute_advance_removes_malformed_obligations_without_coverage(tmp_path
     path = "work/feature-malformed"
     _ready(layout, path, phase="execute", affects=("gw:workspace",), extra="finish_obligations: nope\n")
 
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     assert result.application is not None and result.application.ok
     assert "finish_obligations" not in (layout.bundle_dir / f"{path}.md").read_text(encoding="utf-8")
@@ -1206,7 +1223,7 @@ def test_execute_advance_removes_explicit_null_obligations_without_coverage(tmp_
     path = "work/feature-null"
     _ready(layout, path, phase="execute", affects=("gw:workspace",), extra="finish_obligations:\n")
 
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     assert result.application is not None and result.application.ok
     assert "finish_obligations" not in (layout.bundle_dir / f"{path}.md").read_text(encoding="utf-8")
@@ -1220,7 +1237,7 @@ def test_execute_advance_keeps_valid_deferred_entries_from_a_malformed_list(tmp_
     path = "work/feature-mixed"
     _ready(layout, path, phase="execute", affects=("gw:workspace",), extra=_DEFERRED_EXTRA + "- invalid\n")
 
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     assert result.application is not None and result.application.ok
     assert _obligations(layout, path) == [{"text": "Tag the release", "origin": "deferred", "recorded": "2026-08-01"}]
@@ -1488,7 +1505,9 @@ def test_a_two_repo_advance_resolves_the_declared_repo_holding_the_cwd(tmp_path:
         ["git", "worktree", "add", "-b", "feature/ui", str(linked)], cwd=ui, check=True, capture_output=True, text=True
     )
 
-    result = stage.run_stage_advance(layout, "work/feature-solo", today=TODAY, cwd=linked, dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest("work/feature-solo", today=TODAY, cwd=linked, dry_run=False)
+    )
 
     assert result.outcome.plan.refusal is None
     assert result.repo_note is None
@@ -1500,7 +1519,9 @@ def test_a_two_repo_advance_from_a_declared_main_checkout_resolves_that_repo(tmp
     layout, code, _ui = _two_repo_stamping_workspace(tmp_path)
     calls = _captured_repo_roots(monkeypatch)
 
-    result = stage.run_stage_advance(layout, "work/feature-solo", today=TODAY, cwd=code / "packages", dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest("work/feature-solo", today=TODAY, cwd=code / "packages", dry_run=False)
+    )
 
     assert result.outcome.plan.refusal is None
     assert result.repo_note is None
@@ -1517,7 +1538,9 @@ def test_a_two_repo_advance_outside_every_declared_repo_skips_inference(tmp_path
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
 
-    result = stage.run_stage_advance(layout, "work/feature-solo", today=TODAY, cwd=elsewhere, dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest("work/feature-solo", today=TODAY, cwd=elsewhere, dry_run=False)
+    )
 
     assert result.outcome.plan.refusal is None
     changes = _stamped(result)
@@ -1533,7 +1556,7 @@ def test_a_two_repo_advance_with_a_repo_name_uses_that_repo(tmp_path: Path, monk
     calls = _captured_repo_roots(monkeypatch)
 
     result = stage.run_stage_advance(
-        layout, "work/feature-solo", today=TODAY, cwd=elsewhere, repo_name="ui", dry_run=False
+        layout, stage.AdvanceRequest("work/feature-solo", today=TODAY, cwd=elsewhere, repo_name="ui", dry_run=False)
     )
 
     assert result.outcome.plan.refusal is None
@@ -1548,7 +1571,9 @@ def test_a_tagged_advance_refuses_a_conflicting_repo_name(tmp_path: Path) -> Non
     layout, _code, _ui = _two_repo_stamping_workspace(tmp_path)
     _tag(layout, "work/feature-solo", "ui")
     with pytest.raises(WorkspaceError, match="conflicts"):
-        stage.run_stage_advance(layout, "work/feature-solo", today=TODAY, repo_name="code", dry_run=False)
+        stage.run_stage_advance(
+            layout, stage.AdvanceRequest("work/feature-solo", today=TODAY, repo_name="code", dry_run=False)
+        )
 
 
 def test_a_descendant_read_only_advance_does_not_stamp_from_cwd(tmp_path: Path, monkeypatch) -> None:
@@ -1558,7 +1583,8 @@ def test_a_descendant_read_only_advance_does_not_stamp_from_cwd(tmp_path: Path, 
     _detects(monkeypatch)
 
     result = stage.run_stage_advance(
-        layout, "work/epic-a/children/feature-a", today=TODAY, repo=tmp_path / "repo", dry_run=False
+        layout,
+        stage.AdvanceRequest("work/epic-a/children/feature-a", today=TODAY, repo=tmp_path / "repo", dry_run=False),
     )
 
     assert result.outcome.plan.refusal is None
@@ -1585,12 +1611,14 @@ def test_a_descendant_code_phase_advance_never_stamps_from_cwd(tmp_path: Path, m
 
     result = stage.run_stage_advance(
         layout,
-        "work/epic-a/children/feature-a",
-        today=TODAY,
-        repo=tmp_path / "repo",
-        owner="pat",
-        resolved_in="pr-1" if phase == "finish" else None,
-        dry_run=False,
+        stage.AdvanceRequest(
+            "work/epic-a/children/feature-a",
+            today=TODAY,
+            repo=tmp_path / "repo",
+            owner="pat",
+            resolved_in="pr-1" if phase == "finish" else None,
+            dry_run=False,
+        ),
     )
 
     assert result.outcome.plan.refusal is None, result.outcome.plan.detail
@@ -1606,12 +1634,14 @@ def test_a_direct_entry_test_gap_descendant_does_not_stamp_from_cwd(tmp_path: Pa
 
     result = stage.run_stage_advance(
         layout,
-        "work/epic-a/children/gap-x",
-        today=TODAY,
-        repo=tmp_path / "repo",
-        effort="small",
-        owner="pat",
-        dry_run=False,
+        stage.AdvanceRequest(
+            "work/epic-a/children/gap-x",
+            today=TODAY,
+            repo=tmp_path / "repo",
+            effort="small",
+            owner="pat",
+            dry_run=False,
+        ),
     )
 
     assert result.outcome.plan.refusal is None, result.outcome.plan.detail
@@ -1622,7 +1652,9 @@ def test_a_supervised_root_advance_with_the_opt_out_infers_nothing(tmp_path: Pat
     layout = _stamping_workspace(tmp_path)
     monkeypatch.setattr(stage.provenance, "worktree_state", lambda cwd, repo: pytest.fail("opt-out must not probe"))
 
-    result = stage.run_stage_advance(layout, "work/feature-solo", today=TODAY, repo=tmp_path / "repo", dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest("work/feature-solo", today=TODAY, repo=tmp_path / "repo", dry_run=False)
+    )
 
     assert result.outcome.plan.refusal is None
     assert "worktree" not in _stamped(result) and "branch" not in _stamped(result)
@@ -1646,7 +1678,7 @@ def test_an_open_decision_at_design_stops_advance_stamping_plan(tmp_path: Path) 
     spec.write_text("# Design\n", encoding="utf-8", newline="")
     ledger = spec.parent / "00-decisions.md"
     ledger.write_text(f"## D-001 — contradiction\nstatus: open\naffects: [{path}]\n", encoding="utf-8", newline="")
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
     assert result.outcome.plan.refusal == "blocked"
     assert load(layout.bundle_dir / f"{path}.md").fm_data()["phase"] == "design"
 
@@ -1804,6 +1836,7 @@ def test_an_in_bundle_repository_places_like_an_ordinary_one(tmp_path: Path) -> 
 
 
 def test_advance_matches_a_cwd_in_the_checkout_or_in_the_clone(tmp_path: Path) -> None:
+    from gw_kernel.workspace.repos import resolve_repos
     from gw_orchestrate.stage_advance import _resolve_repo
     from okf_io import load_bundle
     from work_tracker_okf.items import IGNORE, load_items
@@ -1820,8 +1853,9 @@ def test_advance_matches_a_cwd_in_the_checkout_or_in_the_clone(tmp_path: Path) -
     items = tuple(load_items(load_bundle(layout.bundle_dir, ignore=IGNORE)))
     item = next(candidate for candidate in items if candidate.path == item_path)
     for cwd in (checkout, checkout / "packages/a", clone):
-        repo, declared = _resolve_repo(layout, items, item, repo_name=None, cwd=cwd)
+        repo = _resolve_repo(layout, items, item, repo_name=None, cwd=cwd)
         assert (repo.name, repo.path, repo.source) == ("code", checkout, "cwd")
-        assert checkout in declared and clone not in declared
-    repo, _ = _resolve_repo(layout, items, item, repo_name=None, cwd=other)
+    declared = resolve_repos(layout)
+    assert checkout in declared and clone not in declared
+    repo = _resolve_repo(layout, items, item, repo_name=None, cwd=other)
     assert repo.name == "other"

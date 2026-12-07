@@ -73,12 +73,12 @@ def test_each_session_ends_labelled_with_the_phase_it_ran(tmp_path: Path) -> Non
 
     # plan session: step 3 touch, stage runs, step 5 exit advance (plan -> execute)
     work.run_touch_active_work(layout, path, today=TODAY)
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
     assert result.application is not None and result.application.ok
     assert _session_end_label(layout) == "plan"
 
     # execute session: step 2 dispatch advance (owner), step 3 touch
-    result = stage.run_stage_advance(layout, path, today=TODAY, owner="pat", dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, owner="pat", dry_run=False))
     assert result.application is not None and result.application.ok
     work.run_touch_active_work(layout, path, today=TODAY)
     assert _session_end_label(layout) == "execute"
@@ -91,6 +91,8 @@ def test_finish_session_keeps_its_own_label_through_done(tmp_path: Path) -> None
     assert work.run_regen_indexes(layout, dry_run=False).application.ok
 
     work.run_touch_active_work(layout, path, today=TODAY)
-    result = stage.run_stage_advance(layout, path, today=TODAY, resolved_in="abc1234", dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest(path, today=TODAY, resolved_in="abc1234", dry_run=False)
+    )
     assert result.application is not None and result.application.ok
     assert _session_end_label(layout) == "finish"

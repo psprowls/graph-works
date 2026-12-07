@@ -42,7 +42,7 @@ def test_the_commit_gate_and_results_read_the_childs_own_worktree(tmp_path: Path
     layout, repo = _scenario(tmp_path)
     child = place_item(layout, repo, CHILD)
     gate_ready(layout, repo, CHILD, tree_of=child)
-    result = stage.run_stage_advance(layout, CHILD, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(CHILD, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal is None, result.outcome.plan.detail
     assert result.results_path is not None
     assert _run(child, "rev-parse", "--short=7", "HEAD") in result.results_path.read_text(encoding="utf-8")
@@ -54,7 +54,7 @@ def test_a_receipt_for_trunk_only_does_not_satisfy_the_childs_tree(tmp_path: Pat
     layout, repo = _scenario(tmp_path)
     place_item(layout, repo, CHILD)
     gate_ready(layout, repo, CHILD)
-    result = stage.run_stage_advance(layout, CHILD, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(CHILD, today=TODAY, repo=repo, dry_run=False))
     _refused_inertly(layout, CHILD, result, "no-gate-receipt")
 
 
@@ -64,7 +64,7 @@ def test_a_commit_only_on_the_owner_branch_is_not_the_childs_work(tmp_path: Path
     (owner / "packages/a/x.py").write_text("owner\n", encoding="utf-8")
     _run(owner, "commit", "-am", "owner work")
     place_item(layout, repo, CHILD, commit=False)
-    result = stage.run_stage_advance(layout, CHILD, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(CHILD, today=TODAY, repo=repo, dry_run=False))
     _refused_inertly(layout, CHILD, result, "no-commits")
 
 
@@ -72,7 +72,7 @@ def test_a_missing_child_worktree_never_falls_back_to_the_owner(tmp_path: Path) 
     layout, repo = _scenario(tmp_path)
     place_item(layout, repo, EPIC)
     gate_ready(layout, repo, CHILD)
-    result = stage.run_stage_advance(layout, CHILD, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(CHILD, today=TODAY, repo=repo, dry_run=False))
     _refused_inertly(layout, CHILD, result, "worktree-missing")
     detail = result.outcome.plan.detail
     assert detail.startswith(f"{CHILD}: ") and "is not a checkout of" in detail
@@ -83,7 +83,7 @@ def test_dirt_under_affects_in_the_childs_worktree_refuses_uncommitted_work(tmp_
     layout, repo = _scenario(tmp_path)
     child = place_item(layout, repo, CHILD)
     (child / "packages/a/x.py").write_text("dirty\n", encoding="utf-8")
-    result = stage.run_stage_advance(layout, CHILD, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(CHILD, today=TODAY, repo=repo, dry_run=False))
     _refused_inertly(layout, CHILD, result, "uncommitted-work")
 
 
@@ -92,13 +92,15 @@ def test_a_bypass_does_not_authorize_reading_trunk(tmp_path: Path) -> None:
     gate_ready(layout, repo, CHILD)
     result = stage.run_stage_advance(
         layout,
-        CHILD,
-        today=TODAY,
-        repo=repo,
-        skip_gate="worktree-missing",
-        skip_reason="test",
-        actor="psprowls",
-        dry_run=True,
+        stage.AdvanceRequest(
+            CHILD,
+            today=TODAY,
+            repo=repo,
+            skip_gate="worktree-missing",
+            skip_reason="test",
+            actor="psprowls",
+            dry_run=True,
+        ),
     )
     assert result.results_path is None
 
@@ -108,13 +110,15 @@ def test_a_live_bypass_writes_no_results_stub_from_trunk(tmp_path: Path) -> None
     gate_ready(layout, repo, CHILD)
     result = stage.run_stage_advance(
         layout,
-        CHILD,
-        today=TODAY,
-        repo=repo,
-        skip_gate="worktree-missing",
-        skip_reason="test",
-        actor="psprowls",
-        dry_run=False,
+        stage.AdvanceRequest(
+            CHILD,
+            today=TODAY,
+            repo=repo,
+            skip_gate="worktree-missing",
+            skip_reason="test",
+            actor="psprowls",
+            dry_run=False,
+        ),
     )
     assert result.results_path is None
     assert not list(layout.bundle_dir.rglob("03-execute-results.md"))
@@ -126,7 +130,9 @@ def test_a_top_level_item_reads_its_own_computed_worktree(tmp_path: Path) -> Non
     _ready(layout, "work/bug-top", type="Bug")  # type: ignore[arg-type]
     top = place_item(layout, repo, "work/bug-top")
     gate_ready(layout, repo, "work/bug-top", tree_of=top)
-    result = stage.run_stage_advance(layout, "work/bug-top", today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest("work/bug-top", today=TODAY, repo=repo, dry_run=False)
+    )
     assert result.outcome.plan.refusal is None, result.outcome.plan.detail
 
 
@@ -137,7 +143,9 @@ def test_a_commit_on_trunk_is_not_the_items_work(tmp_path: Path) -> None:
     place_item(layout, repo, "work/bug-top", commit=False)
     (repo / "packages/a/x.py").write_text("trunk\n", encoding="utf-8")
     _run(repo, "commit", "-am", "trunk work")
-    result = stage.run_stage_advance(layout, "work/bug-top", today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest("work/bug-top", today=TODAY, repo=repo, dry_run=False)
+    )
     _refused_inertly(layout, "work/bug-top", result, "no-commits")
 
 
@@ -149,7 +157,7 @@ def test_advance_from_any_cwd_writes_no_placement(tmp_path: Path, monkeypatch) -
     top = place_item(layout, repo, path)
     gate_ready(layout, repo, path, tree_of=top)
     monkeypatch.chdir(tmp_path)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal is None, result.outcome.plan.detail
     page = (layout.bundle_dir / f"{path}.md").read_text(encoding="utf-8")
     assert "worktree:" not in page and "branch:" not in page
@@ -173,7 +181,7 @@ def _parent_advances_and_refreshes(repo: Path, wt: Path, member: str = "packages
 def test_a_refresh_merge_alone_is_no_commits(tmp_path: Path) -> None:
     layout, repo, path, wt = _top(tmp_path, commit=False)
     _parent_advances_and_refreshes(repo, wt)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     _refused_inertly(layout, path, result, "no-commits")
 
 
@@ -181,7 +189,7 @@ def test_an_item_commit_plus_a_refresh_merge_passes(tmp_path: Path) -> None:
     layout, repo, path, wt = _top(tmp_path, commit=True)
     _parent_advances_and_refreshes(repo, wt)
     gate_ready(layout, repo, path, tree_of=wt)
-    result = stage.run_stage_advance(layout, path, today=TODAY, repo=repo, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, repo=repo, dry_run=False))
     assert result.outcome.plan.refusal is None, result.outcome.plan.detail
 
 
@@ -203,6 +211,9 @@ def test_no_start_sha_is_not_a_gate_code(tmp_path: Path) -> None:
     assert "no-start-sha" not in COMMIT_GATE_REFUSALS
     layout, repo, path, _wt = _top(tmp_path, commit=True)
     result = stage.run_stage_advance(
-        layout, path, today=TODAY, repo=repo, dry_run=False, skip_gate="no-start-sha", skip_reason="r", actor="pat"
+        layout,
+        stage.AdvanceRequest(
+            path, today=TODAY, repo=repo, dry_run=False, skip_gate="no-start-sha", skip_reason="r", actor="pat"
+        ),
     )
     assert result.outcome.plan.refusal == "gate-bypass-invalid"

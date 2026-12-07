@@ -13,7 +13,7 @@ from typing import Any
 from gw_kernel.workspace.config import load_workspace_config
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
-from gw_orchestrate.stage_advance import StageAdvance, run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, StageAdvance, run_stage_advance
 from gw_wiki.proposals import Decision, ProposalDecideRun, run_proposal_decide
 from gw_wiki.proposals.commands import human_actor
 from gw_wiki.scan import RepoScanRun, run_repo_scan
@@ -41,18 +41,17 @@ def _run_advance(
     layout: WorkspaceLayout, params: Params, as_of: datetime, dry_run: bool, before_apply: BeforeApply | None = None
 ) -> StageAdvance:
     released = _opt(params, "released_at")
-    return run_stage_advance(
-        layout,
+    request = AdvanceRequest(
         str(params["path"]),
-        today=as_of.date(),
+        as_of.date(),
         effort=_opt(params, "effort"),
         owner=_opt(params, "owner"),
         resolved_in=_opt(params, "resolved_in"),
         released_at=None if released is None else date.fromisoformat(released),
         return_=bool(params["return"]),
         dry_run=dry_run,
-        before_apply=before_apply,
     )
+    return run_stage_advance(layout, request, before_apply=before_apply)
 
 
 def _project_advance(result: object, params: Params, _dry_run: bool) -> dict[str, Any]:

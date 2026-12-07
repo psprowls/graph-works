@@ -33,7 +33,7 @@ from gw_orchestrate.dispatch import run_dispatch
 from gw_orchestrate.gate import gate_wait_facts
 from gw_orchestrate.integrate import run_integrate
 from gw_orchestrate.reroute import run_reroute
-from gw_orchestrate.stage_advance import ExpectedPhase, run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, ExpectedPhase, run_stage_advance
 from gw_orchestrate.wait import WAIT_FLOOR_S, WaitClock, WaitFailed, apply_wait_floor, run_wait
 from gw_pipeline.finish import STRATEGIES, IntegrationStrategy
 from gw_pipeline.place import PlaceMode
@@ -471,19 +471,21 @@ def advance(
     try:
         result = run_stage_advance(
             layout,
-            path,
-            today=_today(),
-            expected_phase=expected_phase,
-            effort=effort or None,
-            owner=owner or None,
-            resolved_in=resolved_in or None,
-            released_at=_optional_date(released_at, "--released-at"),
-            return_=return_,
-            return_scope=tuple(return_scope),
-            skip_gate=skip_gate or None,
-            skip_reason=reason or None,
-            actor=actor or None,
-            dry_run=dry_run,
+            AdvanceRequest(
+                path,
+                _today(),
+                expected_phase=expected_phase,
+                effort=effort or None,
+                owner=owner or None,
+                resolved_in=resolved_in or None,
+                released_at=_optional_date(released_at, "--released-at"),
+                return_=return_,
+                return_scope=tuple(return_scope),
+                skip_gate=skip_gate or None,
+                skip_reason=reason or None,
+                actor=actor or None,
+                dry_run=dry_run,
+            ),
         )
     except WorkspaceError as exc:
         rendering.fail(str(exc), reason="workspace", code=exit_codes.SCHEMA_MISMATCH, cause=exc)

@@ -13,7 +13,7 @@ from gw_kernel import apply_init, plan_init
 from gw_kernel.workspace import work_schemas as ws
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_orchestrate import stage_advance
-from gw_orchestrate.stage_advance import run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
 
 TODAY = date(2026, 10, 5)
 PATH = "work/feature-one"
@@ -80,7 +80,7 @@ def test_stale_base_refuses_before_any_write(stale: WorkspaceLayout, dry_run: bo
     before = _tree(stale)
     head_before = _head(stale)
     called: list[object] = []
-    result = run_stage_advance(stale, PATH, today=TODAY, dry_run=dry_run, before_apply=called.append)
+    result = run_stage_advance(stale, AdvanceRequest(PATH, today=TODAY, dry_run=dry_run), before_apply=called.append)
     assert result.outcome.plan.refusal == "schema-drift", result
     assert BASE in (result.outcome.plan.detail or "")
     assert "gw config sync --schemas --workspace" in (result.outcome.plan.detail or "")
@@ -94,7 +94,7 @@ def test_stale_base_refuses_before_any_write(stale: WorkspaceLayout, dry_run: bo
 
 def test_refresh_then_advance_succeeds(stale: WorkspaceLayout) -> None:
     ws.apply_schema_refresh(ws.plan_schema_refresh(stale))
-    result = run_stage_advance(stale, PATH, today=TODAY, dry_run=False)
+    result = run_stage_advance(stale, AdvanceRequest(PATH, today=TODAY, dry_run=False))
     assert result.outcome.plan.refusal is None
     assert result.application is not None and result.application.ok
     assert result.outcome.written
@@ -111,7 +111,7 @@ def test_drift_between_preflight_and_apply_aborts_without_writes(stale: Workspac
     def edit_schema(_candidate: object) -> None:
         (ws.declarations_dir_for(stale) / BASE).write_bytes(_old_base())
 
-    result = run_stage_advance(stale, PATH, today=TODAY, dry_run=False, before_apply=edit_schema)
+    result = run_stage_advance(stale, AdvanceRequest(PATH, today=TODAY, dry_run=False), before_apply=edit_schema)
     assert result.application is not None and not result.application.ok
     assert any("schema-drift" in failure for failure in result.application.failures)
     assert not result.application.rolled_back
@@ -139,16 +139,12 @@ def test_stale_schemas_refuse_before_execute_gates(
     def unexpected_gate(*args: object, **kwargs: object) -> None:
         pytest.fail("schema drift must refuse before commit or receipt gates")
 
-    monkeypatch.setattr(stage_advance, "_commit_gate", unexpected_gate)
-    monkeypatch.setattr(stage_advance, "_receipt_gate", unexpected_gate)
+    monkeypatch.setattr(stage_advance, "evaluate_gate", unexpected_gate)
     result = run_stage_advance(
         stale,
-        PATH,
-        today=TODAY,
-        dry_run=dry_run,
-        skip_gate="no-commits",
-        skip_reason="reviewed",
-        actor="human:test",
+        AdvanceRequest(
+            PATH, today=TODAY, dry_run=dry_run, skip_gate="no-commits", skip_reason="reviewed", actor="human:test"
+        ),
     )
     assert result.outcome.plan.refusal == "schema-drift"
     assert result.gate_bypass is None and result.gate_receipt is None
@@ -165,12 +161,9 @@ def test_schema_drift_is_not_a_bypassable_code(stale: WorkspaceLayout) -> None:
     head_before = _head(stale)
     result = run_stage_advance(
         stale,
-        PATH,
-        today=TODAY,
-        dry_run=False,
-        skip_gate="schema-drift",
-        skip_reason="reviewed",
-        actor="human:test",
+        AdvanceRequest(
+            PATH, today=TODAY, dry_run=False, skip_gate="schema-drift", skip_reason="reviewed", actor="human:test"
+        ),
     )
     assert result.outcome.plan.refusal == "gate-bypass-invalid"
     assert result.application is None

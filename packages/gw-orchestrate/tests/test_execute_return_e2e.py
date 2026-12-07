@@ -8,7 +8,7 @@ from _gate_helpers import gate_ready, place_item
 from gw_kernel import apply_init, plan_init
 from gw_kernel.testing.transactions import git as _git
 from gw_kernel.testing.transactions import init_git as _init_git
-from gw_orchestrate.stage_advance import run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
 from gw_work.commands import run_next
 from okf_io import load
 
@@ -85,7 +85,7 @@ def test_new_plan_task_reaches_returned_worker_and_requires_reported_content(tmp
     coverage = layout.bundle_dir / COVERAGE
     write(coverage, original_coverage + "- [x] Original implementation verified\n")
     commit(content, "report first execute coverage")
-    first = run_stage_advance(layout, LONE, today=TODAY, expected_phase="execute", dry_run=False)
+    first = run_stage_advance(layout, AdvanceRequest(LONE, today=TODAY, expected_phase="execute", dry_run=False))
     assert first.outcome.plan.refusal is None, first
     assert first.application is not None and first.application.ok, first
     assert first.outcome.written
@@ -98,12 +98,7 @@ def test_new_plan_task_reaches_returned_worker_and_requires_reported_content(tmp
     before_return = coverage.read_bytes()
     returned = run_stage_advance(
         layout,
-        LONE,
-        today=TODAY,
-        expected_phase="finish",
-        return_=True,
-        return_scope=(SCOPE,),
-        dry_run=False,
+        AdvanceRequest(LONE, today=TODAY, expected_phase="finish", return_=True, return_scope=(SCOPE,), dry_run=False),
     )
     assert returned.outcome.plan.refusal is None, returned
     assert returned.application is not None and returned.application.ok, returned
@@ -127,7 +122,7 @@ def test_new_plan_task_reaches_returned_worker_and_requires_reported_content(tmp
 
     # The old code receipt is still valid; only fresh returned evidence is missing.
     before_retry = tuple(git(root, "rev-parse", "HEAD") for root in (layout.root, content))
-    immediate = run_stage_advance(layout, LONE, today=TODAY, expected_phase="execute", dry_run=False)
+    immediate = run_stage_advance(layout, AdvanceRequest(LONE, today=TODAY, expected_phase="execute", dry_run=False))
     assert immediate.outcome.plan.refusal == "return-evidence-stale", immediate
     assert immediate.gate_receipt == first.gate_receipt
     assert not immediate.outcome.written
@@ -143,7 +138,7 @@ def test_new_plan_task_reaches_returned_worker_and_requires_reported_content(tmp
     commit(content, "report returned scope implementation")
     gate_ready(layout, declared, LONE, tree_of=code)
     commit(layout.root, "record passing receipt for Task 4 code tree")
-    completed = run_stage_advance(layout, LONE, today=TODAY, expected_phase="execute", dry_run=False)
+    completed = run_stage_advance(layout, AdvanceRequest(LONE, today=TODAY, expected_phase="execute", dry_run=False))
     assert completed.outcome.plan.refusal is None, completed
     assert completed.application is not None and completed.application.ok, completed
     assert completed.outcome.written

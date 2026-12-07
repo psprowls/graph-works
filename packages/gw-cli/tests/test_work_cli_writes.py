@@ -14,6 +14,7 @@ from gw_cli.cli import app
 from gw_cli.work_cli import main as work_main
 from gw_cli.workspace_resolution import resolve_workspace
 from gw_orchestrate.gate_receipts import GateRun, render_receipt
+from gw_orchestrate.stage_advance import AdvanceRequest
 from okf_io import load
 from typer.testing import CliRunner
 
@@ -734,10 +735,10 @@ def test_return_refuses_an_item_that_is_not_at_finish(workspace: Path) -> None:
 def test_advance_forwards_return_scope_as_a_tuple(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, scope_args: list[str], expected: tuple[str, ...]
 ) -> None:
-    captured: dict[str, object] = {}
+    captured: list[AdvanceRequest] = []
 
-    def spy(*_args: object, **kwargs: object) -> object:
-        captured.update(kwargs)
+    def spy(_layout: object, request: AdvanceRequest, **_kw: object) -> object:
+        captured.append(request)
         raise SystemExit(0)
 
     monkeypatch.setattr(work_main, "run_stage_advance", spy)
@@ -757,8 +758,9 @@ def test_advance_forwards_return_scope_as_a_tuple(
         ],
     )
     assert result.exit_code == 0, result.output
-    assert captured["return_"] is True
-    assert captured["return_scope"] == expected
+    [request] = captured
+    assert request.return_ is True
+    assert request.return_scope == expected
 
 
 def test_return_scope_without_return_uses_the_core_refusal(workspace: Path) -> None:

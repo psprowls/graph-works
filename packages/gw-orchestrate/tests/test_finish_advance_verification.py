@@ -8,7 +8,7 @@ import pytest
 from gw_kernel.workspace.provenance import probe_git
 from gw_orchestrate import placing
 from gw_orchestrate.finish_receipt import run_record_finish
-from gw_orchestrate.stage_advance import run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
 from gw_pipeline.placement import NullNotifier
 from okf_ext.shape import load_sections
 from okf_io import load_bundle, parse
@@ -70,7 +70,7 @@ def env(tmp_path, git_repo, code_layout):
 
 
 def _advance(env, path, sha, **kw):
-    return run_stage_advance(env.layout, path, today=TODAY, resolved_in=sha, dry_run=False, **kw)
+    return run_stage_advance(env.layout, AdvanceRequest(path, today=TODAY, resolved_in=sha, dry_run=False, **kw))
 
 
 def test_unstamped_code_item_without_receipt_is_refused(env):

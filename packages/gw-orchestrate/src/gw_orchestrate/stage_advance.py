@@ -22,8 +22,10 @@ from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import date
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
+from typing import assert_never
 
 from gw_kernel.workspace import anchor, provenance
 from gw_kernel.workspace.bundle import load_workspace_bundle
@@ -37,7 +39,6 @@ from gw_kernel.workspace.repos import (
     declared_repositories,
     resolve_item_repo,
     resolve_repo,
-    resolve_repos,
 )
 from gw_kernel.workspace.work_schemas import drift_detail
 from gw_pipeline.decision_owner import (
@@ -49,11 +50,10 @@ from gw_pipeline.decision_owner import (
 )
 from gw_pipeline.execute_return import return_dispatch_admission
 from gw_pipeline.finish import finish_read_guard, inspect_finish, resolve_finish_targets
-from gw_pipeline.gate_config import repo_gate
 from gw_pipeline.landed import stale_spec_for
 from gw_pipeline.mutate import Proposal, apply_proposal
 from gw_pipeline.placement import Placement
-from gw_pipeline.placement_resolve import item_placement, worktree_missing_detail
+from gw_pipeline.placement_resolve import item_placement
 from gw_pipeline.transactions import MutationApplication
 from okf_io import Bundle, parse
 from work_tracker_okf import decisions as _decisions
@@ -61,7 +61,7 @@ from work_tracker_okf.advance import COMMIT_GATE_REFUSALS as COMMIT_GATE_REFUSAL
 from work_tracker_okf.advance import ExpectedPhase as ExpectedPhase
 from work_tracker_okf.advance import FieldChange, RefusalReason
 from work_tracker_okf.advance import apply as apply_advance
-from work_tracker_okf.affects import affects_drift, code_affects, plan_files, touches_workspace
+from work_tracker_okf.affects import affects_drift, code_affects, plan_files
 from work_tracker_okf.compose import AdvanceOutcome, advance_and_stamp, ensure_plan_row, stage_artifact_ref
 from work_tracker_okf.decisions import HoldFact
 from work_tracker_okf.items import IGNORE, WorkItem, is_commit_oid, load_items
@@ -70,34 +70,20 @@ from work_tracker_okf.obligations import KEY, apply_obligations, plan_derive
 from work_tracker_okf.paths import MANAGED_ARTIFACTS, artifact_ref, item_page
 from work_tracker_okf.pipeline import PipelineDefinition, results_phases
 from work_tracker_okf.results import render as render_results
-from work_tracker_okf.returns import apply_execute_return
+from work_tracker_okf.returns import ExecuteReturn, apply_execute_return
 from work_tracker_okf.sources import upsert
 from work_tracker_okf.workflow import Blocker
 
 from gw_orchestrate import execute_return as returns
-from gw_orchestrate import gate_git, gate_units
-from gw_orchestrate.gate_receipts import GateEvidence, evaluate
+from gw_orchestrate.gate_receipts import GateEvidence
+from gw_orchestrate.stage_gate import GateBypass as GateBypass
+from gw_orchestrate.stage_gate import _repo_name_of
+from gw_orchestrate.stage_gate import evaluate as evaluate_gate
 
 #: The phases whose *completion* produces a results stub. A design or plan
 #: stage leaves an artifact of its own; the stage table's `results` column
 #: identifies stages with a commit range worth summarizing.
 RESULTS_PHASES: frozenset[str] = results_phases()
-
-#: The prefix of the one gate note (a workspace-only pass), so a reader grepping
-#: the coordinator's output finds it with one string.
-_GATE_NOTE = "execute -> finish gate"
-
-
-@dataclass(frozen=True, slots=True)
-class GateBypass:
-    """An attributed, per-code bypass of the execute -> finish gate. `decision_id`
-    is the ledger entry it wrote; `None` on a dry run."""
-
-    code: str
-    reason: str
-    actor: str
-    detail: str
-    decision_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +125,71 @@ class StageAdvance:
         return self.outcome.changed
 
 
+@dataclass(frozen=True, slots=True)
+class AdvanceRequest:
+    """What one stage completion was asked to do; `run_stage_advance` documents how it runs."""
+
+    path: str
+    """The item's extensionless bundle-relative canonical path."""
+    today: date
+    """The date the advance records; no step reads the clock."""
+    expected_phase: ExpectedPhase | None = None
+    effort: str | None = None
+    owner: str | None = None
+    resolved_in: str | None = None
+    """The PR or commit ref; on `finish`, a verified finish receipt supplies it and a disagreeing value refuses."""
+    released_at: date | None = None
+    cwd: Path | None = None
+    """Where the caller stands, read by the cwd matcher of the repository precedence under `repo`."""
+    repo: Path | None = None
+    """The code repository this advance reads. An explicit `repo` wins and skips resolution entirely.
+
+    It defaults to `resolve_item_repo` rather than to the layout's `repo_root`: in a split topology -- the
+    workspace and the code in different git repositories -- the walk-up resolves to the workspace's own repo,
+    and `results_facts` then degrades to `None` without a word. Precedence otherwise (`_resolve_repo`): the
+    item's own `repo:` (or an ancestor's) wins first, then `repo_name`, then the cwd matcher -- one declared
+    repo, or none, is `resolve_repo`'s answer; several are narrowed to the one `cwd`'s repository belongs to,
+    and none at all when it belongs to none. Placement is never inferred from cwd: `item_placement` computes
+    it. Postcondition validation checks `affects` against every declared repo, except under an explicit `repo`,
+    which is then the only root it gets.
+    """
+    repo_name: str | None = None
+    """A declared repository's name, ahead of the cwd matcher in the precedence under `repo`.
+
+    The cwd matcher never refuses -- a resolved-`None` repo comes back as a `repo_note`, not an error. But the
+    chain above it does refuse: a `WorkspaceError` naming the item is raised when the chain's `repo:` names an
+    undeclared repository, or when `repo_name` conflicts with a `repo:` the chain already set -- deliberately,
+    even for a vault-only transition that touches no code at all.
+    """
+    return_: bool = False
+    """Walk the routing table's one backwards transition, `finish -> execute`.
+
+    It writes no results stub: a return is not a stage completion, and a `finish` stub for a stage that is
+    being reopened would claim work nobody did.
+    """
+    return_scope: tuple[str, ...] = ()
+    """The work the returned execute must do, else the `origin: coverage` finish obligations; needs `return_`."""
+    skip_gate: str | None = None
+    """Bypass one execute -> finish gate refusal, attributed.
+
+    It is accepted only when this invocation's gate refuses with exactly that code; the gate then stops there,
+    so signals after the bypassed one are not evaluated -- the ledger entry says which code was bypassed and
+    why. Validation refusals, in order: a missing or blank `skip_reason` or `actor`, or a code outside
+    `COMMIT_GATE_REFUSALS` -> `gate-bypass-invalid`; no execute -> finish gate on this advance, or the gate
+    passed -> `gate-bypass-unused`; a different refusal -> `gate-bypass-mismatch`; a ledger plan refusal ->
+    `gate-bypass-unrecorded`. The ledger entry (in the decision owner's ledger) and the phase transition are
+    one `WorkMutationPlan`, so a failed apply writes neither.
+    """
+    skip_reason: str | None = None
+    actor: str | None = None
+    dry_run: bool = True
+    """okf-io's writer default throughout this workspace: plan and write nothing -- not the page, not the stub,
+    not the pointer.
+
+    The commit gate evaluates on a dry run too and reports its refusal, but a dry run writes nothing.
+    """
+
+
 def _is_top_level(item: WorkItem) -> bool:
     """Whether *item* is physically top-level: it falls back to the declared checkout, a descendant to its anchor."""
     return item.parent_path is None
@@ -146,23 +197,8 @@ def _is_top_level(item: WorkItem) -> bool:
 
 def run_stage_advance(
     layout: WorkspaceLayout,
-    path: str,
+    request: AdvanceRequest,
     *,
-    today: date,
-    expected_phase: ExpectedPhase | None = None,
-    effort: str | None = None,
-    owner: str | None = None,
-    resolved_in: str | None = None,
-    released_at: date | None = None,
-    cwd: Path | None = None,
-    repo: Path | None = None,
-    repo_name: str | None = None,
-    return_: bool = False,
-    return_scope: Sequence[str] = (),
-    skip_gate: str | None = None,
-    skip_reason: str | None = None,
-    actor: str | None = None,
-    dry_run: bool = True,
     before_apply: Callable[[StageAdvance], None] | None = None,
 ) -> StageAdvance:
     """Complete one stage: advance the item and capture what the stage left.
@@ -179,47 +215,9 @@ def run_stage_advance(
     whole execute range, and a finish report claiming work it did not do is
     exactly what this pipeline exists to prevent.
 
-    `repo` defaults to `resolve_item_repo` rather than to the layout's
-    `repo_root`: in a split topology -- the workspace and the code in
-    different git repositories -- the walk-up resolves to the workspace's own
-    repo, and `results_facts` then degrades to
-    `None` without a word. An explicit `repo` wins and skips resolution
-    entirely. Precedence otherwise (`_resolve_repo`): the item's own `repo:`
-    (or an ancestor's) wins first, then `repo_name`, then the cwd matcher --
-    one declared repo, or none, is `resolve_repo`'s answer; several are
-    narrowed to the one *cwd*'s repository belongs to, and none at all when
-    it belongs to none. The cwd matcher never refuses -- a resolved-`None`
-    repo comes back as a `repo_note`, not an error. But the chain above it
-    does refuse: a `WorkspaceError` naming the item is raised when the
-    chain's `repo:` names an undeclared repository, or when `repo_name`
-    conflicts with a `repo:` the chain already set -- deliberately, even for
-    a vault-only transition that touches no code at all. Placement is
-    never inferred from cwd: `item_placement` computes it. Postcondition
-    validation checks `affects` against every declared repo either way.
-
-    `return_=True` walks the routing table's one backwards transition,
-    `finish -> execute`. It writes no results stub: a return is not a stage
-    completion, and a `finish` stub for a stage that is being reopened would
-    claim work nobody did.
-
-    `dry_run=True` is okf-io's writer default throughout this workspace: the
-    call plans and writes nothing -- not the page, not the stub, not the
-    pointer. The commit gate evaluates on a dry run too and reports its
-    refusal, but a dry run writes nothing. `schema-drift` refuses installed
-    work-schema differences before the callback, commit gate or any write;
-    recovery is an explicit schema refresh, never `--skip-gate`.
-
-    `skip_gate` bypasses one execute -> finish gate refusal, attributed. It is
-    accepted only when this invocation's gate refuses with exactly that code;
-    the gate then stops there, so signals after the bypassed one are not
-    evaluated -- the ledger entry says which code was bypassed and why.
-    Validation refusals, in order: a missing or blank `skip_reason` or `actor`,
-    or a code outside `COMMIT_GATE_REFUSALS` -> `gate-bypass-invalid`; no
-    execute -> finish gate on this advance, or the gate passed ->
-    `gate-bypass-unused`; a different refusal -> `gate-bypass-mismatch`; a
-    ledger plan refusal -> `gate-bypass-unrecorded`. The ledger entry (in the
-    decision owner's ledger) and the phase transition are one
-    `WorkMutationPlan`, so a failed apply writes neither.
+    `schema-drift` refuses installed work-schema differences before the
+    callback, commit gate or any write; recovery is an explicit schema refresh,
+    never `--skip-gate`.
 
     `before_apply`, when supplied on a live call, inspects the actual candidate
     with application fields empty before any domain write. Raising aborts the
@@ -240,6 +238,8 @@ def run_stage_advance(
         WorkspaceError: dispatch rules are missing or malformed, or repository
         selection is invalid. Dispatch failures occur before mutation.
     """
+    path = request.path
+    dry_run, return_ = request.dry_run, request.return_
     definition = load_dispatch_config(layout).definition
     bundle = load_workspace_bundle(layout, ignore=IGNORE)
     items = load_items(bundle)
@@ -247,30 +247,11 @@ def run_stage_advance(
         item.path == path and item.phase == "finish" and _has_finish_target(layout, items, path) for item in items
     )
     if (dry_run and (return_ or not receipt_finish)) or return_ or not any(item.path == path for item in items):
+        hold = hold_for(items, bundle.root, path) if dry_run else None
         preview = _advance(
-            layout,
-            bundle,
-            items,
-            path,
-            definition=definition,
-            hold=hold_for(items, bundle.root, path) if dry_run else None,
-            dry_run=dry_run or return_,
-            today=today,
-            expected_phase=expected_phase,
-            effort=effort,
-            owner=owner,
-            resolved_in=resolved_in,
-            released_at=released_at,
-            cwd=cwd,
-            repo=repo,
-            repo_name=repo_name,
-            return_=return_,
-            return_scope=return_scope,
-            skip_gate=skip_gate,
-            skip_reason=skip_reason,
-            actor=actor,
-            decision_owner_=None,
-            before_apply=before_apply,
+            _Snapshot(layout, definition, bundle, items, hold, None),
+            replace(request, dry_run=dry_run or return_),
+            before_apply,
         )
         if dry_run or not return_ or preview.outcome.plan.refusal is not None:
             return preview
@@ -281,7 +262,7 @@ def run_stage_advance(
     # refusals free of admission files.
     # The whole read -> route -> gate -> write sequence shares hold filing's
     # owner lock. A waiting writer sees the hold or phase the first committed.
-    # Release only after apply_mutation (and the pointer write) returns.
+    # Release only after apply_proposal (and the pointer write) returns.
     if not dry_run:
         commit_mode(layout)
     needs_admission = return_ or any(
@@ -311,31 +292,10 @@ def run_stage_advance(
                 if fresh_context.owner != context.owner:
                     raise WorkspaceError("decision owner changed; inspect and retry")
                 context = fresh_context
-            return _advance(
-                layout,
-                context.bundle,
-                context.items,
-                path,
-                definition=definition,
-                hold=hold_in(context, path),
-                dry_run=dry_run,
-                today=today,
-                expected_phase=expected_phase,
-                effort=effort,
-                owner=owner,
-                resolved_in=resolved_in,
-                released_at=released_at,
-                cwd=cwd,
-                repo=repo,
-                repo_name=repo_name,
-                return_=return_,
-                return_scope=return_scope,
-                skip_gate=skip_gate,
-                skip_reason=skip_reason,
-                actor=actor,
-                decision_owner_=context.owner,
-                before_apply=before_apply,
+            snapshot = _Snapshot(
+                layout, definition, context.bundle, context.items, hold_in(context, path), context.owner
             )
+            return _advance(snapshot, request, before_apply)
 
 
 _NO_CODE_BASELINE = "spec baseline: no code sha resolvable; landed-since will be unavailable"
@@ -382,40 +342,111 @@ def _has_finish_target(layout: WorkspaceLayout, items: Sequence[WorkItem], path:
     return bool(plan.targets or plan.blockers)
 
 
-def _advance(
-    layout: WorkspaceLayout,
-    bundle: Bundle,
-    items: Sequence[WorkItem],
-    path: str,
-    *,
-    definition: PipelineDefinition,
-    hold: HoldFact | None,
-    today: date,
-    expected_phase: ExpectedPhase | None,
-    effort: str | None,
-    owner: str | None,
-    resolved_in: str | None,
-    released_at: date | None,
-    cwd: Path | None,
-    repo: Path | None,
-    repo_name: str | None,
-    return_: bool,
-    return_scope: Sequence[str],
-    skip_gate: str | None,
-    skip_reason: str | None,
-    actor: str | None,
-    decision_owner_: DecisionOwner | None,
-    dry_run: bool,
-    before_apply: Callable[[StageAdvance], None] | None,
-) -> StageAdvance:
+@dataclass(frozen=True, slots=True)
+class _Snapshot:
+    """The workspace state one `_advance` pass reads."""
+
+    layout: WorkspaceLayout
+    definition: PipelineDefinition
+    bundle: Bundle
+    items: Sequence[WorkItem]
+    hold: HoldFact | None
+    decision_owner: DecisionOwner | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Resolved:
+    """The item, its repository and the finish evidence it was read against."""
+
+    item: WorkItem | None
+    old_phase: str | None
+    repo: Path | None
+    item_repo: ItemRepo | None
+    repo_note: str | None
+    finish_guard: str | None
+    finish_blockers: tuple[str, ...]
+    resolved_in: str | None
+    """The request's `resolved_in`, or the one a complete finish receipt verified."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Routed:
+    """The planned transition and what it stamps."""
+
+    outcome: AdvanceOutcome
+    return_plan: returns.ReturnPlan | None
+    stamp: dict[str, str]
+    drift_warnings: tuple[str, ...]
+    baseline_warnings: tuple[str, ...]
+    candidate: StageAdvance
+
+
+@dataclass(frozen=True, slots=True)
+class _Gated:
+    """What an advance that passed the gate carries into its write."""
+
+    new_phase: str | None
+    placement: Placement | None
+    completes_execute: bool
+    active_return: bool
+    returned_coverage: str | None
+    bypass: GateBypass | None
+    ledger_plan: _decisions.DecisionPlan | None
+    owner_ctx: DecisionOwner | None
+    warnings: tuple[str, ...]
+    receipt: GateEvidence | None
+    preview: StageAdvance
+    """What a dry run returns in place of composing and publishing."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Composed:
+    """One advance rendered into the proposal that writes it."""
+
+    outcome: AdvanceOutcome
+    proposal: Proposal
+    publication_record: ExecuteReturn | None
+    """Set exactly when the proposal publishes through the return journal."""
+    result_member: str | None
+    repo_note: str | None
+    bypass: GateBypass | None
+    """Carries `decision_id` once its ledger entry is part of the proposal."""
+    warnings: tuple[str, ...]
+    """The gate's warnings plus any coverage-unreadable one."""
+
+
+def _advance(s: _Snapshot, r: AdvanceRequest, before_apply: Callable[[StageAdvance], None] | None) -> StageAdvance:
+    resolved = _resolve(s, r)
+    routed = _route(s, r, resolved)
+    if isinstance(routed, StageAdvance):
+        return routed
+    if not r.dry_run and before_apply is not None:
+        before_apply(routed.candidate)
+    gated = _gate(s, r, resolved, routed)
+    if isinstance(gated, StageAdvance):
+        return gated
+    if r.dry_run:
+        return gated.preview
+    composed = _compose(s, r, resolved, routed, gated)
+    return _publish(s, r, routed, gated, composed)
+
+
+def _resolve(s: _Snapshot, r: AdvanceRequest) -> _Resolved:
+    """Read the item, its repository and, completing `finish`, the receipt evidence.
+
+    Raises:
+        WorkspaceError: repository selection is invalid.
+    """
+    layout, bundle, items = s.layout, s.bundle, s.items
+    path, resolved_in, cwd = r.path, r.resolved_in, r.cwd
+    repo, repo_name, return_ = r.repo, r.repo_name, r.return_
     item = next((candidate for candidate in items if candidate.path == path), None)
     old_phase = item.phase if item is not None else None
     repo_note: str | None = None
     resolved_repo = repo
-    declared: tuple[Path, ...] = ()
     item_repo: ItemRepo | None = None
     if resolved_repo is None:
-        item_repo, declared = _resolve_repo(layout, items, item, repo_name=repo_name, cwd=cwd)
+        item_repo = _resolve_repo(layout, items, item, repo_name=repo_name, cwd=cwd)
         resolved_repo, repo_note = item_repo.path, item_repo.note
 
     finish_guard: str | None = None
@@ -429,19 +460,42 @@ def _advance(
                 finish_blockers = ("resolved_in does not agree with verified finish receipt",)
             else:
                 resolved_in = verification.resolved_in
+    return _Resolved(
+        item=item,
+        old_phase=old_phase,
+        repo=resolved_repo,
+        item_repo=item_repo,
+        repo_note=repo_note,
+        finish_guard=finish_guard,
+        finish_blockers=finish_blockers,
+        resolved_in=resolved_in,
+    )
 
+
+def _route(s: _Snapshot, r: AdvanceRequest, resolved: _Resolved) -> _Routed | StageAdvance:
+    """Plan the transition; writes nothing except recovering a pending return publication on a live call.
+
+    A `StageAdvance` is terminal. A routed refusal or a plan with no transition is not: it is a `_Routed` that
+    `before_apply` still sees and that leaves through `_gate`.
+    """
+    layout, definition, bundle, items = s.layout, s.definition, s.bundle, s.items
+    path, today, dry_run = r.path, r.today, r.dry_run
+    return_, return_scope = r.return_, r.return_scope
+    item, old_phase = resolved.item, resolved.old_phase
+    resolved_repo, repo_note = resolved.repo, resolved.repo_note
+    finish_blockers = resolved.finish_blockers
     stale = stale_spec_for(layout, items, item) if item is not None and not return_ else ()
     outcome = advance_and_stamp(
         bundle,
         path,
         today=today,
-        expected_phase=expected_phase,
-        effort=effort,
-        owner=owner,
-        resolved_in=resolved_in,
-        released_at=released_at,
+        expected_phase=r.expected_phase,
+        effort=r.effort,
+        owner=r.owner,
+        resolved_in=resolved.resolved_in,
+        released_at=r.released_at,
         return_=return_,
-        hold=hold,
+        hold=s.hold,
         stale_spec=stale,
         definition=definition,
         routing_items=routing_items(bundle.root, items, definition=definition),
@@ -515,15 +569,36 @@ def _advance(
     stamp: dict[str, str] = {}
     baseline_warnings: tuple[str, ...] = ()
     if outcome.plan.stamp_baseline and outcome.plan.refusal is None and item is not None:
-        stamp, baseline_warnings = _baseline_stamp(layout, item, resolved_repo, cwd, bundle.root, definition=definition)
+        stamp, baseline_warnings = _baseline_stamp(
+            layout, item, resolved_repo, r.cwd, bundle.root, definition=definition
+        )
     candidate = StageAdvance(
         outcome=outcome,
         repo_note=repo_note,
         warnings=drift_warnings + baseline_warnings,
         execute_return=return_plan,
     )
-    if not dry_run and before_apply is not None:
-        before_apply(candidate)
+    return _Routed(
+        outcome=outcome,
+        return_plan=return_plan,
+        stamp=stamp,
+        drift_warnings=drift_warnings,
+        baseline_warnings=baseline_warnings,
+        candidate=candidate,
+    )
+
+
+def _gate(s: _Snapshot, r: AdvanceRequest, resolved: _Resolved, routed: _Routed) -> _Gated | StageAdvance:
+    """Validate the bypass, run the execute -> finish gate and plan the bypass's ledger entry; writes nothing.
+
+    A `StageAdvance` is terminal: a gate-side refusal, or the routed candidate when nothing is to be applied.
+    """
+    layout, definition, items, path = s.layout, s.definition, s.items, r.path
+    skip_gate, skip_reason, actor = r.skip_gate, r.skip_reason, r.actor
+    item, old_phase = resolved.item, resolved.old_phase
+    resolved_repo, item_repo, repo_note = resolved.repo, resolved.item_repo, resolved.repo_note
+    outcome, candidate = routed.outcome, routed.candidate
+    drift_warnings, baseline_warnings = routed.drift_warnings, routed.baseline_warnings
     if skip_gate is not None:
         if not (skip_reason or "").strip() or not (actor or "").strip():
             return replace(
@@ -551,73 +626,48 @@ def _advance(
     # D-014: the gate belongs to completing the stage that writes code; a path
     # without execute reaches finish ungated.
     completes_execute = old_phase == "execute" and outcome.plan.trigger == "complete" and new_phase != old_phase
-    gated = completes_execute
-    if skip_gate is not None and not gated:
+    if skip_gate is not None and not completes_execute:
         return replace(
             candidate, outcome=_refuse(outcome, "gate-bypass-unused", "no execute -> finish gate runs on this advance")
         )
-    placement = _item_placement(layout, items, item, resolved_repo, item_repo, repo_name)
-    if gated:
-        verdict = _commit_gate(
+    placement = _item_placement(layout, items, item, resolved_repo, item_repo, r.repo_name)
+    if completes_execute:
+        result = evaluate_gate(
+            layout,
             item,
             placement=placement,
             repo=resolved_repo,
             repo_note=repo_note,
-            git=provenance.gate_git(layout),
+            repo_name=item_repo.name if item_repo is not None else _repo_name_of(layout, resolved_repo),
+            skip_gate=skip_gate,
+            skip_reason=skip_reason,
+            actor=actor,
         )
-        commit_refusal = verdict.refusal
-        if verdict.root is not None and (
-            commit_refusal is None or (skip_gate is not None and commit_refusal == skip_gate)
-        ):
-            # A bypassed commit-gate code never exempts the receipt: each gate is bypassable only by its own code.
-            receipt_verdict = _receipt_gate(
-                layout,
-                item,
-                verdict.root,
-                item_repo.name if item_repo is not None else _repo_name_of(layout, resolved_repo),
-            )
-            if commit_refusal is None:
-                verdict = receipt_verdict
-            elif receipt_verdict.refusal is not None:
-                # the bypass covers the commit code only; the receipt refusal stands under its own code
-                return StageAdvance(
-                    outcome=_refuse(outcome, receipt_verdict.refusal, receipt_verdict.detail),
-                    repo_note=repo_note,
-                    warnings=drift_warnings,
-                )
-        warnings = (verdict.note,) if verdict.note else ()
-        gate_receipt = verdict.receipt
-        if skip_gate is not None:
-            if verdict.refusal is None:
-                return replace(
-                    candidate,
-                    outcome=_refuse(outcome, "gate-bypass-unused", "the gate passed; there is nothing to bypass"),
-                )
-            if verdict.refusal != skip_gate:
-                return replace(
-                    candidate,
-                    outcome=_refuse(
-                        outcome,
-                        "gate-bypass-mismatch",
-                        f"the gate refused {verdict.refusal} ({verdict.detail}); "
-                        f"--skip-gate {skip_gate} bypasses only that code",
-                    ),
-                )
-            assert skip_reason is not None and actor is not None
-            bypass = GateBypass(skip_gate, skip_reason.strip(), actor.strip(), verdict.detail)
-        elif verdict.refusal is not None:
-            return StageAdvance(
-                outcome=_refuse(outcome, verdict.refusal, verdict.detail),
-                repo_note=repo_note,
-                warnings=drift_warnings + baseline_warnings + warnings,
-            )
+        if result.refusal is not None:
+            refused_outcome = _refuse(outcome, result.refusal, result.detail)
+            match result.form:
+                case "receipt-under-bypass":
+                    return StageAdvance(outcome=refused_outcome, repo_note=repo_note, warnings=drift_warnings)
+                case "bypass-rejected":
+                    return replace(candidate, outcome=refused_outcome)
+                case "gate":
+                    return StageAdvance(
+                        outcome=refused_outcome,
+                        repo_note=repo_note,
+                        warnings=drift_warnings + baseline_warnings + result.warnings,
+                    )
+                case None:  # pragma: no cover -- `None` is a pass's form, so a refusal never carries it
+                    raise AssertionError("a gate refusal carries a form")
+                case _:  # pragma: no cover -- mypy rejects an unhandled `RefusalForm`
+                    assert_never(result.form)
+        warnings, gate_receipt, bypass = result.warnings, result.receipt, result.bypass
     returned_coverage: str | None = None
     active_return = completes_execute and item.execute_return is not None and item.execute_return.active
     if completes_execute:
         returned_coverage, refusal, detail = returns.verify_completion(layout, item, definition)
         if refusal is not None:
             return replace(candidate, outcome=_refuse(outcome, refusal, detail), gate_receipt=gate_receipt)
-    owner_ctx = decision_owner_
+    owner_ctx = s.decision_owner
     ledger_plan: _decisions.DecisionPlan | None = None
     if bypass is not None:
         owner_ctx = owner_ctx or decision_context(layout, path).owner
@@ -629,7 +679,7 @@ def _advance(
             rationale=f"Gate refusal: {bypass.detail}",
             if_wrong=None,
             affects=(path,),
-            on=today,
+            on=r.today,
             decided_by=bypass.actor,
         )
         if ledger_plan.refusal is not None:
@@ -639,8 +689,32 @@ def _advance(
                     outcome, "gate-bypass-unrecorded", f"the bypass could not be recorded: {ledger_plan.detail}"
                 ),
             )
-    if dry_run:
-        return replace(candidate, warnings=candidate.warnings + warnings, gate_bypass=bypass, gate_receipt=gate_receipt)
+    return _Gated(
+        new_phase=new_phase,
+        placement=placement,
+        completes_execute=completes_execute,
+        active_return=active_return,
+        returned_coverage=returned_coverage,
+        bypass=bypass,
+        ledger_plan=ledger_plan,
+        owner_ctx=owner_ctx,
+        warnings=warnings,
+        receipt=gate_receipt,
+        preview=replace(
+            candidate, warnings=candidate.warnings + warnings, gate_bypass=bypass, gate_receipt=gate_receipt
+        ),
+    )
+
+
+def _compose(s: _Snapshot, r: AdvanceRequest, resolved: _Resolved, routed: _Routed, gated: _Gated) -> _Composed:
+    """Render the page, results stub, return coverage and bypass entry into one proposal; writes nothing."""
+    layout, definition, bundle = s.layout, s.definition, s.bundle
+    path, today = r.path, r.today
+    item, old_phase, new_phase = resolved.item, resolved.old_phase, gated.new_phase
+    assert item is not None
+    outcome, return_plan = routed.outcome, routed.return_plan
+    completes_execute, active_return = gated.completes_execute, gated.active_return
+    bypass, ledger_plan, owner_ctx, warnings = gated.bypass, gated.ledger_plan, gated.owner_ctx, gated.warnings
 
     document = (
         parse(bundle.concepts[path].serialize(), path=bundle.root / item_page(path).rel)
@@ -650,17 +724,16 @@ def _advance(
     apply_advance(document, outcome.plan)
     if return_plan is not None:
         apply_execute_return(document, return_plan.record)
-    if stamp:
-        document.set("spec_baseline", stamp)
+    if routed.stamp:
+        document.set("spec_baseline", routed.stamp)
     if outcome.stamped is not None and outcome.stamp_title is not None:
         upsert(document, outcome.stamped, title=outcome.stamp_title)
         if outcome.plan.sync_plan_table:
             ensure_plan_row(document, outcome.stamped)
 
-    results_path: Path | None = None
     result_member: str | None = None
     result_bytes: bytes | None = None
-    facts_root = _facts_root(placement, resolved_repo)
+    facts_root = _facts_root(gated.placement, resolved.repo)
     if (
         outcome.plan.trigger == "complete"
         and facts_root is not None
@@ -693,7 +766,7 @@ def _advance(
     if completes_execute:
         coverage_ref = stage_artifact_ref(path, definition.artifacts["execute"])
         coverage_path = coverage_ref.path(bundle.root)
-        coverage_text: str | None = returned_coverage if active_return else None
+        coverage_text: str | None = gated.returned_coverage if active_return else None
         coverage_readable = True
         if coverage_path.exists():
             upsert(document, coverage_ref, title="Execute coverage")
@@ -805,26 +878,8 @@ def _advance(
         directory_preconditions=conditions,
     )
 
-    # `bundle` is the lock-held projection (or the dry-run read), loaded with
-    # `IGNORE`, so it satisfies `apply_mutation`'s baseline precondition.
-    def validate_finish() -> None:
-        verified = inspect_finish(layout, path)
-        if (
-            finish_read_guard(layout, path) != finish_guard
-            or not verified.complete
-            or verified.resolved_in != resolved_in
-        ):
-            raise WorkspaceError("finish evidence changed; inspect and retry before advancing")
-
-    def validate_read_set() -> None:
-        if finish_guard is not None:
-            validate_finish()
-        schema_detail = drift_detail(layout)
-        if schema_detail is not None:
-            raise WorkspaceError(f"schema-drift: {schema_detail}")
-
     transition = outcome.plan.transition
-    resolved = transition is not None and transition.work_status == "resolved"
+    resolves = transition is not None and transition.work_status == "resolved"
     subject = f"workspace: advance {item_stem(path)} {old_phase or 'none'} -> {new_phase or 'none'}"
     commit_items: tuple[str, ...] = (path,)
     if bypass is not None:
@@ -832,58 +887,95 @@ def _advance(
         if owner_ctx is not None and owner_ctx.owner_path != path:
             commit_items = (path, owner_ctx.owner_path)
     workspace_commit = WorkspaceCommit(
-        subject + (" (resolved)" if resolved else ""),
+        subject + (" (resolved)" if resolves else ""),
         items=() if return_plan is not None else commit_items,
     )
 
-    def validate_reads() -> None:
-        if active_return:
-            fresh_items = {i.path: i for i in load_items(load_workspace_bundle(layout, ignore=IGNORE))}
-            fresh_item = fresh_items.get(path)
-            if fresh_item is None or fresh_item.execute_return != item.execute_return:
-                raise WorkspaceError("execute return metadata changed; inspect and retry")
-            text, refusal, detail = returns.verify_completion(layout, fresh_item, definition)
-            if refusal is not None or text != returned_coverage:
-                raise WorkspaceError(detail or "execute return evidence changed; inspect and retry")
-        validate_read_set()
-        if return_plan is not None and (
-            returns.digest(returns.read_member(layout.bundle_dir, return_plan.plan_member)) != return_plan.plan_sha256
-        ):
-            raise WorkspaceError("return plan changed; inspect and retry")
-
-    def publish() -> MutationApplication:
-        return apply_proposal(
-            layout,
-            Proposal(
-                plan=mutation,
-                commit=workspace_commit,
-                baseline=bundle,
-                repo_root=resolved_repo,
-                repo_roots=declared,
-                validate_read_set=validate_reads,
-            ),
-        )
-
+    publication_record: ExecuteReturn | None = None
     if return_plan is not None or active_return:
         publication_record = return_plan.record if return_plan is not None else item.execute_return
         if publication_record is None:
             raise WorkspaceError("return publication has no record; inspect")
+    # `bundle` is the lock-held projection, loaded with
+    # `IGNORE`, so it satisfies `apply_mutation`'s baseline precondition.
+    proposal = Proposal(
+        plan=mutation,
+        commit=workspace_commit,
+        baseline=bundle,
+        repo_root=resolved.repo,
+        # `None` has the engine read every declared repository; an explicit `repo` resolved none.
+        repo_roots=() if r.repo is not None else None,
+        validate_read_set=partial(_validate_reads, s, r, resolved, routed, gated),
+    )
+    return _Composed(
+        outcome=outcome,
+        proposal=proposal,
+        publication_record=publication_record,
+        result_member=result_member,
+        repo_note=resolved.repo_note,
+        bypass=bypass,
+        warnings=warnings,
+    )
+
+
+def _validate_reads(s: _Snapshot, r: AdvanceRequest, resolved: _Resolved, routed: _Routed, gated: _Gated) -> None:
+    """Recheck, under the apply's lock, the evidence the proposal was composed from.
+
+    Raises:
+        WorkspaceError: return metadata or evidence, finish evidence, work schemas or the return plan changed.
+    """
+    layout, path = s.layout, r.path
+    if gated.active_return:
+        assert resolved.item is not None
+        fresh_items = {i.path: i for i in load_items(load_workspace_bundle(layout, ignore=IGNORE))}
+        fresh_item = fresh_items.get(path)
+        if fresh_item is None or fresh_item.execute_return != resolved.item.execute_return:
+            raise WorkspaceError("execute return metadata changed; inspect and retry")
+        text, refusal, detail = returns.verify_completion(layout, fresh_item, s.definition)
+        if refusal is not None or text != gated.returned_coverage:
+            raise WorkspaceError(detail or "execute return evidence changed; inspect and retry")
+    if resolved.finish_guard is not None:
+        verified = inspect_finish(layout, path)
+        if (
+            finish_read_guard(layout, path) != resolved.finish_guard
+            or not verified.complete
+            or verified.resolved_in != resolved.resolved_in
+        ):
+            raise WorkspaceError("finish evidence changed; inspect and retry before advancing")
+    schema_detail = drift_detail(layout)
+    if schema_detail is not None:
+        raise WorkspaceError(f"schema-drift: {schema_detail}")
+    return_plan = routed.return_plan
+    if return_plan is not None and (
+        returns.digest(returns.read_member(layout.bundle_dir, return_plan.plan_member)) != return_plan.plan_sha256
+    ):
+        raise WorkspaceError("return plan changed; inspect and retry")
+
+
+def _publish(s: _Snapshot, r: AdvanceRequest, routed: _Routed, gated: _Gated, composed: _Composed) -> StageAdvance:
+    """Apply the proposal, through the return journal when it carries one, then stamp the active-work pointer."""
+    layout, path = s.layout, r.path
+    outcome, new_phase = composed.outcome, gated.new_phase
+    publish = partial(apply_proposal, layout, composed.proposal)
+    if composed.publication_record is not None:
+        assert composed.proposal.commit is not None
         application = returns.apply_local_publication(
             layout,
             path,
-            publication_record,
-            stage_artifact_ref(path, definition.artifacts["plan"]).rel,
-            mutation,
-            workspace_commit,
+            composed.publication_record,
+            stage_artifact_ref(path, s.definition.artifacts["plan"]).rel,
+            composed.proposal.plan,
+            composed.proposal.commit,
             publish,
-            completion=bool(active_return),
+            completion=gated.active_return,
         )
     else:
         application = publish()
+    results_path: Path | None = None
     if application.ok:
         outcome = replace(outcome, written=True)
-        if result_member is not None:
-            results_path = bundle.root / result_member
+        if composed.result_member is not None:
+            results_path = s.bundle.root / composed.result_member
 
     # Only an entry transition stamps the pointer: it runs at the start of the
     # session it prepares. An exit (`complete`) or `return` runs inside the
@@ -891,17 +983,17 @@ def _advance(
     # the phase it ran -- `gw work touch-active-work` stamps the next session.
     pointer_path: Path | None = None
     if application.ok and outcome.plan.trigger == "dispatch" and new_phase is not None and new_phase != "done":
-        pointer_path = provenance.write_active_work(layout, path, new_phase, updated=today.isoformat())
+        pointer_path = provenance.write_active_work(layout, path, new_phase, updated=r.today.isoformat())
     return StageAdvance(
         outcome=outcome,
         results_path=results_path,
         pointer_path=pointer_path,
-        repo_note=repo_note,
+        repo_note=composed.repo_note,
         application=application,
-        warnings=drift_warnings + baseline_warnings + warnings,
-        gate_bypass=bypass if application.ok else None,
-        gate_receipt=gate_receipt,
-        execute_return=return_plan,
+        warnings=routed.drift_warnings + routed.baseline_warnings + composed.warnings,
+        gate_bypass=composed.bypass if application.ok else None,
+        gate_receipt=gated.receipt,
+        execute_return=routed.return_plan,
     )
 
 
@@ -919,9 +1011,8 @@ def _resolve_repo(
     *,
     repo_name: str | None,
     cwd: Path | None,
-) -> tuple[ItemRepo, tuple[Path, ...]]:
-    """`(repo, declared)`: the code repo this advance reads, and every declared
-    one for postcondition validation.
+) -> ItemRepo:
+    """The code repo this advance reads.
 
     The item's own `repo:` (or an ancestor's) wins, then *repo_name*; both are
     `resolve_item_repo`'s. Otherwise the cwd matcher answers: one declared
@@ -931,7 +1022,6 @@ def _resolve_repo(
     the same degrade as a workspace that declares no repo, so inference is
     skipped and the commit gate refuses `no-repo`. The cwd matcher never refuses.
     """
-    declared = resolve_repos(layout)
 
     def by_cwd() -> ItemRepo:
         names = declared_repositories(layout)
@@ -951,7 +1041,7 @@ def _resolve_repo(
         return ItemRepo(next(iter(names), None), path, "sole", note)
 
     by_path = {candidate.path: candidate for candidate in items}
-    return resolve_item_repo(layout, item, by_path, repo_name=repo_name, fallback=by_cwd), declared
+    return resolve_item_repo(layout, item, by_path, repo_name=repo_name, fallback=by_cwd)
 
 
 def _affects_drift_warnings(bundle_root: Path, item: WorkItem, *, definition: PipelineDefinition) -> tuple[str, ...]:
@@ -989,18 +1079,6 @@ def _affects_drift_warnings(bundle_root: Path, item: WorkItem, *, definition: Pi
     )
 
 
-@dataclass(frozen=True, slots=True)
-class GateVerdict:
-    """The execute -> finish gate's answer. `refusal is None` is a pass; `note`
-    explains a pass that evaluated nothing because the gate does not apply."""
-
-    refusal: RefusalReason | None
-    detail: str = ""
-    note: str | None = None
-    root: Path | None = None
-    receipt: GateEvidence | None = None
-
-
 def _item_placement(
     layout: WorkspaceLayout,
     items: Sequence[WorkItem],
@@ -1017,158 +1095,6 @@ def _item_placement(
         return item_placement(layout, item, {candidate.path: candidate for candidate in items}, repo_name=name)
     except WorkspaceError:
         return None
-
-
-def _commit_gate(
-    item: WorkItem,
-    *,
-    placement: Placement | None,
-    repo: Path | None,
-    repo_note: str | None,
-    git: provenance.GitExecutable | provenance.GitFailure,
-) -> GateVerdict:
-    """Whether the execute stage left its work, and only its work, in the item's own worktree.
-
-    Fails **closed**; the only way past a refusal is `gw work advance --skip-gate <code> --reason ... --actor ...`.
-    A `gw:workspace`-only item is the one pass that evaluates nothing.
-
-    Order: no-affects, no-repo, worktree-missing, git-unavailable, uncommitted-work, range-unreadable,
-    no-commits, no-affects-touched. The range is the item's own non-merge commits against its parent branch's
-    local tip, so a refresh merge and parent-side files never count.
-    """
-    paths = code_affects(item.affects)
-    if not paths:
-        if touches_workspace(item.affects):
-            return GateVerdict(
-                None, note=f"{_GATE_NOTE}: workspace-only item (`gw:workspace`), no code surface to gate"
-            )
-        return GateVerdict(
-            "no-affects",
-            "the item declares no code `affects` to scope the gate to; declare them, or mark a workspace-only "
-            "item with `gw:workspace`",
-        )
-    if repo is None:
-        note = f" ({repo_note})" if repo_note else ""
-        return GateVerdict("no-repo", f"no code repository resolved for {item.path}{note}")
-    if placement is None:
-        return GateVerdict(
-            "worktree-missing",
-            f"{item.path}: no computed worktree resolves in {repo}; run gw work place {item.path}",
-        )
-    root = placement.worktree
-    if not root.is_dir():
-        return GateVerdict("worktree-missing", worktree_missing_detail(item.path, placement))
-
-    def refuse(code: RefusalReason, detail: str) -> GateVerdict:
-        # the resolved root rides along so a bypassed commit refusal still reaches the receipt gate
-        return GateVerdict(code, detail, root=root)
-
-    if isinstance(git, provenance.GitFailure):
-        return refuse("git-unavailable", f"no usable git ({git.cause}): {git.detail}")
-    same = provenance.strict_same_repository(root, repo, git=git)
-    if isinstance(same, provenance.GitFailure):
-        return refuse("git-unavailable", f"cannot compare {root} with {repo} ({same.cause}): {same.detail}")
-    if not same:
-        return GateVerdict("worktree-missing", worktree_missing_detail(item.path, placement))
-    current = provenance.strict_git(root, "branch", "--show-current", git=git)
-    if isinstance(current, provenance.GitFailure):
-        return refuse("git-unavailable", f"cannot read the branch of {root} ({current.cause}): {current.detail}")
-    if current.strip() != placement.branch:
-        return GateVerdict("worktree-missing", worktree_missing_detail(item.path, placement))
-    dirty = provenance.strict_dirty_paths(root, paths, git=git)
-    if isinstance(dirty, provenance.GitFailure):
-        return refuse("git-unavailable", f"`git status` could not be read in {root} ({dirty.cause}): {dirty.detail}")
-    if dirty:
-        return refuse(
-            "uncommitted-work",
-            "the execute stage left uncommitted changes under `affects`: "
-            + ", ".join(dirty)
-            + " -- commit them (or stash what does not belong to this item), then advance again",
-        )
-    facts = provenance.strict_branch_range(root, base_ref=placement.parent_branch, paths=paths, git=git)
-    if isinstance(facts, provenance.GitFailure):
-        return refuse(
-            "range-unreadable",
-            f"the range {placement.parent_branch}..HEAD is unreadable in {root}: {facts.detail}",
-        )
-    if not facts.commits:
-        return refuse(
-            "no-commits",
-            f"the execute stage recorded no commits of its own touching `affects` beyond {placement.parent_branch}",
-        )
-    if not facts.files:
-        return refuse(
-            "no-affects-touched",
-            "the execute stage committed work but touched nothing under this item's declared "
-            f"surface ({', '.join(facts.scope)}); either the work landed outside `affects` or "
-            "`affects` is wrong",
-        )
-    return GateVerdict(None, root=root)
-
-
-def _repo_name_of(layout: WorkspaceLayout, repo: Path | None) -> str | None:
-    if repo is None:  # pragma: no cover -- the commit gate refuses `no-repo` before a receipt is consulted
-        return None
-    return next(
-        (name for name, path in declared_repositories(layout).items() if path.resolve() == repo.resolve()), None
-    )
-
-
-def _receipt_gate(layout: WorkspaceLayout, item: WorkItem, root: Path, repo_name: str | None) -> GateVerdict:
-    """Execute -> finish needs a green full-gate receipt for the tree being handed over.
-
-    Runs only after the commit gate passed on a code item, so the tree is clean and committed.
-    """
-    if repo_name is None:
-        return GateVerdict("no-gate-configured", f"{item.path}: its repository is not a declared repository")
-    gate = repo_gate(layout, repo_name)
-    if gate.full is None:
-        return GateVerdict(
-            "no-gate-configured",
-            f"set repositories.{repo_name}.gate.full in {layout.manifest_path}, then run "
-            f"`gw work gate run {item.path}`",
-        )
-    git = provenance.gate_git(layout)
-    if isinstance(git, provenance.GitFailure):
-        return GateVerdict("git-unavailable", f"no usable git ({git.cause}): {git.detail}")
-    try:
-        snap = gate_git.snapshot(root, git=git)
-    except gate_git.GitUnavailable as exc:
-        return GateVerdict("git-unavailable", str(exc))
-    try:
-        state = gate_units.resolve_unit_state(gate, root, snap.tree, git=git)
-        if gate.units is not None:
-            after = gate_git.snapshot(root, git=git)
-            if after.dirty:
-                return GateVerdict(
-                    "uncommitted-work", "manifest command left uncommitted changes: " + ", ".join(after.dirty)
-                )
-            if after.tree != snap.tree:
-                return GateVerdict(
-                    "git-unavailable", f"manifest command changed gated tree: expected {snap.tree}, found {after.tree}"
-                )
-    except gate_units.ManifestError as exc:
-        return GateVerdict(exc.reason, f"{repo_name}: {exc}")
-    except gate_git.GitUnavailable as exc:
-        return GateVerdict("git-unavailable", str(exc))
-    result = evaluate(
-        layout, repo=repo_name, tree=snap.tree, full_command=gate.full,
-        repo_wide_command=state.manifest.repo_wide, hashes=state.hashes,
-    )  # fmt: skip
-    if not result.satisfied or result.evidence is None:
-        missing: list[str] = []
-        if result.stale and not state.manifest.implicit:
-            missing.append(f"stale units: {', '.join(result.stale)}")
-        if not result.repo_wide_green:
-            missing.append("repo-wide checks not green on this tree")
-        what = "; ".join(missing) or f"no green `{gate.full}` receipt"
-        return GateVerdict(
-            "no-gate-receipt",
-            f"{what} for tree {snap.tree} in {repo_name}; run "
-            f"`gw work gate run {item.path}` then `gw work gate wait {item.path}`",
-        )
-    note = "; ".join((f"gate receipt: {result.evidence.owner} run {result.evidence.run_id}", *result.warnings))
-    return GateVerdict(None, note=note, receipt=result.evidence)
 
 
 def _effective_start_sha(
@@ -1206,4 +1132,4 @@ def _facts_root(placement: Placement | None, repo: Path | None) -> Path | None:
     return repo
 
 
-__all__ = ["RESULTS_PHASES", "StageAdvance", "run_stage_advance"]
+__all__ = ["RESULTS_PHASES", "AdvanceRequest", "StageAdvance", "run_stage_advance"]

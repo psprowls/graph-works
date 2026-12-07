@@ -29,13 +29,15 @@ def _ready(env: GateEnv) -> None:
 def advance(env: GateEnv, *, dry_run: bool = False, skip_gate: tuple[str, str] | None = None):
     return stage.run_stage_advance(
         env.layout,
-        env.path,
-        today=TODAY,
-        repo=env.main,
-        dry_run=dry_run,
-        skip_gate=skip_gate[0] if skip_gate else None,
-        skip_reason=skip_gate[1] if skip_gate else None,
-        actor="pat" if skip_gate else None,
+        stage.AdvanceRequest(
+            env.path,
+            today=TODAY,
+            repo=env.main,
+            dry_run=dry_run,
+            skip_gate=skip_gate[0] if skip_gate else None,
+            skip_reason=skip_gate[1] if skip_gate else None,
+            actor="pat" if skip_gate else None,
+        ),
     )
 
 
@@ -72,16 +74,8 @@ def test_no_gate_configured_refuses_and_names_the_key(env: GateEnv) -> None:
 def test_a_checkout_of_another_repository_refuses_worktree_missing(env: GateEnv, tmp_path: Path) -> None:
     _ready(env)
     other = make_repo(tmp_path / "other")
-    result = stage.run_stage_advance(env.layout, env.path, today=TODAY, repo=other, dry_run=True)
+    result = stage.run_stage_advance(env.layout, stage.AdvanceRequest(env.path, today=TODAY, repo=other, dry_run=True))
     assert result.outcome.plan.refusal == "worktree-missing"
-
-
-def test_undeclared_repository_refuses_no_gate_configured(env: GateEnv) -> None:
-    _ready(env)
-    items = stage.load_items(stage.load_workspace_bundle(env.layout, ignore=stage.IGNORE))
-    verdict = stage._receipt_gate(env.layout, items[0], env.repo, None)
-    assert verdict.refusal == "no-gate-configured"
-    assert "not a declared repository" in verdict.detail
 
 
 def test_dry_run_reports_the_same_refusal_and_writes_nothing(env: GateEnv) -> None:
@@ -122,7 +116,7 @@ def test_workspace_only_item_is_exempt(env: GateEnv) -> None:
 def test_git_failure_during_the_receipt_snapshot_refuses(env: GateEnv, monkeypatch) -> None:
     _ready(env)
     mint_receipt(env, tree=env.tree)
-    monkeypatch.setattr(stage.gate_git, "snapshot", raise_(stage.gate_git.GitUnavailable("boom")))
+    monkeypatch.setattr(gate_git, "snapshot", raise_(gate_git.GitUnavailable("boom")))
     result = advance(env)
     assert result.outcome.plan.refusal == "git-unavailable" and "boom" in result.outcome.plan.detail
 
@@ -230,6 +224,6 @@ def test_invalid_units_manifest_refuses_units_invalid(env: GateEnv) -> None:
 
 def test_git_failure_during_unit_resolution_refuses(env: GateEnv, monkeypatch) -> None:
     _ready(env)
-    monkeypatch.setattr(stage.gate_units, "resolve_unit_state", raise_(gate_git.GitUnavailable("units git")))
+    monkeypatch.setattr(gate_units, "resolve_unit_state", raise_(gate_git.GitUnavailable("units git")))
     result = advance(env)
     assert result.outcome.plan.refusal == "git-unavailable" and "units git" in result.outcome.plan.detail

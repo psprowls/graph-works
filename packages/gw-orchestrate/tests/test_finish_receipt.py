@@ -12,7 +12,7 @@ from gw_kernel.testing.transactions import git as _git
 from gw_kernel.testing.transactions import init_git as _init_git
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_orchestrate.finish_receipt import run_record_finish
-from gw_orchestrate.stage_advance import run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
 from gw_pipeline import mutate as mutation_owner
 from gw_pipeline.finish import inspect_finish
 from gw_pipeline.placement import branch_name
@@ -145,7 +145,7 @@ def test_failed_workspace_commit_preserves_receipt_and_warning(tmp_path, receipt
 
 
 def advance(layout, sha, **kwargs):
-    return run_stage_advance(layout, OWNER, today=TODAY, resolved_in=sha, **kwargs)
+    return run_stage_advance(layout, AdvanceRequest(OWNER, today=TODAY, resolved_in=sha, **kwargs))
 
 
 def test_partial_retry_and_final_advance(tmp_path, receipt_seed):

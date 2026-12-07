@@ -25,6 +25,7 @@ from gw_wiki.scan.commands import (
 )
 from gw_wiki.scan.repo_scan import run_repo_scan
 from gw_wiki.scan.scan_contract import UnsupportedWorklistSchema
+from gw_wire.outcome import classify
 from gw_wire.wiki import repo_scan_payload, scan_apply_payload, scan_emit_payload, scan_normal_payload
 from gw_wire.work import regen_index_payload
 from gw_work import run_regen_indexes
@@ -68,9 +69,10 @@ def _report_work_indexes(work_indexes: dict[str, Any], *, json_output: bool) -> 
     if not json_output:
         for index in work_indexes["indexes"]:
             typer.echo(f"reconciled {index}")
-    if work_indexes["refusals"]:
+    verdict = classify(work_indexes).verdict
+    if verdict == "refused":
         exit_error("work index reconciliation refused")
-    if work_indexes["applied"] and (work_indexes["rolled_back"] or work_indexes["failures"]):
+    if verdict == "incomplete-apply":
         exit_error("work index reconciliation incomplete")
 
 

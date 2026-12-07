@@ -43,7 +43,8 @@ from gw_pipeline.execute_return import (
     pending_return as pending_return,
 )
 from gw_pipeline.members import confined_member
-from gw_pipeline.transactions import MutationApplication, apply_mutation, held_bundle_lock
+from gw_pipeline.mutate import Proposal, apply_proposal
+from gw_pipeline.transactions import MutationApplication, held_bundle_lock
 from work_tracker_okf.advance import RefusalReason
 from work_tracker_okf.compose import stage_artifact_ref
 from work_tracker_okf.items import IGNORE, WorkItem, is_commit_oid, load_items
@@ -405,7 +406,7 @@ def _restore_local(
         mkdirs=(),
         directory_preconditions=(),
     )
-    if not apply_mutation(layout, restore, commit=None, validate_read_set=guard).ok:
+    if not apply_proposal(layout, Proposal(plan=restore, commit=None, validate_read_set=guard)).ok:
         return False
     for member, relative in relatives.items():
         current_working[relative] = before[member]

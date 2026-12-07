@@ -76,11 +76,13 @@ def _landed_plan(tmp_path: Path, *, overlap: bool = True):
 
 
 def test_a_plan_stage_reconcile_completion_ends_the_loop(tmp_path: Path) -> None:
-    from gw_orchestrate.stage_advance import run_stage_advance
+    from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
     from work_tracker_okf.workflow import Dispatch
 
     layout, repo, _, _ = _landed_plan(tmp_path)
     assert work.run_next(layout, CHILD).route.dispatch == Dispatch("plan")
-    advanced = run_stage_advance(layout, CHILD, today=TODAY, expected_phase="plan", cwd=repo, dry_run=False)
+    advanced = run_stage_advance(
+        layout, AdvanceRequest(CHILD, today=TODAY, expected_phase="plan", cwd=repo, dry_run=False)
+    )
     assert advanced.outcome.written
     assert work.run_next(layout, CHILD).route.dispatch == Dispatch("plan")

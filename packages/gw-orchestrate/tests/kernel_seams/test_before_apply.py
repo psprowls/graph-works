@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from gw_kernel import apply_init, plan_init
-from gw_orchestrate.stage_advance import run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
 
 AT = datetime(2026, 9, 18, tzinfo=UTC)
 
@@ -27,7 +27,7 @@ def test_before_apply_can_abort_and_is_not_called_for_dry_runs(tmp_path: Path, o
     )
 
     def run(dry_run: bool, callback: Callable[[object], None]) -> object:
-        return run_stage_advance(layout, path, today=AT.date(), dry_run=dry_run, before_apply=callback)
+        return run_stage_advance(layout, AdvanceRequest(path, today=AT.date(), dry_run=dry_run), before_apply=callback)
 
     class Rejected(Exception):
         pass

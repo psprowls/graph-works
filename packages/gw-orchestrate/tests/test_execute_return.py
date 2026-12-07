@@ -10,6 +10,7 @@ from gw_kernel import apply_init, plan_init
 from gw_kernel.testing.transactions import git as _git
 from gw_kernel.testing.transactions import init_git as _init_git
 from gw_orchestrate import stage_advance as stage
+from gw_pipeline import mutate as mutation_owner
 from gw_pipeline.placement import NullNotifier
 from okf_io import load
 
@@ -60,8 +61,9 @@ def ws(tmp_path):
     return layout, content
 
 
-def advance(layout, **kwargs):
-    return stage.run_stage_advance(layout, PATH, today=TODAY, return_=True, return_scope=SCOPE, dry_run=False, **kwargs)
+def advance(layout, *, before_apply=None, **kwargs):
+    request = stage.AdvanceRequest(PATH, today=TODAY, return_=True, return_scope=SCOPE, dry_run=False, **kwargs)
+    return stage.run_stage_advance(layout, request, before_apply=before_apply)
 
 
 def test_return_with_explicit_scope_reopens_coverage_and_records_intent(ws):
@@ -95,7 +97,7 @@ def snapshot(layout, content):
 def test_dry_run_writes_nothing(ws):
     layout, content = ws
     before = snapshot(layout, content)
-    result = stage.run_stage_advance(layout, PATH, today=TODAY, return_=True, return_scope=SCOPE)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(PATH, today=TODAY, return_=True, return_scope=SCOPE))
     assert result.outcome.plan.refusal is None
     assert result.execute_return is not None
     assert snapshot(layout, content) == before
@@ -112,7 +114,9 @@ def test_dry_run_writes_nothing(ws):
 def test_invalid_scope_refuses_without_effects(ws, scope, return_, reason):
     layout, content = ws
     before = snapshot(layout, content)
-    result = stage.run_stage_advance(layout, PATH, today=TODAY, return_=return_, return_scope=scope, dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest(PATH, today=TODAY, return_=return_, return_scope=scope, dry_run=False)
+    )
     assert result.outcome.plan.refusal == reason
     assert snapshot(layout, content) == before
 
@@ -231,7 +235,10 @@ def test_malformed_pending_return_fences_return_and_finish(ws, raw):
     write(journal, raw)
     assert pending_return(layout, PATH).malformed
     assert advance(layout).outcome.plan.refusal == "return-pending"
-    assert stage.run_stage_advance(layout, PATH, today=TODAY).outcome.plan.refusal == "return-pending"
+    assert (
+        stage.run_stage_advance(layout, stage.AdvanceRequest(PATH, today=TODAY)).outcome.plan.refusal
+        == "return-pending"
+    )
 
 
 def test_pending_publication_blocks_next_and_dispatch_plan(ws, monkeypatch):
@@ -336,7 +343,7 @@ def test_unknown_canonical_outcome_stays_fenced_until_exact_proof(ws, monkeypatc
     from gw_work.commands import run_next
 
     layout, content = ws
-    original_apply = stage.apply_mutation
+    original_apply = mutation_owner.apply_mutation
     original_head, original_blob = returns._head, returns._committed_member
 
     def unavailable(*_args, **_kwargs):
@@ -348,13 +355,13 @@ def test_unknown_canonical_outcome_stays_fenced_until_exact_proof(ws, monkeypatc
         monkeypatch.setattr(returns, "_committed_member", unavailable)
         return applied
 
-    monkeypatch.setattr(stage, "apply_mutation", lose_readback)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", lose_readback)
     result = advance(layout)
     assert not result.application.ok and not result.outcome.written
     assert returns.pending_return(layout, PATH) is not None
     assert run_next(layout, PATH).route.dispatch is None
     content_head = git(content, "rev-parse", "HEAD")
-    monkeypatch.setattr(stage, "apply_mutation", original_apply)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", original_apply)
     monkeypatch.setattr(returns, "_head", original_head)
     monkeypatch.setattr(returns, "_committed_member", original_blob)
     replay = advance(layout, expected_phase="finish")
@@ -370,7 +377,10 @@ def test_completed_publication_with_different_scope_stays_pending(ws, monkeypatc
     monkeypatch.setattr(returns, "finish_return", lambda *_: None)
     assert advance(layout).application.ok
     result = stage.run_stage_advance(
-        layout, PATH, today=TODAY, expected_phase="finish", return_=True, return_scope=("different",), dry_run=False
+        layout,
+        stage.AdvanceRequest(
+            PATH, today=TODAY, expected_phase="finish", return_=True, return_scope=("different",), dry_run=False
+        ),
     )
     assert result.outcome.plan.refusal == "return-pending"
     assert returns.pending_return(layout, PATH) is not None
@@ -520,7 +530,7 @@ def test_saved_dispatch_admission_serializes_concurrent_return(ws, tmp_path, mon
     def interrupted_publish(*_args, **_kwargs):
         raise OSError("interrupt canonical return publication")
 
-    monkeypatch.setattr(stage, "apply_mutation", interrupted_publish)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", interrupted_publish)
 
     def task_list(run_id):
         admission.set()
@@ -577,7 +587,7 @@ def test_return_dry_run_creates_no_control_plane_locks(ws):
         shutil.rmtree(content_cache)
     before = snapshot(layout, content)
     result = stage.run_stage_advance(
-        layout, PATH, today=TODAY, expected_phase="finish", return_=True, return_scope=SCOPE
+        layout, stage.AdvanceRequest(PATH, today=TODAY, expected_phase="finish", return_=True, return_scope=SCOPE)
     )
     assert result.outcome.plan.refusal is None
     assert result.execute_return is not None
@@ -619,7 +629,7 @@ def test_saved_dispatch_waits_for_return_and_refuses_pending_without_calls(ws, m
         with original_admission(*args, **kwargs):
             yield
 
-    monkeypatch.setattr(stage, "apply_mutation", interrupt)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", interrupt)
     monkeypatch.setattr(dispatch, "return_dispatch_admission", observe_admission)
     port = FakeOrcaPort()
     plan = {
@@ -664,7 +674,7 @@ def test_saved_dispatch_waits_for_return_and_refuses_pending_without_calls(ws, m
 
 
 def complete(layout, **kwargs):
-    return stage.run_stage_advance(layout, PATH, today=TODAY, expected_phase="execute", **kwargs)
+    return stage.run_stage_advance(layout, stage.AdvanceRequest(PATH, today=TODAY, expected_phase="execute", **kwargs))
 
 
 def report(layout, content, *, checked=True):
@@ -847,7 +857,7 @@ def test_completion_revalidates_evidence_at_mutation_boundary(ws, monkeypatch, m
     layout, content = ws
     assert advance(layout).application.ok
     report(layout, content)
-    original = stage.apply_mutation
+    original = mutation_owner.apply_mutation
     target = content / "okf" / COVERAGE if member == "coverage" else layout.bundle_dir / PLAN
 
     def change_then_apply(*args, **kwargs):
@@ -855,7 +865,7 @@ def test_completion_revalidates_evidence_at_mutation_boundary(ws, monkeypatch, m
         write(target, "changed after verification\n")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(stage, "apply_mutation", change_then_apply)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", change_then_apply)
     result = complete(layout, dry_run=False)
     assert result.application is not None and not result.application.ok
     assert not result.outcome.written
@@ -980,7 +990,9 @@ def test_completion_refuses_decision_owner_changed_while_acquiring_locks(ws, mon
     write(content / "okf" / coverage, "- [x] Original acceptance delivered\n")
     commit(layout.root)
     commit(content)
-    returned = stage.run_stage_advance(layout, child, today=TODAY, return_=True, return_scope=SCOPE, dry_run=False)
+    returned = stage.run_stage_advance(
+        layout, stage.AdvanceRequest(child, today=TODAY, return_=True, return_scope=SCOPE, dry_run=False)
+    )
     assert returned.application.ok, returned
     target = content / "okf" / coverage
     write(
@@ -1006,7 +1018,7 @@ def test_completion_refuses_decision_owner_changed_while_acquiring_locks(ws, mon
 
     monkeypatch.setattr(returns, "completion_locks", change_after_lock)
     with pytest.raises(WorkspaceError, match="decision owner changed; inspect and retry"):
-        stage.run_stage_advance(layout, child, today=TODAY, dry_run=False)
+        stage.run_stage_advance(layout, stage.AdvanceRequest(child, today=TODAY, dry_run=False))
     data = load(layout.bundle_dir / f"{child}.md").fm_data()
     assert data["phase"] == "execute"
     assert data["execute_return"]["state"] == "active"

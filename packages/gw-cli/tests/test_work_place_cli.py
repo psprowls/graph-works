@@ -13,7 +13,8 @@ import pytest
 from gw_cli import exit_codes
 from gw_cli.cli import app
 from gw_cli.work_cli import main as work_main
-from gw_pipeline import place, transactions
+from gw_pipeline import mutate as mutation_owner
+from gw_pipeline import transactions
 from okf_io import parse
 from typer.testing import CliRunner
 from workflow_orca import _cli as orca_cli
@@ -185,7 +186,7 @@ def test_place_start_incomplete_apply_is_an_error(workspace, placed_item, monkey
         encoding="utf-8",
         newline="",
     )
-    real = place.apply_mutation
+    real = mutation_owner.apply_mutation
 
     def failed(layout, plan, **kwargs):
         if failure == "preimage-race":
@@ -198,7 +199,7 @@ def test_place_start_incomplete_apply_is_an_error(workspace, placed_item, monkey
 
     if failure == "rollback-only":
         monkeypatch.setattr(transactions, "_validate_postconditions", lambda *a, **kw: ("injected validation failure",))
-    monkeypatch.setattr(place, "apply_mutation", failed)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", failed)
     result = runner.invoke(app, _args(workspace, path, "--start", *(["--json"] if json_output else [])))
 
     assert result.exit_code == exit_codes.GENERIC

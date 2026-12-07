@@ -34,7 +34,7 @@ ALLOWED = frozenset(
         ("packages/gw-work/src/gw_work/migrate_placement.py", "apply_migrate_placement"),
         ("packages/gw-work/src/gw_work/reconcile.py", "run_reconcile_context"),
         ("packages/gw-wiki/src/gw_wiki/lint_drift/lanes.py", "_compose_work"),
-        ("packages/gw-orchestrate/src/gw_orchestrate/commands.py", "run_orchestrate"),
+        ("packages/gw-orchestrate/src/gw_orchestrate/observation.py", "observe"),
         ("packages/gw-pipeline/src/gw_pipeline/finish.py", "inspect_finish"),
         ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "_resolve"),
         ("packages/gw-orchestrate/src/gw_orchestrate/asks.py", "run_ask"),

@@ -12,7 +12,8 @@ from gw_kernel.testing.transactions import git as _git
 from gw_kernel.testing.transactions import init_git as _init_git
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_orchestrate.finish_receipt import run_record_finish
-from gw_orchestrate.stage_advance import run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
+from gw_pipeline import mutate as mutation_owner
 from gw_pipeline.finish import inspect_finish
 from gw_pipeline.placement import branch_name
 from okf_io import load_bundle
@@ -144,7 +145,7 @@ def test_failed_workspace_commit_preserves_receipt_and_warning(tmp_path, receipt
 
 
 def advance(layout, sha, **kwargs):
-    return run_stage_advance(layout, OWNER, today=TODAY, resolved_in=sha, **kwargs)
+    return run_stage_advance(layout, AdvanceRequest(OWNER, today=TODAY, resolved_in=sha, **kwargs))
 
 
 def test_partial_retry_and_final_advance(tmp_path, receipt_seed):
@@ -182,23 +183,21 @@ def merge_all(repos):
 
 def test_merge_then_failed_receipt_is_recoverable_without_remerge(tmp_path, receipt_seed, monkeypatch):
 
-    from gw_orchestrate import finish_receipt
-
     layout, repos = setup(tmp_path, receipt_seed)
     git(repos["code"][0], "merge", FEATURE)
-    original = finish_receipt.apply_mutation
+    original = mutation_owner.apply_mutation
 
     def refuse(*args, **kwargs):
         # Simulate a write refusal before domain effects.
         from types import SimpleNamespace
 
-        return SimpleNamespace(ok=False)
+        return SimpleNamespace(ok=False, snapshot_retryable=False)
 
-    monkeypatch.setattr(finish_receipt, "apply_mutation", refuse)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", refuse)
     assert record(layout, "code").refusal
     assert not receipt_path(layout).exists()
     sha = git(repos["code"][0], "rev-parse", "HEAD")
-    monkeypatch.setattr(finish_receipt, "apply_mutation", original)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", original)
     assert record(layout, "code").changed
     assert git(repos["code"][0], "rev-parse", "HEAD") == sha
     assert not record(layout, "code").changed
@@ -279,36 +278,34 @@ def test_crlf_and_authored_receipt_content_preserved(tmp_path, receipt_seed):
 
 
 def test_owner_change_at_transaction_boundary_refuses(tmp_path, receipt_seed, monkeypatch):
-    from gw_orchestrate import finish_receipt
 
     layout, repos = setup(tmp_path, receipt_seed)
     merge_all(repos)
-    original = finish_receipt.apply_mutation
+    original = mutation_owner.apply_mutation
 
     def change(*args, **kwargs):
         page = layout.bundle_dir / (OWNER + ".md")
         page.write_bytes(page.read_bytes().replace(b"phase: finish", b"phase: execute"))
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(finish_receipt, "apply_mutation", change)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", change)
     assert record(layout, "code").refusal
     assert not receipt_path(layout).exists()
 
 
 def test_advance_rechecks_evidence_at_transaction_boundary(tmp_path, receipt_seed, monkeypatch):
-    from gw_orchestrate import stage_advance
 
     layout, repos = setup(tmp_path, receipt_seed)
     merge_all(repos)
     record(layout, "code")
     record(layout, "ui")
-    original = stage_advance.apply_mutation
+    original = mutation_owner.apply_mutation
 
     def change(*args, **kwargs):
         git(repos["ui"][1], "commit", "--allow-empty", "-m", "raced")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(stage_advance, "apply_mutation", change)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", change)
     result = advance(layout, git(repos["code"][0], "rev-parse", "HEAD"), dry_run=False)
     assert not result.outcome.written
     assert load_items(load_bundle(layout.bundle_dir))[0].phase == "finish"
@@ -348,17 +345,16 @@ def test_resolved_in_mismatch_and_release_date_remain_gates(tmp_path, receipt_se
 
 
 def test_receipt_stamp_or_configuration_race_refuses(tmp_path, receipt_seed, monkeypatch):
-    from gw_orchestrate import finish_receipt
 
     layout, repos = setup(tmp_path, receipt_seed)
     merge_all(repos)
-    original = finish_receipt.apply_mutation
+    original = mutation_owner.apply_mutation
 
     def change(*args, **kwargs):
         layout.manifest_path.write_bytes(layout.manifest_path.read_bytes() + b"# external change\n")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(finish_receipt, "apply_mutation", change)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", change)
     assert record(layout, "code").refusal
     assert not receipt_path(layout).exists()
 
@@ -386,19 +382,18 @@ def test_squash_is_rediscovered_as_integration(tmp_path, receipt_seed):
 
 
 def test_receipt_and_stamp_preimage_races_refuse(tmp_path, receipt_seed, monkeypatch):
-    from gw_orchestrate import finish_receipt
 
     layout, repos = setup(tmp_path, receipt_seed)
     merge_all(repos)
     assert record(layout, "code").changed
-    original = finish_receipt.apply_mutation
+    original = mutation_owner.apply_mutation
     receipt = receipt_path(layout)
 
     def change(*args, **kwargs):
         receipt.write_bytes(receipt.read_bytes() + b"\nExternal author note.\n")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(finish_receipt, "apply_mutation", change)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", change)
     assert record(layout, "ui").refusal
     assert "External author note." in receipt.read_text()
     assert [e.repo for e in inspect_finish(layout, OWNER).entries] == ["code"]
@@ -408,7 +403,7 @@ def test_receipt_and_stamp_preimage_races_refuse(tmp_path, receipt_seed, monkeyp
         page.write_bytes(page.read_bytes().replace(b"Authored content.", b"Changed content."))
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(finish_receipt, "apply_mutation", stamp_change)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", stamp_change)
     assert record(layout, "ui").refusal
 
 

@@ -44,10 +44,10 @@ from gw_kernel.workspace.bundle import load_workspace_bundle
 from gw_kernel.workspace.bundle_lock import commit_pending
 from gw_kernel.workspace.commits import COMMIT_FAILED_PREFIX, CommitOutcome, WorkspaceCommit, item_stem
 from gw_kernel.workspace.layout import WorkspaceLayout
-from gw_kernel.workspace.repos import resolve_repos
+from gw_pipeline.mutate import Proposal, apply_proposal
 from gw_pipeline.place import PruneKept, PruneReport
 from gw_pipeline.placement import NullNotifier
-from gw_pipeline.transactions import MutationApplication, apply_mutation
+from gw_pipeline.transactions import MutationApplication
 from okf_ext.bundle import SCHEMA_DIRNAME
 from okf_ext.moves import MovePlan, stranded_warning
 from okf_ext.schemas import SchemaSet, load_schemas
@@ -411,7 +411,7 @@ def run_archive(
         if len(work_roots) == 1
         else f"workspace: archive {len(work_roots)} items"
     )
-    result = apply_mutation(layout, plan, repo_roots=resolve_repos(layout), commit=WorkspaceCommit(work_subject))
+    result = apply_proposal(layout, Proposal(plan, commit=WorkspaceCommit(work_subject)))
     if not result.ok:
         return ArchiveRun(plan=plan, wiki_plan=wiki_plan, result=result, logged=logged, deferred=deferred)
 

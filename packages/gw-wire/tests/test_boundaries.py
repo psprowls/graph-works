@@ -24,6 +24,7 @@ MODULE_NAMES = {
     "agent_config.py",
     "config.py",
     "errors.py",
+    "outcome.py",
     "util.py",
     "wiki.py",
     "work.py",

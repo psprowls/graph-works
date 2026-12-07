@@ -1,4 +1,9 @@
-"""Production mutations name commits except explicitly reviewed rollback calls."""
+"""Production mutations name commits except explicitly reviewed rollback proposals.
+
+Every writer reaches the engine through a `gw_pipeline.mutate.Proposal`, so the
+discipline is checked where one is built. The match is by name, like any syntax
+guard: an aliased import is outside it.
+"""
 
 from __future__ import annotations
 
@@ -16,7 +21,7 @@ SRC_ROOTS = (
     REPO / "packages/gw-pipeline/src/gw_pipeline",
     REPO / "packages/gw-wiki/src/gw_wiki",
 )
-# Exactly one explicit commit=None call on the `restore` plan is permitted in
+# Exactly one explicit commit=None proposal for the `restore` plan is permitted in
 # each reviewed rollback function. Normal lifecycle publication must still name
 # a WorkspaceCommit; changing line numbers cannot expand these exceptions.
 CallKey = tuple[str, str, str]
@@ -39,7 +44,7 @@ def _calls_in(source: str, rel: str) -> list[CallSite]:
         if isinstance(node, ast.Call):
             func = node.func
             name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
-            if name == "apply_mutation":
+            if name == "Proposal":
                 found.append((rel, ".".join(scope) or "<module>", node.lineno, node))
         for child in ast.iter_child_nodes(node):
             visit(child, scope)
@@ -65,7 +70,7 @@ def _violations(calls: list[CallSite], exemptions: dict[CallKey, str]) -> tuple[
         explicit_none = commit is not None and isinstance(commit.value, ast.Constant) and commit.value.value is None
         if commit is not None and not explicit_none:
             continue
-        plan = call.args[1] if len(call.args) > 1 else next((k.value for k in call.keywords if k.arg == "plan"), None)
+        plan = next((k.value for k in call.keywords if k.arg == "plan"), None)
         key = (rel, function, plan.id if isinstance(plan, ast.Name) else "")
         if explicit_none and key in exemptions and key not in used:
             used.add(key)
@@ -75,21 +80,21 @@ def _violations(calls: list[CallSite], exemptions: dict[CallKey, str]) -> tuple[
 
 
 def test_production_callers_exist() -> None:
-    assert len(_calls()) >= 11
+    assert len(_calls()) >= 17
 
 
 def test_every_production_call_passes_a_workspace_commit() -> None:
     offenders, stale = _violations(_calls(), ROLLBACK_EXEMPTIONS)
-    assert offenders == [], f"apply_mutation without a WorkspaceCommit: {offenders}"
+    assert offenders == [], f"Proposal without a WorkspaceCommit: {offenders}"
     assert stale == [], f"unused guarded rollback exemptions: {stale}"
 
 
 def test_guarded_rollback_exemptions_do_not_hide_another_function() -> None:
     source = """
 def apply_publication():
-    apply_mutation(layout, restore, commit=None)
+    Proposal(plan=restore, commit=None)
 def publish_normally():
-    apply_mutation(layout, plan, commit=None)
+    Proposal(plan=plan, commit=None)
 """
     calls = _calls_in(source, "packages/gw-orchestrate/src/gw_orchestrate/execute_return.py")
     offenders, stale = _violations(
@@ -103,8 +108,8 @@ def publish_normally():
 def test_guarded_rollback_exemption_has_one_exact_occurrence() -> None:
     source = """
 def apply_publication():
-    apply_mutation(layout, restore, commit=None)
-    apply_mutation(layout, restore, commit=None)
+    Proposal(plan=restore, commit=None)
+    Proposal(plan=restore, commit=None)
 """
     calls = _calls_in(source, "packages/gw-orchestrate/src/gw_orchestrate/execute_return.py")
     offenders, stale = _violations(
@@ -118,8 +123,8 @@ def apply_publication():
 def test_guarded_rollback_exemption_rejects_missing_commit_and_wrong_plan() -> None:
     source = """
 def apply_publication():
-    apply_mutation(layout, restore)
-    apply_mutation(layout, plan, commit=None)
+    Proposal(plan=restore)
+    Proposal(plan=plan, commit=None)
 """
     calls = _calls_in(source, "packages/gw-orchestrate/src/gw_orchestrate/execute_return.py")
     offenders, stale = _violations(
@@ -135,7 +140,7 @@ def apply_publication():
 
 def test_removed_rollback_exemption_is_reported_stale() -> None:
     calls = _calls_in(
-        "def apply_publication():\n    apply_mutation(layout, restore, commit=workspace_commit)\n",
+        "def apply_publication():\n    Proposal(plan=restore, commit=workspace_commit)\n",
         "packages/gw-orchestrate/src/gw_orchestrate/execute_return.py",
     )
     offenders, stale = _violations(
@@ -151,6 +156,6 @@ def test_removed_rollback_exemption_is_reported_stale() -> None:
 )
 def test_slice_mutation_without_commit_is_rejected(package, module):
     module = f"packages/{package}/src/{module}/injected.py"
-    found, stale = _violations(_calls_in("def added():\n    apply_mutation(layout, plan)\n", module), {})
+    found, stale = _violations(_calls_in("def added():\n    Proposal(plan=plan)\n", module), {})
     assert found == [f"{module}:2 (added)"]
     assert stale == []

@@ -26,6 +26,8 @@ scenario helpers local; never import kernel test modules.
 ## Modules
 
 `commands.py` and `stage_advance.py` own planning and stage advancement;
+`stage_gate.py` is the execute→finish gate: `evaluate()` runs the commit gate, the receipt gate and the bypass match, and writes nothing;
+`observation.py` holds everything one orchestrate run reads (`observe()` returning a frozen `Observation`);
 `placing.py` is the one adapter to the gw-pipeline placement engine (compute, resolve, and `realize` with `verify_only`).
 Workspace writes land on the primary checkout: no module prepares, stamps or merges a workspace branch.
 `finish_receipt.record_finish_in` uses an existing
@@ -39,7 +41,7 @@ liveness signal), waits for a `gate/slots/slot-<i>.lock` when `workflow.gate.max
 (in the workflow file) is set, and appends the result to every requester's `03-gate-receipts.md` through
 `gate_receipts.record_gate_run`. With `--notify`, `gate run` registers the caller's `ORCA_TERMINAL_HANDLE` in the record's `waiters`; after every receipt the runner types `gate_wake.RESUME_LINE` into each waiter's terminal (`gate_wake.py`, one `orca terminal send`, never importing workflow-orca) and records `woken`. `gate_wait_facts` derives a per-terminal `running`/`woken`/`wake_failed`/`orphaned` fact from the runner lock and the record, which `gw work wait` joins onto timeout liveness rows by their `terminal`. Receipt lookups read through `gate_index.py`, a
 stat-validated cache at `cache_dir/gate/receipts.json`. With `gate.units` configured, `gate_units.py` validates the repository's unit manifest and hashes each unit's input closure from `git ls-tree`; `gate_receipts.evaluate` accepts a unit green recorded by any item for the same hash (only `ran: true` entries of clean, unchanged runs, D-004), and the runner executes setup, repo-wide, then the stale units on a pool with per-unit logs under `<git-dir>/gw-gate/<item>/<run_id>/`. Repositories without `gate.units` are one implicit `tree` unit running `gate.full`. `gate_git.py` is the gate's only git reader and
-is strict. `stage_advance._receipt_gate` refuses execute→finish without a
+is strict. `stage_gate` refuses execute→finish without a
 satisfying receipt. See "The dispatch seam" in `../gw-kernel/README.md`.
 
 `integrate.py` is its code-repository sibling: `gw work integrate` resolves the strategy (`--strategy`, else `repositories.<name>.finish.strategy`, else `squash`), merges in the unique clean target worktree with exact flags (`--ff-only`, `--no-ff`, or `--squash` plus one commit), restores the target on any failure, and records the v2 receipt entry through `record_finish_in(..., evidence=)` under the same owner lock. `accept_integration.py` writes an `attested`/`accepted` receipt entry and an answered decision-ledger entry in one mutation, for evidence gw cannot verify; it never advances.
@@ -47,10 +49,10 @@ satisfying receipt. See "The dispatch seam" in `../gw-kernel/README.md`.
 ## Invariants
 
 - **`gw_orchestrate.commands.plan()` is pure**: no filesystem, Git or clock.
-  `run_orchestrate()` gathers repository and branch-tip observations, finish
-  plans and decision holds before calling it. The shell's hold scan walks the
-  whole vault and reads the owning epic's decisions ledger twice (routing and
-  plan fields); those reads are not one atomic snapshot.
+  `run_orchestrate()` gathers one `Observation` through
+  `gw_orchestrate.observation.observe()` before calling it. Each decision ledger
+  is read once per run, so routing, plan fields and subtree holds agree; that
+  reading is not atomic across owners.
 
 - **`gw_orchestrate/wait.py` owns the coordinator wait**: it filters heartbeats,
   acknowledges deliveries with no real event, and returns real deliveries
@@ -91,7 +93,7 @@ satisfying receipt. See "The dispatch seam" in `../gw-kernel/README.md`.
   `--descend` keeps plain `PICK_ORDER`; there is no `--prefer` -- human
   priority is expressed by editing `depends_on`.
 
-- **Placement is computed, not chosen.** `plan()` asks the placement engine's pure functions (`gw_pipeline.placement.placement_for` / `placement_chain`, through `gw_orchestrate/placing.py`) where each item belongs and states the answer: every code dispatch carries a `placement` block (`branch`, `worktree`, `parent_branch`, `parent_worktree`, `repo`) and `PlannedDispatch.worktree` is a `WorktreePlacement(path, branch, parent_path)`. There is no worktree action vocabulary, no reader pinning and no `preparations`: design and plan run in the item's own computed worktree like every other stage. A null placement (a workspace-only item, or no repository evidence) launches in the workspace primary checkout and claims no worktree. Every step of the chain (owners outermost first, then the item) is checked as a `WorktreeScope` write claim against live and accepted claims, and a conflict is `worktree-pending` naming the owner path and holder.
+- **Placement is computed, not chosen.** `plan()` asks the placement engine's pure functions (`gw_pipeline.placement.placement_for` / `placement_chain`, through `gw_orchestrate/placing.py`) where each item belongs and states the answer: every code dispatch carries a `placement` block (`branch`, `worktree`, `parent_branch`, `parent_worktree`, `repo`) and `PlannedDispatch.worktree` is a `WorktreePlacement(path, branch, parent_path)`. There is no worktree action vocabulary, no reader pinning and no `preparations`: design and plan run in the item's own computed worktree like every other stage. A null placement (a workspace-only item, or one whose `ItemRepo` has no path) launches in the workspace primary checkout and claims no worktree; a candidate absent from `item_repos` is not a null placement but blocks `invalid` ("repository evidence unavailable for this item"). Every step of the chain (owners outermost first, then the item) is checked as a `WorktreeScope` write claim against live and accepted claims, and a conflict is `worktree-pending` naming the owner path and holder.
 
 - **Dispatch realizes the placement before any Orca call.** `gw work dispatch` (`dispatch.py`) recomputes the placement, refuses a plan that differs (`plan-invalid`), and calls `placing.realize` so the engine creates, adopts or refreshes the checkout (`placement-refused` carries the engine's refusal kind and journals nothing). Only then does it create the Task and launch with `--worktree path:<computed>`. A retry or park-resume relaunches through `gw work dispatch --retry-of <dispatch-id>`, which re-verifies the placement with `realize(verify_only=True)`: verify-only never creates, adopts or refreshes, and a missing worktree is refused as `foreign-checkout`. The stamp is recorded after settle (`placement-unrecorded` when an owner already holds a different pair); read-only phases record nothing.
 

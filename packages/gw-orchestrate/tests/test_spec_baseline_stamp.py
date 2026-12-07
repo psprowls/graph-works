@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from gw_orchestrate.stage_advance import run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
 from gw_work.commands import run_next
 from okf_io import load
 from test_orchestrate_shell import TODAY, _code_repo, _initialized_workspace, _ready, _write
@@ -49,7 +49,7 @@ def _setup(tmp_path: Path, *, phase: str = "design", baseline: str = "", spec: s
 
 
 def _advance(layout, cwd: Path, *, phase: str = "design", dry_run: bool = False):
-    return run_stage_advance(layout, PATH, today=TODAY, expected_phase=phase, cwd=cwd, dry_run=dry_run)
+    return run_stage_advance(layout, AdvanceRequest(PATH, today=TODAY, expected_phase=phase, cwd=cwd, dry_run=dry_run))
 
 
 def _page(layout):

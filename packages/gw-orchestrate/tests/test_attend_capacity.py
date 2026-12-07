@@ -5,26 +5,17 @@ from __future__ import annotations
 from unittest import mock
 
 import pytest
+from _observation_helpers import observation
 from gw_kernel.workspace.dispatch import DispatchRule, RuleOrigin
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_orchestrate import commands as orchestrate
-from test_orchestrate_plan import REPO, WORKTREES, _code_context, _item, _refusing_first  # the plan suite's helpers
+from test_orchestrate_plan import REPO, _code_context, _item, _refusing_first  # the plan suite's helpers
 
 ROOT = "work/epic-attend"
 
 
 def _plan(items, **overrides):
-    kwargs: dict[str, object] = {
-        "dispatch_rules": (),
-        "max_parallel": 4,
-        "max_attend": 1,
-        "live": (),
-        "workspace": "/ws",
-        "default_base": "main",
-        "worktrees_dir": WORKTREES,
-    }
-    kwargs.update(overrides)
-    return orchestrate.plan(items, ROOT, **kwargs)  # type: ignore[arg-type]
+    return orchestrate.plan(observation(items, ROOT, **{"max_parallel": 4, **overrides}))
 
 
 def _contexts():

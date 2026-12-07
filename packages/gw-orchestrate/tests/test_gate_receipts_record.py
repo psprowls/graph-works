@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 from dataclasses import replace
 from datetime import date
 
@@ -18,6 +19,9 @@ from gw_orchestrate.gate_receipts import (
     record_gate_run,
     render_receipt,
 )
+from gw_pipeline import mutate as mutation_owner
+from gw_pipeline import transactions
+from work_tracker_okf.retry import LostRacePolicy
 
 TODAY = date(2026, 9, 28)
 OWNER = "work/feature-example"
@@ -135,17 +139,17 @@ def test_crlf_owner_page_keeps_its_line_endings_for_the_footnote(tmp_path):
 
 
 def test_a_refused_transaction_reports_transaction_refused(tmp_path, monkeypatch):
-    from gw_orchestrate import gate_receipts
 
     layout, owner = setup(tmp_path)
 
     class Refused:
         ok = False
+        snapshot_retryable = False
 
         def __str__(self):
             return "refused"
 
-    monkeypatch.setattr(gate_receipts, "apply_mutation", lambda *a, **k: Refused())
+    monkeypatch.setattr(mutation_owner, "apply_mutation", lambda *a, **k: Refused())
     result = record_gate_run(layout, owner, RUN, today=TODAY)
     assert result.refusal == "transaction-refused" and result.detail == "refused"
 
@@ -187,3 +191,44 @@ def test_record_gate_run_writes_the_cache_through(tmp_path, monkeypatch):
     monkeypatch.setattr(gate_receipts, "parse_gate_receipt", boom)
     found, warnings = gate_receipts.receipts(layout)
     assert warnings == () and [run.run_id for _, runs in found for run in runs] == [RUN.run_id]
+
+
+def test_decision_writer_retries_snapshot_under_owner_lock(tmp_path, monkeypatch):
+    layout, owner = setup(tmp_path)
+    member = f"{owner}.md"
+    page = layout.bundle_dir / member
+    pristine = page.read_bytes()
+    copy_entry, engine = transactions._copy_live_entry, mutation_owner.apply_mutation
+    raced: list[str] = []
+    attempts: list[int] = []
+    sleeps: list[float] = []
+
+    def race(root, copied, destination, **kwargs):
+        copy_entry(root, copied, destination, **kwargs)
+        if copied == member and not raced:
+            raced.append(copied)
+            page.write_bytes(pristine + b"\nForeign append.\n")
+
+    def attempt(*args, **kwargs):
+        attempts.append(len(attempts) + 1)
+        # A fixed plan only applies if its preimage is true again.
+        if len(attempts) == 2:
+            page.write_bytes(pristine)
+        return engine(*args, **kwargs)
+
+    monkeypatch.setattr(transactions, "_copy_live_entry", race)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", attempt)
+    monkeypatch.setitem(mutation_owner.apply_proposal.__kwdefaults__, "policy", LostRacePolicy(sleep=sleeps.append))
+
+    results: list[gate_receipts.GateRecord] = []
+    writer = threading.Thread(
+        target=lambda: results.append(record_gate_run(layout, owner, RUN, today=TODAY)), daemon=True
+    )
+    writer.start()
+    writer.join(10)
+
+    assert not writer.is_alive(), "recording deadlocked under the owner lock"
+    assert raced == [member]
+    assert results[0].refusal is None and results[0].changed, results[0]
+    assert (attempts, sleeps) == ([1, 2], [0.05])
+    assert parse_gate_receipt(receipt_file(layout, owner).read_text(encoding="utf-8")) == (owner, (RUN,))

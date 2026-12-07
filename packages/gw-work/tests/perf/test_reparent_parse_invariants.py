@@ -15,6 +15,7 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
+import gw_pipeline.mutate
 import pytest
 from gw_pipeline import transactions
 from gw_work import commands
@@ -223,7 +224,7 @@ def test_cold_live_move_has_one_plan_apply_and_locked_reload_with_exact_profiles
     layout = _copy_layout(corpus_for(items), tmp_path / "live")
     calls, planned, reloaded = Counter(), [], []
     held = set()
-    real_plan, real_apply = mutation.plan_move_many, commands.apply_mutation
+    real_plan, real_apply = mutation.plan_move_many, gw_pipeline.mutate.apply_mutation
     real_partial, real_load = commands._plan_reparent_partial, transactions._load_bundle_through
     real_bundle_lock, real_executor_lock = transactions._bundle_root_lock, transactions._executor_lock
 
@@ -269,7 +270,7 @@ def test_cold_live_move_has_one_plan_apply_and_locked_reload_with_exact_profiles
 
     monkeypatch.setattr(mutation, "plan_move_many", plan)
     monkeypatch.setattr(commands, "_plan_reparent_partial", partial)
-    monkeypatch.setattr(commands, "apply_mutation", apply)
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", apply)
     monkeypatch.setattr(transactions, "_load_bundle_through", load)
     monkeypatch.setattr(transactions, "_bundle_root_lock", bundle_lock)
     monkeypatch.setattr(transactions, "_executor_lock", executor_lock)

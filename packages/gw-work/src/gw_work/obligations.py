@@ -10,9 +10,9 @@ from types import MappingProxyType
 from gw_kernel.workspace.bundle import load_workspace_bundle
 from gw_kernel.workspace.commits import WorkspaceCommit, commit_mode, item_stem
 from gw_kernel.workspace.layout import WorkspaceLayout
-from gw_kernel.workspace.repos import resolve_repos
 from gw_pipeline.decision_owner import locked_decision_owner
-from gw_pipeline.transactions import MutationApplication, apply_mutation
+from gw_pipeline.mutate import Proposal, apply_proposal
+from gw_pipeline.transactions import MutationApplication
 from okf_io import Bundle, parse
 from work_tracker_okf.items import IGNORE, load_items
 from work_tracker_okf.mutation import PlannedWrite, WorkMutationPlan
@@ -42,12 +42,13 @@ def run_obligation_add(
         plan = plan_add(context.items, path, text, on=on)
         if plan.refusal is not None or not plan.changed:
             return ObligationRecord(plan)
-        application = apply_mutation(
+        application = apply_proposal(
             layout,
-            _mutation(context.bundle, plan),
-            repo_roots=resolve_repos(layout),
-            baseline_bundle=context.bundle,
-            commit=WorkspaceCommit(f"workspace: record {item_stem(path)} finish obligation", items=(path,)),
+            Proposal(
+                _mutation(context.bundle, plan),
+                baseline=context.bundle,
+                commit=WorkspaceCommit(f"workspace: record {item_stem(path)} finish obligation", items=(path,)),
+            ),
         )
         return ObligationRecord(plan, application)
 

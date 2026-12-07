@@ -6,12 +6,15 @@ from __future__ import annotations
 import re
 from datetime import date
 
+import gw_pipeline.mutate
 import pytest
 from gw_kernel import apply_init, plan_init
 from gw_kernel.testing.transactions import assert_workspace_commit
 from gw_kernel.testing.transactions import init_git as _init_git
+from gw_pipeline import transactions
 from gw_pipeline.transactions import STALE_INVENTORY_DETAIL, MutationApplication
 from gw_work import commands as work
+from work_tracker_okf.retry import LOST_RACE, LostRacePolicy
 
 TODAY = date(2026, 8, 17)
 
@@ -279,7 +282,7 @@ def test_a_sibling_advance_between_plan_and_apply_is_replanned(tmp_path, monkeyp
     layout = _workspace(tmp_path)
     _epic_with_two_children(layout)
     _set_phase(layout, CHILD_A, "execute")
-    real = work.apply_mutation
+    real = gw_pipeline.mutate.apply_mutation
     calls: list[int] = []
 
     def sibling_advances_once(*args, **kwargs):
@@ -288,7 +291,7 @@ def test_a_sibling_advance_between_plan_and_apply_is_replanned(tmp_path, monkeyp
             _set_phase(layout, CHILD_B, "design")
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(work, "apply_mutation", sibling_advances_once)
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", sibling_advances_once)
     result = work.run_regen_indexes(layout, dry_run=False)
 
     assert len(calls) == 2
@@ -304,7 +307,7 @@ def test_a_sibling_that_keeps_advancing_gives_up_after_the_bound(tmp_path, monke
     _set_phase(layout, CHILD_A, "execute")
     index = layout.bundle_dir / CHILDREN_INDEX
     before = index.read_bytes()
-    real = work.apply_mutation
+    real = gw_pipeline.mutate.apply_mutation
     calls: list[int] = []
 
     def sibling_advances_every_time(*args, **kwargs):
@@ -312,14 +315,48 @@ def test_a_sibling_that_keeps_advancing_gives_up_after_the_bound(tmp_path, monke
         _set_phase(layout, CHILD_B, "design" if len(calls) % 2 else "plan")
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(work, "apply_mutation", sibling_advances_every_time)
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", sibling_advances_every_time)
     result = work.run_regen_indexes(layout, dry_run=False)
 
-    assert len(calls) == work.STALE_INVENTORY_ATTEMPTS == 3
+    assert len(calls) == LOST_RACE.attempts == 3
     assert result.application is not None
     assert result.application.rolled_back and not result.application.ok
     assert STALE_INVENTORY_DETAIL in result.application.failures[0]
     assert index.read_bytes() == before
+
+
+def test_regen_indexes_retries_snapshot_instability(tmp_path, monkeypatch):
+    layout = _workspace(tmp_path)
+    _epic_with_two_children(layout)
+    _set_phase(layout, CHILD_A, "execute")
+    real_apply = gw_pipeline.mutate.apply_mutation
+    real_copy = transactions._copy_live_entry
+    applications: list[MutationApplication] = []
+    attempts: list[int] = []
+    sleeps: list[float] = []
+
+    def observe(*args, **kwargs):
+        attempts.append(1)
+        applications.append(real_apply(*args, **kwargs))
+        return applications[-1]
+
+    def race_index(root, member, destination, **kwargs):
+        real_copy(root, member, destination, **kwargs)
+        if member == CHILDREN_INDEX and len(attempts) == 1:
+            with (layout.bundle_dir / member).open("ab") as stream:
+                stream.write(b"\nforeign append\n")
+
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", observe)
+    monkeypatch.setattr(transactions, "_copy_live_entry", race_index)
+    monkeypatch.setitem(gw_pipeline.mutate.mutate.__kwdefaults__, "policy", LostRacePolicy(sleep=sleeps.append))
+    result = work.run_regen_indexes(layout, dry_run=False)
+
+    assert [application.snapshot_retryable for application in applications] == [True, False]
+    assert sleeps == [0.05]
+    assert result.application is not None and result.application.ok
+    text = (layout.bundle_dir / CHILDREN_INDEX).read_text(encoding="utf-8")
+    assert "(feature-child-a.md) — open · execute" in text
+    assert "foreign append" in text
 
 
 def test_a_rollback_for_any_other_reason_is_not_retried(tmp_path, monkeypatch):
@@ -341,7 +378,7 @@ def test_a_rollback_for_any_other_reason_is_not_retried(tmp_path, monkeypatch):
             rolled_back=True,
         )
 
-    monkeypatch.setattr(work, "apply_mutation", fails_otherwise)
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", fails_otherwise)
     result = work.run_regen_indexes(layout, dry_run=False)
 
     assert len(calls) == 1
@@ -352,7 +389,7 @@ def test_a_dry_run_plans_once_and_applies_nothing(tmp_path, monkeypatch):
     layout = _workspace(tmp_path)
     _epic_with_two_children(layout)
     _set_phase(layout, CHILD_A, "execute")
-    monkeypatch.setattr(work, "apply_mutation", lambda *a, **k: pytest.fail("dry run must not apply"))
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", lambda *a, **k: pytest.fail("dry run must not apply"))
 
     result = work.run_regen_indexes(layout)
 

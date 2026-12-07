@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -11,7 +12,9 @@ import pytest
 from gw_cli.cli import app
 from gw_cli.wiki_cli import scan as scan_cli
 from gw_kernel.workspace.layout import WorkspaceLayout
-from gw_serve import mutations
+from gw_serve import mutation_specs, mutations
+from gw_wiki.scan import RepoScanRun
+from httpx import Response
 from mutation_helpers import frozen_datetime, make_client, serve_workspace, snapshot
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
@@ -114,6 +117,49 @@ def test_unknown_repository_plans_200_and_applies_422(env: Env) -> None:
     assert response.status_code == 422
     assert response.json()["error"]["reason"] == "refused"
     assert snapshot(layout) == before
+
+
+def _report_structural_errors(monkeypatch: pytest.MonkeyPatch, *, on_plan: bool) -> None:
+    """Make the real scan report a structural error: on every run, or only on the live one."""
+    real = mutation_specs.run_repo_scan
+
+    def scan(*args: object, **kwargs: object) -> RepoScanRun:
+        run = real(*args, **kwargs)
+        if kwargs["dry_run"] and not on_plan:
+            return run
+        entities = replace(run.structural.entities, skipped=("boom",))
+        return replace(run, structural=replace(run.structural, entities=entities))
+
+    monkeypatch.setattr(mutation_specs, "run_repo_scan", scan)
+
+
+def _plan_then_apply(client: TestClient, headers: dict[str, str]) -> Response:
+    planned = client.post(PLAN, json={"repo": "code"}, headers=headers)
+    assert planned.status_code == 200, planned.text
+    body = {"repo": "code", "as_of": planned.json()["as_of"], "digest": planned.json()["digest"]}
+    return client.post(APPLY, json=body, headers=headers)
+
+
+def test_a_plan_with_structural_errors_applies_as_422_refused(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout, client, headers, _code = env
+    _report_structural_errors(monkeypatch, on_plan=True)
+    before = snapshot(layout)
+    response = _plan_then_apply(client, headers)
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["reason"] == "refused"
+    assert response.json()["error"]["message"] == "scan: plan is refused; nothing was applied"
+    assert snapshot(layout) == before
+
+
+def test_an_apply_that_reports_structural_errors_is_500_incomplete_apply(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _layout, client, headers, _code = env
+    _report_structural_errors(monkeypatch, on_plan=False)
+    response = _plan_then_apply(client, headers)
+    assert response.status_code == 500, response.text
+    assert response.json()["error"]["reason"] == "incomplete-apply"
+    assert response.json()["error"]["message"] == "scan: apply was incomplete"
 
 
 def test_missing_repo_is_400(env: Env) -> None:

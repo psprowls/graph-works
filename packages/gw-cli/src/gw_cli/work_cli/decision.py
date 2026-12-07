@@ -25,6 +25,7 @@ from gw_kernel.workspace.config import WorkspaceConfig, load_workspace_config
 from gw_kernel.workspace.errors import WorkspaceConfigError, WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_wire import work as wire_work
+from gw_wire.outcome import classify
 from gw_work import commands as work
 
 from gw_cli import exit_codes
@@ -57,10 +58,13 @@ def _emit(payload: dict[str, object], *, verb: str, json_output: bool) -> None:
     assert isinstance(warnings, list)
     for warning in warnings:
         rendering.warn(str(warning))
-    if payload["refusal"] is not None:
-        rendering.fail(f"refused ({payload['refusal']}); nothing was applied", reason="refused", payload=payload)
-    if payload["applied"] and (payload["rolled_back"] or payload["failures"]):
-        rendering.fail("decision apply was incomplete", reason="incomplete-apply", payload=payload)
+    rendering.check(
+        classify(payload),
+        payload,
+        refused=lambda p: f"refused ({p['refusal']}); nothing was applied",
+        incomplete_apply="decision apply was incomplete",
+        warn_failures=False,
+    )
     if json_output:
         rendering.emit(payload)
     else:
@@ -310,14 +314,13 @@ def overturn(
     payload = wire_work.overturn_payload(result)
     for warning in payload["warnings"]:
         rendering.warn(warning)
-    if payload["refusal"] is not None:
-        rendering.fail(
-            f"refused ({payload['refusal']}); neither the ledger nor the work lane was written",
-            reason="refused",
-            payload=payload,
-        )
-    if payload["applied"] and (payload["rolled_back"] or payload["failures"]):
-        rendering.fail("overturn apply rolled back", reason="incomplete-apply", payload=payload)
+    rendering.check(
+        classify(payload),
+        payload,
+        refused=lambda p: f"refused ({p['refusal']}); neither the ledger nor the work lane was written",
+        incomplete_apply="overturn apply rolled back",
+        warn_failures=False,
+    )
     if json_output:
         rendering.emit(payload)
     else:

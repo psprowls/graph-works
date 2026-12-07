@@ -1,6 +1,7 @@
 """Workspace mutations as `MutationSpec`s: parameters, core call,
-projection, and what counts as refused. Each parameter means what its `gw`
-flag means; see `mutations.py` for the plan/apply contract itself."""
+projection, and any outcome fact the projection's keys do not carry (see
+`gw_wire.outcome`). Each parameter means what its `gw` flag means; see
+`mutations.py` for the plan/apply contract itself."""
 
 from __future__ import annotations
 
@@ -12,11 +13,12 @@ from typing import Any
 from gw_kernel.workspace.config import load_workspace_config
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
-from gw_orchestrate.stage_advance import StageAdvance, run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, StageAdvance, run_stage_advance
 from gw_wiki.proposals import Decision, ProposalDecideRun, run_proposal_decide
 from gw_wiki.proposals.commands import human_actor
 from gw_wiki.scan import RepoScanRun, run_repo_scan
 from gw_wiki.wiki_page import SectionWriteRun, run_section_write
+from gw_wire.outcome import classify
 from gw_wire.wiki import proposal_decide_payload, repo_scan_payload, section_write_payload
 from gw_wire.work import advance_payload, archive_payload, decision_payload
 from gw_work.archive.commands import ArchiveRun, run_archive
@@ -39,28 +41,22 @@ def _run_advance(
     layout: WorkspaceLayout, params: Params, as_of: datetime, dry_run: bool, before_apply: BeforeApply | None = None
 ) -> StageAdvance:
     released = _opt(params, "released_at")
-    return run_stage_advance(
-        layout,
+    request = AdvanceRequest(
         str(params["path"]),
-        today=as_of.date(),
+        as_of.date(),
         effort=_opt(params, "effort"),
         owner=_opt(params, "owner"),
         resolved_in=_opt(params, "resolved_in"),
         released_at=None if released is None else date.fromisoformat(released),
         return_=bool(params["return"]),
         dry_run=dry_run,
-        before_apply=before_apply,
     )
+    return run_stage_advance(layout, request, before_apply=before_apply)
 
 
 def _project_advance(result: object, params: Params, _dry_run: bool) -> dict[str, Any]:
     assert isinstance(result, StageAdvance)
     return advance_payload(result, str(params["path"]))
-
-
-def _refusal_field(plan: Mapping[str, Any], _params: Params) -> str | None:
-    """Refused when the projection's single `refusal` field is set."""
-    return "refused" if plan["refusal"] is not None else None
 
 
 ADVANCE = MutationSpec(
@@ -77,7 +73,6 @@ ADVANCE = MutationSpec(
     ),
     run=_run_advance,
     project=_project_advance,
-    refused=_refusal_field,
 )
 
 
@@ -103,18 +98,6 @@ def _project_archive(result: object, _params: Params, dry_run: bool) -> dict[str
     return archive_payload(result, dry_run=dry_run)
 
 
-def _archive_refused(plan: Mapping[str, Any], params: Params) -> str | None:
-    """Archive refusal checks, before the mutation engine allows writes."""
-    if plan["conflict"]:
-        return "conflict"
-    if plan["refusals"] or not plan["ok"]:
-        return "refused"
-    targeted = _paths(params) or []
-    if any(path not in plan["path_mapping"] for path in targeted):
-        return "incomplete"
-    return None
-
-
 ARCHIVE = MutationSpec(
     route="/v1/work/archive",
     command="work archive",
@@ -122,7 +105,9 @@ ARCHIVE = MutationSpec(
     params=(_body("paths", "list[str]"),),
     run=_run_archive,
     project=_project_archive,
-    refused=_archive_refused,
+    # A named path the sweep did not map is `incomplete`.
+    # Relies on `wiki_slugs=()`: `ok` is not read, so a wiki-lane refusal would classify as success.
+    outcome=lambda payload, params: classify(payload, targets=_paths(params) or []),
     validate=_validate_archive,
     # The CLI maps a ValueError from archive to `io`, not `unresolved` (work_cli/main.py:574).
     errors=((WorkspaceError, "workspace"), ((OSError, ValueError), "io")),
@@ -166,10 +151,6 @@ def _project_decide(result: object, _params: Params, _dry_run: bool) -> dict[str
     return proposal_decide_payload(result)
 
 
-def _decide_refused(plan: Mapping[str, Any], _params: Params) -> str | None:
-    return "refused" if plan["refusals"] else None
-
-
 DECIDE = MutationSpec(
     route="/v1/wiki/proposal/decide",
     command="wiki proposal decide",
@@ -182,7 +163,6 @@ DECIDE = MutationSpec(
     ),
     run=_run_decide,
     project=_project_decide,
-    refused=_decide_refused,
     validate=_validate_decide,
 )
 
@@ -221,7 +201,6 @@ DECISION_ANSWER = MutationSpec(
     ),
     run=_run_decision_answer,
     project=_project_decision_answer,
-    refused=_refusal_field,
 )
 
 
@@ -255,7 +234,6 @@ SECTION_WRITE = MutationSpec(
     ),
     run=_run_section,
     project=_project_section,
-    refused=_refusal_field,
 )
 
 
@@ -279,13 +257,6 @@ def _project_scan(result: object, _params: Params, _dry_run: bool) -> dict[str, 
     return repo_scan_payload(result)
 
 
-def _scan_refused(plan: Mapping[str, Any], _params: Params) -> str | None:
-    """A refusal, or a plan whose structural pass already reports errors, is not applied."""
-    if plan["refusal"] is not None or plan["errors"]:
-        return "refused"
-    return None
-
-
 SCAN = MutationSpec(
     route="/v1/scan",
     command="scan",
@@ -293,5 +264,6 @@ SCAN = MutationSpec(
     params=(_body("repo", "str", required=True),),
     run=_run_scan,
     project=_project_scan,
-    refused=_scan_refused,
+    # A plan whose structural pass already reports errors is not applied.
+    outcome=lambda payload, _params: classify(payload, refused=bool(payload["errors"]) and not payload["applied"]),
 )

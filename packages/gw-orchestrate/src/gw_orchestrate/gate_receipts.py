@@ -21,9 +21,8 @@ from typing import Any, Literal, cast
 from gw_kernel.workspace.bundle import load_workspace_bundle
 from gw_kernel.workspace.commits import WorkspaceCommit, commit_mode, item_stem
 from gw_kernel.workspace.layout import WorkspaceLayout
-from gw_kernel.workspace.repos import resolve_repos
 from gw_pipeline.decision_owner import locked_decision_owner
-from gw_pipeline.transactions import apply_mutation
+from gw_pipeline.mutate import Proposal, apply_proposal
 from okf_io import parse
 from work_tracker_okf.items import IGNORE, load_items
 from work_tracker_okf.mutation import DirectoryPrecondition, PlannedWrite, WorkMutationPlan
@@ -492,12 +491,15 @@ def record_gate_run(layout: WorkspaceLayout, owner: str, run: GateRun, *, today:
             if (context.bundle.root / parent).exists()
             else (DirectoryPrecondition(parent, None),),
         )
-        application = apply_mutation(
+        application = apply_proposal(
             layout,
-            mutation,
-            repo_roots=resolve_repos(layout),
-            baseline_bundle=context.bundle,
-            commit=WorkspaceCommit(f"workspace: record {item_stem(owner)} gate receipt {run.run_id}", items=(owner,)),
+            Proposal(
+                plan=mutation,
+                baseline=context.bundle,
+                commit=WorkspaceCommit(
+                    f"workspace: record {item_stem(owner)} gate receipt {run.run_id}", items=(owner,)
+                ),
+            ),
         )
         if not application.ok:
             return GateRecord("transaction-refused", ref.rel, False, str(application))

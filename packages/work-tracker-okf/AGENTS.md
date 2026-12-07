@@ -49,6 +49,7 @@ package):
   selection over it in `projection.py` (`rollup()`, `ResumeSelection`).
 - `snapshot.py` — `WorkSnapshot`: the immutable, indexed `Sequence[WorkItem]` `load_items` returns; helpers coerce with `as_snapshot` and memoize per snapshot. `WorkSnapshot(items)` wraps as given; only `from_bundle` / `from_rows` sort and link `child_paths`.
 - `manifest.py` — `item_manifest`: the read-only `ManifestNode` tree of one item and every descendant, listing each node's page and its allow-listed `INGESTED_ARTIFACTS` in read order, children in dependency-then-path order; what a whole-item ingest reads. Reads nothing but `Path.is_file()`.
+- `retry.py` — the bounded lost-race retry policy (`LostRacePolicy`, `bounded_retry`); stdlib only.
 
 ## Module layering (import direction matters)
 
@@ -59,6 +60,7 @@ items -> hierarchy -> workflow -> {advance, children, placement, projection}
 {items, paths, snapshot} -> manifest
 paths -> {filing, sources, results, mutation, reparent, archive, decisions, checkpoints}
 decisions, checkpoints -> holds
+retry -> decisions
 vocabulary -> asks
 vocabulary -> pipeline -> {dependencies, decisions, hierarchy, workflow}
 ```

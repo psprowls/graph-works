@@ -10,15 +10,18 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from _observation_helpers import observation
 from gw_kernel.workspace import pipeline
 from gw_kernel.workspace.repos import ItemRepo
 from gw_orchestrate import commands as orchestrate
 from gw_orchestrate.commands import BlockedItem
 from gw_orchestrate.placing import compute
+from gw_pipeline.decision_owner import holds_by_path_in
 from gw_pipeline.finish import FinishPlan, FinishTarget
 from gw_pipeline.placement import branch_name
 from gw_pipeline.repo_context import RepositoryContext
 from subagents_io.dispatch import WorktreePlacement
+from work_tracker_okf.decisions import HoldFact
 from work_tracker_okf.dependencies import DependencyEdge
 from work_tracker_okf.items import WorkItem
 from work_tracker_okf.pipeline import PACKAGED_DEFINITION, ArtifactSpec
@@ -76,17 +79,8 @@ def _item(path: str, **overrides: object) -> WorkItem:
 WORKTREES = "/wt"
 
 
-def _plan(items: tuple[WorkItem, ...], root: str, **overrides: object):
-    kwargs: dict[str, object] = {
-        "dispatch_rules": (),
-        "max_parallel": 2,
-        "live": (),
-        "workspace": "/ws",
-        "default_base": "main",
-        "worktrees_dir": WORKTREES,
-    }
-    kwargs.update(overrides)
-    return orchestrate.plan(items, root, **kwargs)  # type: ignore[arg-type]
+def _plan(items: tuple[WorkItem, ...], root: str, **overrides: Any):
+    return orchestrate.plan(observation(items, root, **overrides))
 
 
 REPO = ItemRepo("code", Path("/repo"), "frontmatter")
@@ -139,6 +133,32 @@ def test_worktree_unsupported_left_the_closed_vocabulary() -> None:
     assert "worktree-unsupported" not in orchestrate.BLOCKED_KINDS
     # D-007: the other three keep their surviving non-placement emitters.
     assert {"worktree-pending", "worktree-unprovable", "worktree-ambiguous"} <= orchestrate.BLOCKED_KINDS
+
+
+def test_override_is_reported_for_every_accepted_dispatch() -> None:
+    root = "work/epic-p"
+    items = _epic_with_children(
+        _item(f"{root}/children/feature-a", affects=("packages/a",)),
+        _item(f"{root}/children/feature-b", affects=("packages/b",)),
+    )
+    resolved = ItemRepo(None, Path("/repo").resolve(), "flag")
+    # Spelled unlike the resolved path, so the report can only be the override as given.
+    given = ItemRepo(None, Path("/repo/../repo"), "flag")
+
+    result = _code_plan(items, root, item_repos={item.path: resolved for item in items}, override=given)
+
+    assert len(result.dispatches) == 2
+    assert result.dispatch_repos == {d.key: given for d in result.dispatches}
+
+
+def test_builder_holds_round_trip() -> None:
+    root = "work/epic-p"
+    child = f"{root}/children/feature-a"
+    fact = HoldFact(path=child, decision_id="D-007", shape="park", phase="plan")
+    built = observation(_epic_with_children(_item(child)), root, holds={child: fact})
+
+    assert holds_by_path_in(built.ledgers) == {child: fact}
+    assert (child, "decisions") in {(b.path, b.kind) for b in orchestrate.plan(built).blocked}
 
 
 def test_every_code_dispatch_carries_its_computed_placement() -> None:
@@ -890,7 +910,7 @@ def test_affects_overlap_with_a_live_canonical_path_blocks_dispatch(
             **(writer if candidate_phase == "execute" else {}),
         ),
     )
-    result = _plan(items, root, live=(orchestrate.session_name(first, "Feature", live_phase),))
+    result = _code_plan(items, root, live=(orchestrate.session_name(first, "Feature", live_phase),))
     assert any(b.path == second and b.kind == "affects-overlap" for b in result.blocked) is overlaps
 
 
@@ -1127,7 +1147,7 @@ def test_known_prior_phase_live_key_is_never_redispatched_and_still_reserves(own
     # The self case keeps an attended reader key to suppress redispatch. A
     # foreign owner needs a non-attend execute key to reserve code (D-002).
     live = orchestrate.session_name(owner_path, "Feature", "design" if owner_path == path else "execute")
-    result = _plan(items, path, live=(live,))
+    result = _code_plan(items, path, live=(live,))
     assert result.slots_free == (2 if owner_path == path else 1)
     assert result.attend_slots_free == (0 if owner_path == path else 1)
     assert result.dispatches == ()
@@ -1606,7 +1626,7 @@ def test_a_live_empty_affects_item_blocks_a_candidate_in_its_repository() -> Non
         dataclasses.replace(items[2], affects=("packages/b",)),
     )
     live = (orchestrate.session_name(first, "Feature", "execute"),)
-    result = _plan(items, _RESERVE_ROOT, live=live)
+    result = _code_plan(items, _RESERVE_ROOT, live=live)
     assert result.dispatches == ()
     assert _blocked_kinds(result) == {(second, "affects-overlap")}
     reason = next(blocked.reason for blocked in result.blocked if blocked.path == second)
@@ -1692,7 +1712,7 @@ def test_nested_affects_against_a_live_item_blocks_the_candidate() -> None:
         dataclasses.replace(items[2], affects=("packages/gw-wiki/src/gw_wiki/lint_drift",)),
     )
     live = orchestrate.session_name(first, "Feature", "execute")
-    result = _plan(items, _RESERVE_ROOT, live=(live,))
+    result = _code_plan(items, _RESERVE_ROOT, live=(live,))
     assert result.dispatches == ()
     assert (second, "affects-overlap") in _blocked_kinds(result)
     assert first in next(blocked.reason for blocked in result.blocked if blocked.path == second)

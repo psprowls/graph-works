@@ -25,11 +25,11 @@ from gw_kernel.workspace.commits import CommitOutcome, WorkspaceCommit
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.provenance import GitExecutable, GitFailure, gate_git, strict_git, strict_is_ancestor
-from gw_kernel.workspace.repos import declared_repositories, resolve_item_repo, resolve_repos
+from gw_kernel.workspace.repos import declared_repositories, resolve_item_repo
 from gw_pipeline.finish import read_finish_receipt
+from gw_pipeline.mutate import Proposal, apply_proposal
 from gw_pipeline.placement import active_path, branch_name
 from gw_pipeline.repo_context import RepositoryContext, observe_branch_tips, observe_repository
-from gw_pipeline.transactions import apply_mutation
 from okf_ext.locking import locked
 from okf_io import append_log_entry, load
 from work_tracker_okf.items import WorkItem, load_items
@@ -504,7 +504,7 @@ def apply_migrate_placement(layout: WorkspaceLayout, plan: MigrationPlan, *, tod
         refusals=(),
         validate_paths=(),
     )
-    applied = apply_mutation(layout, mutation, repo_roots=resolve_repos(layout), commit=WorkspaceCommit(COMMIT_SUBJECT))
+    applied = apply_proposal(layout, Proposal(mutation, commit=WorkspaceCommit(COMMIT_SUBJECT)))
     if not applied.ok:
         return MigrationResult(
             tuple(removed), tuple(deleted), kept, (), applied.commit, "apply-failed", "; ".join(applied.failures)

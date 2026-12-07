@@ -86,7 +86,6 @@ def make_spec(store: Store) -> MutationSpec:
         ),
         run=run,
         project=project,
-        refused=lambda plan, _params: "refused" if plan["refusal"] else None,
         validate=validate,
     )
 

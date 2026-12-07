@@ -89,12 +89,12 @@ def test_renamed_design_artifact_end_to_end(tmp_path: Path) -> None:
     layout = _workspace(tmp_path)
     _set_pipeline(layout, artifacts=RENAMED)
     _write(layout, "work/feature-x", phase="design")
-    refused = stage.run_stage_advance(layout, "work/feature-x", today=TODAY, dry_run=False)
+    refused = stage.run_stage_advance(layout, stage.AdvanceRequest("work/feature-x", today=TODAY, dry_run=False))
     assert refused.outcome.plan.refusal == "artifact-missing"
     spec = layout.bundle_dir / "work/feature-x/references/spec.md"
     spec.parent.mkdir(parents=True, exist_ok=True)
     spec.write_text("# Spec\n", encoding="utf-8")
-    advanced = stage.run_stage_advance(layout, "work/feature-x", today=TODAY, dry_run=False)
+    advanced = stage.run_stage_advance(layout, stage.AdvanceRequest("work/feature-x", today=TODAY, dry_run=False))
     assert advanced.outcome.plan.refusal is None
     page = (layout.bundle_dir / "work/feature-x.md").read_text(encoding="utf-8")
     assert "resource: /work/feature-x/references/spec.md" in page
@@ -117,7 +117,9 @@ def test_execute_advance_upserts_and_derives_obligations_from_the_renamed_covera
     coverage = layout.bundle_dir / "work/feature-x/references/coverage.md"
     coverage.parent.mkdir(parents=True, exist_ok=True)
     coverage.write_text("- [x] one\n- [ ] two -- not done\n", encoding="utf-8")
-    result = stage.run_stage_advance(layout, "work/feature-x", today=TODAY, dry_run=False, cwd=repo)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest("work/feature-x", today=TODAY, dry_run=False, cwd=repo)
+    )
     assert result.outcome.plan.refusal is None
     assert result.outcome.written
     assert result.results_path is not None
@@ -159,7 +161,9 @@ def test_execute_less_path_finishes_without_a_gate_or_obligations(tmp_path: Path
     (references / "02-plan.md").write_text("# Plan\n", encoding="utf-8")
     (references / "03-execute-coverage.md").write_text("- [ ] must not derive\n", encoding="utf-8")
 
-    result = stage.run_stage_advance(layout, "work/feature-x", today=TODAY, dry_run=False, cwd=repo)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest("work/feature-x", today=TODAY, dry_run=False, cwd=repo)
+    )
 
     assert result.outcome.written, result.outcome.plan
     page = load(layout.bundle_dir / "work/feature-x.md")
@@ -185,7 +189,9 @@ def test_packaged_execute_to_finish_still_requires_a_gate_receipt(tmp_path: Path
     page = layout.bundle_dir / "work/feature-x.md"
     before = page.read_bytes()
 
-    result = stage.run_stage_advance(layout, "work/feature-x", today=TODAY, dry_run=False, cwd=repo)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest("work/feature-x", today=TODAY, dry_run=False, cwd=repo)
+    )
 
     assert result.outcome.plan.refusal == "no-gate-receipt"
     assert page.read_bytes() == before
@@ -198,7 +204,10 @@ def test_a_return_from_finish_never_runs_the_gate(tmp_path: Path) -> None:
     assert work.run_regen_indexes(layout, dry_run=False).application.ok
 
     result = stage.run_stage_advance(
-        layout, "work/feature-x", today=TODAY, dry_run=False, cwd=repo, return_=True, return_scope=("Rework",)
+        layout,
+        stage.AdvanceRequest(
+            "work/feature-x", today=TODAY, dry_run=False, cwd=repo, return_=True, return_scope=("Rework",)
+        ),
     )
 
     assert result.outcome.written, result.outcome.plan
@@ -256,7 +265,7 @@ def test_missing_optional_plan_advances_without_registering_a_missing_file(tmp_p
     _write(layout, path, phase="plan")
     _set_pipeline(layout, artifacts={"plan": {"file": "plan.md", "required": False}})
 
-    result = stage.run_stage_advance(layout, path, today=TODAY, dry_run=False)
+    result = stage.run_stage_advance(layout, stage.AdvanceRequest(path, today=TODAY, dry_run=False))
 
     assert result.application is not None and result.application.ok
     assert result.outcome.written
@@ -286,7 +295,9 @@ def test_off_path_execute_repair_does_not_run_completion_gates(tmp_path: Path) -
         path=[{"match": {}, "stages": ["design", "finish"]}],
         artifacts={"execute": {"file": "coverage.md", "required": True}},
     )
-    result = stage.run_stage_advance(layout, path, today=TODAY, expected_phase="execute", cwd=checkout, dry_run=False)
+    result = stage.run_stage_advance(
+        layout, stage.AdvanceRequest(path, today=TODAY, expected_phase="execute", cwd=checkout, dry_run=False)
+    )
     assert result.outcome.plan.refusal is None
     assert result.application is not None and result.application.ok
     assert result.outcome.plan.trigger == "repair"

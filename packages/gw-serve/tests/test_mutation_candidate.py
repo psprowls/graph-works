@@ -41,7 +41,9 @@ def test_changed_core_candidate_is_stale_before_any_serve_write(
 
     def edit_then_run(*args: object, **kwargs: object) -> object:
         nonlocal after_external_edit
-        if not kwargs["dry_run"] and after_external_edit is None:
+        # `run_stage_advance` takes its dry run on the request; the other two commands take a keyword.
+        dry_run = args[1].dry_run if operation == "advance" else kwargs["dry_run"]
+        if not dry_run and after_external_edit is None:
             # The engine has already checked its independent dry run. Only
             # change real files; the candidate and projection remain real core.
             if operation == "archive":

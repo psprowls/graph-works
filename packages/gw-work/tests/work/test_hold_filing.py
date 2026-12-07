@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+import gw_pipeline.mutate
 import pytest
 from gw_kernel import apply_init, plan_init
 from gw_work import commands as work
@@ -218,14 +219,14 @@ def test_a_park_writes_neither_file_when_the_journal_refuses(tmp_path: Path, mon
     layout = _layout(tmp_path)
     _page(layout)
     ledger = layout.bundle_dir / FEATURE / "references" / "00-decisions.md"
-    original = work.apply_mutation
+    original = gw_pipeline.mutate.apply_mutation
 
     def squat_then_apply(layout_, mutation, **kwargs):
         target = next(w for w in mutation.writes if "-checkpoint-" in w.member)
         (layout.bundle_dir / target.member).write_text("raced\n", encoding="utf-8", newline="")
         return original(layout_, mutation, **kwargs)
 
-    monkeypatch.setattr(work, "apply_mutation", squat_then_apply)
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", squat_then_apply)
     result = _add(layout, hold="park", phase="execute", checkpoint=_draft(tmp_path))
     assert result.application is not None and not result.application.ok
     assert not ledger.exists()

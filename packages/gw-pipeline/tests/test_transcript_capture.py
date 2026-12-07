@@ -229,6 +229,7 @@ TODAY = date(2026, 9, 2)
 
 @pytest.mark.parametrize("failure", ["bundle-lock-timeout", "validation refused"])
 def test_transcript_capture_traces_transaction_refusal_after_atomic_copy(tmp_path, monkeypatch, failure):
+    from gw_pipeline import mutate as mutation_owner
     from gw_pipeline import transactions
 
     layout = apply_init(plan_init(tmp_path / "ws", today=date(2026, 9, 2), topic="t")).layout
@@ -242,7 +243,7 @@ def test_transcript_capture_traces_transaction_refusal_after_atomic_copy(tmp_pat
     transcript = tmp_path / "session.jsonl"
     transcript.write_bytes(b"copied even on refusal\n")
     application = transactions.MutationApplication("", tmp_path / "journal", (), (), (), (), (failure,), False)
-    monkeypatch.setattr(transactions, "apply_mutation", lambda *args, **kwargs: application)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", lambda *args, **kwargs: application)
     assert main(_stdin({"transcript_path": str(transcript)}), _env(tmp_path, GRAPH_WORKS_DIR=str(layout.root))) == 0
     assert (
         layout.bundle_dir / work_path / "references/03-execute-transcript.jsonl"

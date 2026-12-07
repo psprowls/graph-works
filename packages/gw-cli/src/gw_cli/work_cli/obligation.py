@@ -8,6 +8,7 @@ from typing import Any, cast
 import typer
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_wire import work as wire_work
+from gw_wire.outcome import classify
 from gw_work.obligations import run_obligation_add
 
 from gw_cli import exit_codes
@@ -40,12 +41,13 @@ def add(
     payload = wire_work.obligation_payload(result)
     for warning in payload["warnings"]:
         rendering.warn(str(warning))
-    if payload["refusal"] is not None:
-        rendering.fail(
-            f"refused ({payload['refusal']['reason']}); nothing was applied", reason="refused", payload=payload
-        )
-    if payload["applied"] and (payload["rolled_back"] or payload["failures"]):
-        rendering.fail("obligation apply was incomplete", reason="incomplete-apply", payload=payload)
+    rendering.check(
+        classify(payload),
+        payload,
+        refused=lambda p: f"refused ({p['refusal']['reason']}); nothing was applied",
+        incomplete_apply="obligation apply was incomplete",
+        warn_failures=False,
+    )
     if json_output:
         rendering.emit(payload)
     else:

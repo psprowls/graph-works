@@ -32,7 +32,7 @@ from gw_orchestrate import delivery
 from gw_orchestrate import dispatch_record as dr
 from gw_orchestrate.orca_port import OrcaPort, OrcaWorker
 from gw_orchestrate.placing import Refused, realize, resolve
-from gw_orchestrate.stage_advance import run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
 
 _CODE_PHASES: frozenset[str] = code_phases()
 
@@ -673,7 +673,8 @@ def _enter_execute(c: _Dispatch) -> None:
     if item is None or item.phase is not None:
         return
     advanced = run_stage_advance(
-        c.layout, c.item["path"], today=c.today, expected_phase="none", owner=c.item["agent"], dry_run=False
+        c.layout,
+        AdvanceRequest(c.item["path"], c.today, expected_phase="none", owner=c.item["agent"], dry_run=False),
     )
     plan = advanced.outcome.plan
     if plan.refusal is not None:

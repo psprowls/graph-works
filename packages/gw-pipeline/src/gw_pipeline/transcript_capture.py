@@ -10,8 +10,9 @@ and sits inside this package's branch-coverage gate, which the bash script
 never did -- its only exercise was two slow wheel/sdist subprocess smoke
 tests.
 
-The page upsert runs through `apply_mutation` under a 10 s bounded bundle
-lock and commits `workspace: capture <stem> <phase> transcript`. On timeout
+The page upsert runs through `apply_proposal` under a 10 s bounded bundle
+lock and commits `workspace: capture <stem> <phase> transcript`. The 10 s bound
+is per attempt, with at most three attempts on a snapshot race. On timeout
 it skips; the next committing verb for that item sweeps the copied files in.
 
 `main` is the test seam: dependency-injected on `stdin`/`env`, never reading
@@ -82,13 +83,13 @@ def _copy_transcript(env: Mapping[str, str], session: str, transcript_path: Path
     from gw_kernel.workspace.commits import WorkspaceCommit, commit_mode, item_stem
     from gw_kernel.workspace.discovery import resolve
     from gw_kernel.workspace.provenance import ACTIVE_WORK_FILENAME
-    from gw_kernel.workspace.repos import resolve_repos
     from okf_io import parse
     from work_tracker_okf.mutation import PlannedWrite, WorkMutationPlan
     from work_tracker_okf.paths import MANAGED_ARTIFACTS, artifact_ref, item_page, parse_item_path
     from work_tracker_okf.sources import upsert
 
-    from gw_pipeline.transactions import LOCK_TIMEOUT_FAILURE, apply_mutation
+    from gw_pipeline.mutate import Proposal, apply_proposal
+    from gw_pipeline.transactions import LOCK_TIMEOUT_FAILURE
 
     layout = resolve(cwd=Path.cwd(), environ=env)
     pointer_path = layout.cache_dir / ACTIVE_WORK_FILENAME
@@ -138,14 +139,15 @@ def _copy_transcript(env: Mapping[str, str], session: str, transcript_path: Path
         refusals=(),
         validate_paths=(location.path,) if writes else (),
     )
-    application = apply_mutation(
+    application = apply_proposal(
         layout,
-        mutation,
-        commit=WorkspaceCommit(
-            f"workspace: capture {item_stem(location.path)} {phase} transcript", items=(location.path,)
+        Proposal(
+            plan=mutation,
+            commit=WorkspaceCommit(
+                f"workspace: capture {item_stem(location.path)} {phase} transcript", items=(location.path,)
+            ),
+            lock_timeout=HOOK_LOCK_TIMEOUT_SECONDS,
         ),
-        lock_timeout=HOOK_LOCK_TIMEOUT_SECONDS,
-        repo_roots=resolve_repos(layout),
     )
     if not application.ok:
         reason = (

@@ -117,7 +117,10 @@ def test_finish_hold_is_journaled_blocks_and_can_be_answered(tmp_path: Path, sha
     assert any("operation-specific" in note for note in result.warnings)
     assert [f.path for f in _finish_errors(layout)] == [f"{FEATURE}.md"]
     assert work.run_next(layout, target).route.blockers[0].message.startswith(f"open decision {entry.id} ({shape})")
-    assert stage.run_stage_advance(layout, target, today=TODAY, dry_run=False).outcome.plan.refusal == "blocked"
+    assert (
+        stage.run_stage_advance(layout, stage.AdvanceRequest(target, today=TODAY, dry_run=False)).outcome.plan.refusal
+        == "blocked"
+    )
     checkpoint = layout.bundle_dir / target / "references/04-finish-checkpoint-D-001.md"
     if draft:
         assert checkpoint.read_text(encoding="utf-8") == draft.read_text(encoding="utf-8").replace(
@@ -138,7 +141,7 @@ def test_ordinary_advance_gets_no_finish_allowance(tmp_path: Path) -> None:
     _page(layout, affects="gw:workspace")
     result = _add(layout)  # unnamed: no routing hold, but ordinary lint still gates finish
     assert result.application.ok
-    advanced = stage.run_stage_advance(layout, FEATURE, today=TODAY, dry_run=False)
+    advanced = stage.run_stage_advance(layout, stage.AdvanceRequest(FEATURE, today=TODAY, dry_run=False))
     assert advanced.application is not None and not advanced.application.ok
     assert "decisions.open-at-finish" in advanced.application.failures[0]
     assert load(layout.bundle_dir / f"{FEATURE}.md").fm_data()["phase"] == "execute"

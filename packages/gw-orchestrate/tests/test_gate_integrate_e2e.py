@@ -96,7 +96,7 @@ def gate(env: GateEnv, path: str, ref: str | None = None) -> list[str]:
 
 
 def advance(env: GateEnv, path: str) -> None:
-    result = stage.run_stage_advance(env.layout, path, today=TODAY, repo=env.main, dry_run=False)
+    result = stage.run_stage_advance(env.layout, stage.AdvanceRequest(path, today=TODAY, repo=env.main, dry_run=False))
     assert result.outcome.written, result.outcome.plan
 
 

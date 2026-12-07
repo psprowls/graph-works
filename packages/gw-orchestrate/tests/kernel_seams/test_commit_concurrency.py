@@ -17,7 +17,7 @@ from gw_kernel.testing.transactions import git as _git
 from gw_kernel.testing.transactions import init_git as _init_git
 from gw_kernel.workspace import provenance
 from gw_kernel.workspace.init import apply_init, plan_init
-from gw_orchestrate.stage_advance import run_stage_advance
+from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
 from gw_pipeline import transcript_capture
 from gw_work.commands import run_regen_indexes
 from okf_io import load
@@ -58,7 +58,7 @@ def test_advance_then_capture_commits_exact_paths(tmp_path: Path) -> None:
     initial = _git(layout.root, "rev-parse", "HEAD").strip()
     provenance.write_active_work(layout, item, "design", updated=TODAY.isoformat())
     started = perf_counter()
-    result = run_stage_advance(layout, item, today=TODAY, dry_run=False)
+    result = run_stage_advance(layout, AdvanceRequest(item, today=TODAY, dry_run=False))
     elapsed = perf_counter() - started
     print(f"real advance latency: {elapsed:.6f} s")
     assert result.application is not None and result.application.ok
@@ -85,7 +85,7 @@ def test_advance_then_capture_commits_exact_paths(tmp_path: Path) -> None:
 def test_terminal_advance_commit_subject_marks_resolved(tmp_path: Path) -> None:
     item = "work/feature-a"
     layout = _ready(tmp_path, (item,), phase="finish")
-    result = run_stage_advance(layout, item, today=TODAY, resolved_in="pr-1", dry_run=False)
+    result = run_stage_advance(layout, AdvanceRequest(item, today=TODAY, resolved_in="pr-1", dry_run=False))
     assert result.application is not None and result.application.ok
     assert result.application.commit.status == "committed"
     assert _git(layout.root, "log", "-1", "--format=%B").strip() == (
@@ -102,13 +102,13 @@ SCRIPT = textwrap.dedent(
     import sys
     from datetime import date
     from pathlib import Path
-    from gw_orchestrate.stage_advance import run_stage_advance
+    from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
     from gw_kernel.workspace.layout import layout_for
 
     layout, item = layout_for(Path(sys.argv[1])), sys.argv[2]
     print("ready", flush=True)
     assert sys.stdin.readline() == "advance\\n"
-    result = run_stage_advance(layout, item, today=date(2026, 9, 2), dry_run=False)
+    result = run_stage_advance(layout, AdvanceRequest(item, today=date(2026, 9, 2), dry_run=False))
     assert result.application is not None and result.application.ok, result
     assert result.application.commit is not None and result.application.commit.status == "committed", result
     """

@@ -6,6 +6,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import gw_pipeline.mutate
 import pytest
 from gw_kernel.testing.transactions import plan as _plan
 from gw_pipeline import transactions
@@ -77,7 +78,7 @@ def test_finish_park_rolls_back_every_effect_on_unrelated_validation_error(tmp_p
     layout = _layout(tmp_path)
     _page(layout, phase="finish")
     before = _snapshot(layout)
-    original = work.apply_mutation
+    original = gw_pipeline.mutate.apply_mutation
 
     def invalid_owner(layout_, mutation, **kwargs):
         writes = tuple(
@@ -86,7 +87,7 @@ def test_finish_park_rolls_back_every_effect_on_unrelated_validation_error(tmp_p
         )
         return original(layout_, replace(mutation, writes=writes), **kwargs)
 
-    monkeypatch.setattr(work, "apply_mutation", invalid_owner)
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", invalid_owner)
     result = _add(layout, hold="park", phase="finish", checkpoint=_draft(tmp_path, phase="finish"))
     assert result.application is not None and not result.application.ok
     assert result.application.rolled_back

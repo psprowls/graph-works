@@ -76,7 +76,9 @@ def _check_main(e: E2E):
 
 
 def advance(e: E2E):
-    return stage.run_stage_advance(e.env.layout, e.env.path, today=TODAY, repo=e.main, dry_run=False)
+    return stage.run_stage_advance(
+        e.env.layout, stage.AdvanceRequest(e.env.path, today=TODAY, repo=e.main, dry_run=False)
+    )
 
 
 def gate_count(e: E2E) -> int:

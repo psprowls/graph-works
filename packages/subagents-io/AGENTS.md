@@ -205,6 +205,9 @@ contract, not code:
   a backend reports when it holds a record but cannot presently corroborate
   the process behind it (the resume case: a recorded pid no longer answers).
   Collapsing it into `"failed"` makes a recoverable worker unrecoverable.
+- `"abandoned"` in `WORKER_STATES` is final and never released: the backend
+  fenced the attempt without proving the process stopped, so it is neither
+  `"stopped"` nor `"unknown"`.
 - No backend provisions a worktree. Every backend launches into the existing `dispatch.worktree.path`; the Protocol has no capability flag for creating one.
 
 `WorkerRecord.worktree_path` / `.worktree_branch` are read-back fields: what the worker *actually* runs on, as the backend learned it after launching — never what a planner asked for. Both default to `None`, which means "this backend did not learn it" and nothing else. A backend that launches into the planned path fills them from what it launched; one that learns nothing leaves both absent.

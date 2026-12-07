@@ -39,7 +39,12 @@ from subagents_io.dispatch import PlannedDispatch
 #: when it holds a record but cannot presently corroborate the process behind
 #: it — the resume case, where a recorded pid no longer answers. Collapsing it
 #: into `"failed"` would make a recoverable worker unrecoverable.
-WORKER_STATES: frozenset[str] = frozenset({"pending", "running", "succeeded", "failed", "stopped", "unknown"})
+#:
+#: `"abandoned"` is final: the backend fenced the attempt without proving the
+#: process stopped, so it is neither `"stopped"` nor `"unknown"`.
+WORKER_STATES: frozenset[str] = frozenset(
+    {"pending", "running", "succeeded", "failed", "stopped", "abandoned", "unknown"}
+)
 
 #: The legal values of the `kind` discriminator on a `WorkerEvent`.
 EVENT_KINDS: frozenset[str] = frozenset({"worker_done", "question", "escalation", "heartbeat"})

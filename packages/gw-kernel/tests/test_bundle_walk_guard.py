@@ -32,6 +32,11 @@ ALLOWLIST = {
     ): "Test-only seed substring discovery",
     ("packages/gw-orchestrate/src/gw_orchestrate/asks.py", "run_ask.target", "iterdir"): "Owned ask artifacts",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "gate_wait_facts", "glob"): "Gate cache records",
+    (
+        "packages/gw-pipeline/src/gw_pipeline/place.py",
+        "_candidate_stores",
+        "glob",
+    ): "Linked worktrees' git dirs, one shallow git common-dir directory",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "live_pending", "glob"): "Gate cache records",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "prune", "glob"): "Gate cache records",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "_choose_record", "glob"): "Gate cache records",

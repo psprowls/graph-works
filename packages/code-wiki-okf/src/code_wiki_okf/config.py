@@ -234,12 +234,16 @@ def config_from_mapping(
                 "code-graph/index.md; rename it"
             )
         entry = _require_mapping(entry, name=name, where=f"`repositories.{repo_name}`")
-        allowed_repo_keys = {"path", "ignore", "gate", "finish", "checkout"}
+        allowed_repo_keys = {"path", "ignore", "gate", "finish", "checkout", "worktree"}
         _reject_unknown_keys(entry, allowed=allowed_repo_keys, name=name, where=f"`repositories.{repo_name}`")
         if "gate" in entry:
             # The gate block is gw-pipeline's (`gw_pipeline/gate_config.py`); this
             # reader only refuses a shape no gate could have.
             _require_mapping(entry["gate"], name=name, where=f"`repositories.{repo_name}.gate`")
+        if "worktree" in entry:
+            # The worktree block's contents belong to `gw_pipeline.gate_config`,
+            # which validates `setup`; this reader only refuses a non-mapping.
+            _require_mapping(entry["worktree"], name=name, where=f"`repositories.{repo_name}.worktree`")
         if "checkout" in entry:
             # Core owns the meaning of a working checkout; this reader only
             # refuses a value that cannot name a path.

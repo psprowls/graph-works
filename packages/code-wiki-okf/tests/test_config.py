@@ -363,6 +363,29 @@ def test_a_non_mapping_repository_gate_is_refused(tmp_path: Path) -> None:
         )
 
 
+def test_load_config_repo_worktree_block_is_allowed(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "version: 1\nrepositories:\n  agent-workspace:\n    path: ../../agent-workspace\n"
+        "    worktree:\n      setup:\n      - ./setup\n",
+    )
+    assert [repo.name for repo in load_config(tmp_path, graph_dir="../graphs/code").repos] == ["agent-workspace"]
+
+
+def test_a_non_mapping_repository_worktree_is_refused(tmp_path: Path) -> None:
+    from code_wiki_okf.config import config_from_mapping
+
+    with pytest.raises(ConfigError, match=r"`repositories\.code\.worktree` must be a mapping"):
+        config_from_mapping(
+            {"repositories": {"code": {"path": ".", "worktree": "./setup"}}},
+            anchor=tmp_path,
+            bundle_root=tmp_path / "okf",
+            graph_dir=tmp_path / "g",
+            declarations_dir=tmp_path / ".gw",
+            source="workspace.yaml",
+        )
+
+
 def test_load_config_repo_finish_block_is_allowed(tmp_path: Path) -> None:
     _write(
         tmp_path,

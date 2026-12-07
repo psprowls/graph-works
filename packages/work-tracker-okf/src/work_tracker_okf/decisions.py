@@ -330,6 +330,16 @@ def parse(text: str) -> LedgerParse:
     return result
 
 
+def _one_line(text: str) -> str:
+    """Collapse whitespace runs, line breaks included.
+
+    A question is the tail of its entry's heading, so a line break in it would
+    separate the heading from the `status:` line beneath; an Amended block must
+    likewise never span a blank line.
+    """
+    return " ".join(text.split())
+
+
 def _render_entry(decision: Decision) -> str:
     heading = f"## {decision.id}"
     if decision.question:
@@ -653,7 +663,7 @@ def plan_append(
     entry = Decision(
         id=entry_id,
         number=number,
-        question=question.strip(),
+        question=_one_line(question),
         status=status,
         affects=tuple(affects),
         decided=decided,
@@ -754,11 +764,6 @@ def plan_update(
         refusal=None,
         detail=f"answer {updated.id}",
     )
-
-
-def _one_line(text: str) -> str:
-    """Collapse whitespace so an Amended block never spans a blank line."""
-    return " ".join(text.split())
 
 
 def _amend_sections(prose: str) -> list[str]:
@@ -926,7 +931,7 @@ def plan_supersede(
     replacement = Decision(
         id=entry_id,
         number=number,
-        question=question.strip(),
+        question=_one_line(question),
         status="answered",
         affects=final_affects,
         decided=stamp,
@@ -1027,7 +1032,7 @@ def append(
         entry = Decision(
             id=entry_id,
             number=number,
-            question=question.strip(),
+            question=_one_line(question),
             status=status,
             affects=tuple(affects),
             decided=decided,
@@ -1109,7 +1114,7 @@ def set_fields(
         # — must survive.
         updated = replace(
             entry,
-            question=entry.question if isinstance(question, Unset) else question.strip(),
+            question=entry.question if isinstance(question, Unset) else _one_line(question),
             status=entry.status if isinstance(status, Unset) else status,
             affects=new_affects,
             decided=new_decided,
@@ -1166,7 +1171,7 @@ def supersede(
         replacement = Decision(
             id=entry_id,
             number=number,
-            question=question.strip(),
+            question=_one_line(question),
             status="answered",
             affects=final_affects,
             decided=decided,

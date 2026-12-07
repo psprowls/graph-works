@@ -907,3 +907,49 @@ def test_amend_preserves_unknown_labelled_notes_and_history(tmp_path: Path) -> N
     assert plan.primary is not None
     assert "**Notes:** authored note\n\nsecond paragraph" in plan.primary.prose
     assert plan.primary.prose.count("**Amended:**") == 2
+
+
+MULTILINE_QUESTION = "  Placement refused (setup-failed):\n  step one\r\n\n\tstep two  "
+ONE_LINE_QUESTION = "Placement refused (setup-failed): step one step two"
+
+
+def _assert_stored_on_one_line(ledger: Path, decision_id: str, status: str) -> None:
+    parsed = parse(ledger.read_text(encoding="utf-8"))
+    entry = next(entry for entry in parsed.entries if entry.id == decision_id)
+    assert (entry.question, entry.status) == (ONE_LINE_QUESTION, status)
+    assert parsed.warnings == []
+
+
+def test_planned_append_and_supersede_store_a_multiline_question_on_one_line(tmp_path: Path) -> None:
+    ledger, lock = _ledger(tmp_path), _lock(tmp_path)
+    appended = plan_append(
+        ledger,
+        question=MULTILINE_QUESTION,
+        status="open",
+        answer=None,
+        rationale=None,
+        if_wrong=None,
+        affects=(),
+        on=date(2026, 12, 6),
+        decided_by="coordinator",
+    )
+    apply_plan(appended, lock=lock)
+    _assert_stored_on_one_line(ledger, "D-001", "open")
+
+    superseded = plan_supersede(
+        ledger, "D-001", question=MULTILINE_QUESTION, answer="go", rationale=None, on=date(2026, 12, 6), decided_by="u"
+    )
+    apply_plan(superseded, lock=lock)
+    _assert_stored_on_one_line(ledger, "D-002", "answered")
+
+
+def test_direct_mutations_store_a_multiline_question_on_one_line(tmp_path: Path) -> None:
+    ledger, lock = _ledger(tmp_path), _lock(tmp_path)
+    decisions.append(ledger, lock=lock, question=MULTILINE_QUESTION, status="open")
+    _assert_stored_on_one_line(ledger, "D-001", "open")
+
+    decisions.set_fields(ledger, "D-001", lock=lock, question=MULTILINE_QUESTION, status="answered")
+    _assert_stored_on_one_line(ledger, "D-001", "answered")
+
+    decisions.supersede(ledger, "D-001", lock=lock, question=MULTILINE_QUESTION, prose="**Answer:** go")
+    _assert_stored_on_one_line(ledger, "D-002", "answered")

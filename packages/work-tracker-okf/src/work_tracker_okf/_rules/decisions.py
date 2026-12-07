@@ -327,10 +327,19 @@ def citations(ctx: RuleContext) -> Iterable[Finding]:
     Resolved by **number**, not string, mirroring `_supersedes_findings`: a
     hand-typed `D-1` still resolves against the ledger's zero-padded `D-001`
     instead of reporting a phantom missing citation.
+
+    The message names only the ledgers searched for that cite, and hints at
+    ledgers linked elsewhere in the spec that hold the number.
     """
     everything = items(ctx)
     by_path = {item.path: item for item in everything}
     known: dict[str, frozenset[int]] = {}
+
+    def numbers(path: str) -> frozenset[int]:
+        if path not in known:
+            known[path] = frozenset(entry.number for entry in load(_ledger_ref(path).path(ctx.bundle.root)).entries)
+        return known[path]
+
     for item in everything:
         if item.archived:
             continue
@@ -347,12 +356,13 @@ def citations(ctx: RuleContext) -> Iterable[Finding]:
             continue
         resolved: dict[str, str] = {}
         unresolved: set[str] = set()
-        linked_searched: list[str] = []
+        # Dicts as first-seen ordered sets: every ledger linked anywhere, and
+        # per cite the ledgers linked on the lines where it occurs.
+        spec_linked: dict[str, None] = {}
+        cite_linked: dict[str, dict[str, None]] = {}
         for line in text.splitlines():
             linked = _linked_ledgers(line, by_path)
-            for path in linked:
-                if path not in linked_searched:
-                    linked_searched.append(path)
+            spec_linked.update(dict.fromkeys(linked))
             for cite in _ID_RE.findall(line):
                 try:
                     number = id_number(cite)
@@ -360,32 +370,31 @@ def citations(ctx: RuleContext) -> Iterable[Finding]:
                     continue
                 if cite in resolved:
                     continue
-                winner = None
-                for path in (*linked, *candidates):
-                    if path not in known:
-                        known[path] = frozenset(
-                            entry.number for entry in load(_ledger_ref(path).path(ctx.bundle.root)).entries
-                        )
-                    if number in known[path]:
-                        winner = path
-                        break
+                cite_linked.setdefault(cite, {}).update(dict.fromkeys(linked))
+                winner = next((path for path in (*linked, *candidates) if number in numbers(path)), None)
                 if winner is not None:
                     resolved[cite] = f"{cite} -> {_ledger_ref(winner).rel}"
                     unresolved.discard(cite)
                 else:
                     unresolved.add(cite)
-        searched = ", ".join(
-            _ledger_ref(path).rel for path in (*candidates, *(p for p in linked_searched if p not in candidates))
-        )
         resolved_detail = (
             f"; resolved citations: {', '.join(resolved[cite] for cite in sorted(resolved))}" if resolved else ""
         )
         for cite in sorted(unresolved):
+            searched = dict.fromkeys((*candidates, *cite_linked[cite]))
+            elsewhere = [path for path in spec_linked if path not in searched and id_number(cite) in numbers(path)]
+            hint = (
+                f"; present in ledgers linked elsewhere in the spec: "
+                f"{', '.join(_ledger_ref(path).rel for path in elsewhere)} (link the intended one on the citing line)"
+                if elsewhere
+                else ""
+            )
             yield _finding(
                 "decisions.cite-missing",
                 "error",
                 item,
-                f"design spec cites {cite!r}, absent from searched ledgers: {searched}{resolved_detail}",
+                f"design spec cites {cite!r}, absent from searched ledgers: "
+                f"{', '.join(_ledger_ref(path).rel for path in searched)}{hint}{resolved_detail}",
             )
 
 

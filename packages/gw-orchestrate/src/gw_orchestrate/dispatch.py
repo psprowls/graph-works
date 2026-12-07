@@ -14,7 +14,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
@@ -30,7 +30,7 @@ from work_tracker_okf.pipeline import code_phases
 
 from gw_orchestrate import delivery
 from gw_orchestrate import dispatch_record as dr
-from gw_orchestrate.orca_port import OrcaPort
+from gw_orchestrate.orca_port import OrcaPort, OrcaWorker
 from gw_orchestrate.placing import Refused, realize, resolve
 from gw_orchestrate.stage_advance import run_stage_advance
 
@@ -61,7 +61,7 @@ PROBE_OUTCOMES = ("submitted-heartbeat", "submitted-transcript", "nudged", "inco
 DELIVERY_READ_LIMIT = 200
 DELIVERY_READS = 3
 RECORDED = ("recorded", "unchanged")
-_TERMINAL_WORKER_STATES = ("succeeded", "failed", "stopped")
+_TERMINAL_WORKER_STATES = ("succeeded", "failed", "stopped", "abandoned")
 #: Journal `placement` keys only the pre-computed-placement dispatcher wrote. An
 #: attempt carrying any of them is read tolerantly (`_validate_legacy`), never migrated.
 _LEGACY_PLACEMENT_KEYS = frozenset({"action", "repo_id", "parent_worktree_id", "marker", "reused"})
@@ -543,10 +543,12 @@ def _matches(planned: Mapping[str, Any], computed: Placement) -> str | None:
 def _occupied(c: _Dispatch) -> Callable[[str], str | None]:
     """Who holds *path* in this Run: another key's unfinished attempt or a non-terminal Orca worker.
 
+    An unfinished attempt whose dispatch Orca reports `abandoned` holds nothing: nothing will resume it.
     Conservative: an unreadable journal or an Orca error answers with a holder, never `None`.
     """
 
     def holder(path: str) -> str | None:
+        abandoned: set[str] | None = None
         for journal in sorted(c.layout.bundle_dir.glob("work/**/references/orca-dispatch/*.json")):
             try:
                 other = dr.load_record(journal)
@@ -558,8 +560,18 @@ def _occupied(c: _Dispatch) -> Callable[[str], str | None]:
             if last.task_id in other.superseded or last.complete:
                 continue
             placed = last.placement or {}
-            if _same_path(placed.get("path"), path):
-                return f"dispatch {other.key} in Run {c.result.run_id}"
+            if not _same_path(placed.get("path"), path):
+                continue
+            if last.dispatch_id is not None:
+                if abandoned is None:
+                    try:
+                        workers = c.port.worker_list(c.result.run_id)
+                    except BackendError as exc:
+                        return f"Orca cannot say who holds {path}: {exc}"
+                    abandoned = {w["dispatch_id"] for w in workers if w["state"] == "abandoned"}
+                if last.dispatch_id in abandoned:
+                    continue
+            return f"dispatch {other.key} in Run {c.result.run_id}"
         try:
             row = c.port.worktree_show(f"path:{path}")
             if row is None:
@@ -875,6 +887,18 @@ def _launch(c: _Dispatch) -> None:
     c.mark("done", result=known, dispatch_id=start["dispatch_id"])
 
 
+def _abandoned_notes(workers: Sequence[OrcaWorker], worktree_id: str, dispatch_id: str) -> tuple[str, ...]:
+    """One note per other abandoned worker on this worktree: abandoning fences it but stops no process."""
+    return tuple(
+        f"abandoned dispatch {worker['dispatch_id']} (terminal {worker.get('terminal') or 'unknown'})"
+        " may still be running in this worktree"
+        for worker in workers
+        if worker["worktree_id"] == worktree_id
+        and worker["state"] == "abandoned"
+        and worker["dispatch_id"] != dispatch_id
+    )
+
+
 def _settle(c: _Dispatch) -> None:
     """Verify the worker landed in the computed path on the computed branch; link nothing, name nothing."""
     assert c.result.dispatch_id is not None
@@ -895,7 +919,8 @@ def _settle(c: _Dispatch) -> None:
     path = row["path"]
     if not path or not _same_path(path, expected):
         raise _Stop("placement-mismatch", f"observed worktree path {path} differs from the computed {expected}")
-    for worker in c.port.worker_list(c.result.run_id):
+    workers = c.port.worker_list(c.result.run_id)
+    for worker in workers:
         if (
             worker["task_id"] != c.result.task_id
             and worker["worktree_id"] == wid
@@ -912,9 +937,8 @@ def _settle(c: _Dispatch) -> None:
                 "placement-mismatch", f"{path} has {head.stdout.strip() or 'no branch'} checked out, not {branch}"
             )
     place_step = c.attempt.steps["place"].result or {}
-    observed = ObservedPlacement(
-        path, branch, row["display_name"], tuple(place_step.get("notes", ())), placed.get("start_sha")
-    )
+    notes = (*place_step.get("notes", ()), *_abandoned_notes(workers, wid, c.result.dispatch_id))
+    observed = ObservedPlacement(path, branch, row["display_name"], notes, placed.get("start_sha"))
     c.result = replace(c.result, placement=observed)
     # Keep the resolved id even when worker-start did not return it.
     c.mark("done", result={**asdict(observed), "notes": list(observed.notes)}, placement={**placed, "worktree_id": wid})

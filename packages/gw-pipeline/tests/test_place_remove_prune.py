@@ -2,6 +2,7 @@
 
 import os
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from gw_kernel.workspace import provenance
@@ -867,3 +868,221 @@ def test_prune_observes_repository_once_without_quadratic_status_reads(place_env
         assert result.pruned.kept == tuple(
             place.PruneKept(member.path, "code", member.branch, "open") for member in members[:2]
         )
+
+
+IDENTITY = ("-c", "user.email=sub@example.test", "-c", "user.name=Submodule")
+SUB = "vendor/lib"
+
+
+def _upstream(env, directory):
+    directory.mkdir()
+    env.git("init", "-q", "-b", "main", cwd=directory)
+    commit_file(directory, "lib.txt", "lib\n", "lib")
+    return directory
+
+
+@pytest.fixture
+def with_submodule(place_env, tmp_path, monkeypatch):
+    """A finished worktree whose `vendor/lib` submodule (optionally nesting `inner`) placement initialized."""
+    # Local-path submodule URLs need `protocol.file.allow=always` since git 2.38.
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "protocol.file.allow")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "always")
+    env = place_env
+
+    def build(*, nested=False):
+        lib = _upstream(env, tmp_path / "upstream-lib")
+        if nested:
+            inner = _upstream(env, tmp_path / "upstream-inner")
+            env.git("submodule", "add", str(inner), "inner", cwd=lib)
+            env.git(*IDENTITY, "commit", "-qm", "Nest", cwd=lib)
+        env.git("submodule", "add", str(lib), SUB)
+        env.git("commit", "-qm", "Add submodule")
+        chain, tip = _created(env)
+        member = chain[-1]
+        assert (member.worktree / SUB / ".git").is_file()
+        assert not nested or (member.worktree / SUB / "inner" / ".git").is_file()
+        _receipt(env, member, tip)
+        return env, member
+
+    return build
+
+
+def _local_commit(env, checkout):
+    (checkout / "local.txt").write_text("only here\n")
+    env.git("add", "local.txt", cwd=checkout)
+    env.git(*IDENTITY, "commit", "-qm", "Local only", cwd=checkout)
+
+
+def _refused(env, member, kind, *needles):
+    """Both the dry run and the real removal refuse alike and leave the checkout in place."""
+    for dry_run in (True, False):
+        result = place.remove(env.ctx(dry_run=dry_run), member)
+        assert result.refusal is not None and result.refusal.kind == kind, result
+        assert all(needle in result.refusal.detail for needle in needles), result.refusal.detail
+        assert (member.worktree / ".git").is_file()
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_remove_clean_worktree_with_submodule(with_submodule, nested):
+    env, member = with_submodule(nested=nested)
+
+    predicted = place.remove(env.ctx(dry_run=True), member)
+
+    assert predicted.ok and predicted.chain[0].action == "removed", predicted
+    assert (member.worktree / SUB / "lib.txt").is_file()
+
+    result = place.remove(env.ctx(), member)
+
+    assert result.ok and result.chain[0].action == "removed", result
+    assert not member.worktree.exists()
+    assert str(member.worktree) not in env.git("worktree", "list", "--porcelain")
+
+
+def test_remove_deinitialized_submodule_without_local_work(with_submodule):
+    env, member = with_submodule()
+    env.git("submodule", "deinit", "-f", SUB, cwd=member.worktree)
+
+    result = place.remove(env.ctx(), member)
+
+    assert result.ok and not member.worktree.exists(), result
+
+
+@pytest.mark.parametrize("ignore", [None, "all"])
+@pytest.mark.parametrize("change", ["extra.txt", "lib.txt"])
+def test_remove_refuses_dirty_submodule(with_submodule, ignore, change):
+    env, member = with_submodule()
+    if ignore:
+        env.git("config", f"submodule.{SUB}.ignore", ignore, cwd=member.worktree)
+    (member.worktree / SUB / change).write_text("unsaved\n")
+
+    _refused(env, member, "dirty-worktree", SUB)
+
+
+def test_remove_refuses_dirty_nested_submodule_hidden_by_ignore(with_submodule):
+    env, member = with_submodule(nested=True)
+    env.git("config", "submodule.inner.ignore", "all", cwd=member.worktree / SUB)
+    (member.worktree / SUB / "inner" / "extra.txt").write_text("unsaved\n")
+
+    _refused(env, member, "dirty-worktree", f"{SUB}/inner", "extra.txt")
+
+
+def test_remove_refuses_untracked_file_hidden_by_status_config(with_submodule):
+    env, member = with_submodule()
+    env.git("config", "status.showUntrackedFiles", "no")
+    (member.worktree / "extra.txt").write_text("unsaved\n")
+
+    _refused(env, member, "dirty-worktree", "extra.txt")
+
+
+def test_remove_refuses_files_in_deinitialized_submodule_directory(with_submodule):
+    env, member = with_submodule()
+    env.git("submodule", "deinit", "-f", SUB, cwd=member.worktree)
+    (member.worktree / SUB / "extra.txt").write_text("unsaved\n")
+
+    _refused(env, member, "dirty-worktree", SUB)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_remove_refuses_pinned_commit_on_no_remote(with_submodule, nested):
+    env, member = with_submodule(nested=nested)
+    checkouts = [member.worktree / SUB]
+    if nested:
+        checkouts.insert(0, member.worktree / SUB / "inner")
+    _local_commit(env, checkouts[0])
+    if nested:
+        env.git(*IDENTITY, "commit", "-qam", "Pin inner", cwd=checkouts[1])
+    env.git("commit", "-qam", "Pin local commit", cwd=member.worktree)
+    _receipt(env, member, env.git("rev-parse", "HEAD", cwd=member.worktree))
+
+    _refused(env, member, "dirty-worktree", f"{SUB}/inner" if nested else SUB, "1 commit", "push")
+
+
+@pytest.mark.parametrize("held_by", ["branch", "stash"])
+def test_remove_refuses_local_work_behind_the_pin(with_submodule, held_by):
+    env, member = with_submodule()
+    checkout = member.worktree / SUB
+    if held_by == "branch":
+        pin = env.git("rev-parse", "HEAD", cwd=checkout)
+        env.git("switch", "-qc", "side", cwd=checkout)
+        _local_commit(env, checkout)
+        env.git("switch", "-q", "--detach", pin, cwd=checkout)
+    else:
+        (checkout / "lib.txt").write_text("stashed\n")
+        env.git(*IDENTITY, "stash", cwd=checkout)
+
+    _refused(env, member, "dirty-worktree", SUB)
+
+
+@pytest.mark.parametrize("directory", ["emptied", "deleted"])
+def test_remove_refuses_local_commit_in_deinitialized_store(with_submodule, directory):
+    env, member = with_submodule()
+    checkout = member.worktree / SUB
+    pin = env.git("rev-parse", "HEAD", cwd=checkout)
+    env.git("switch", "-qc", "side", cwd=checkout)
+    _local_commit(env, checkout)
+    env.git("switch", "-q", "--detach", pin, cwd=checkout)
+    env.git("submodule", "deinit", "-f", SUB, cwd=member.worktree)
+    if directory == "deleted":
+        checkout.rmdir()
+        env.git("config", "submodule.vendor/lib.ignore", "all", cwd=member.worktree)
+        env.git("update-index", "--assume-unchanged", SUB, cwd=member.worktree)
+
+    _refused(env, member, "dirty-worktree", SUB, "1 commit")
+
+
+def test_remove_refuses_local_commit_in_an_unabsorbed_git_directory(with_submodule):
+    env, member = with_submodule()
+    checkout = member.worktree / SUB
+    store = Path(env.git("rev-parse", "--absolute-git-dir", cwd=checkout))
+    env.git("config", "--unset", "core.worktree", cwd=checkout)
+    (checkout / ".git").unlink()
+    store.rename(checkout / ".git")
+    pin = env.git("rev-parse", "HEAD", cwd=checkout)
+    env.git("switch", "-qc", "side", cwd=checkout)
+    _local_commit(env, checkout)
+    env.git("switch", "-q", "--detach", pin, cwd=checkout)
+
+    _refused(env, member, "dirty-worktree", SUB, "1 commit")
+
+
+@pytest.mark.parametrize("damage", ["pointer", "store"])
+def test_remove_unreadable_submodule_refuses(with_submodule, damage):
+    env, member = with_submodule()
+    checkout = member.worktree / SUB
+    if damage == "pointer":
+        (checkout / ".git").write_text("gitdir: /nonexistent\n")
+    else:
+        store = Path(env.git("rev-parse", "--absolute-git-dir", cwd=checkout))
+        env.git("submodule", "deinit", "-f", SUB, cwd=member.worktree)
+        (store / "HEAD").unlink()
+
+    _refused(env, member, "git-unavailable")
+
+
+def test_remove_locked_worktree_with_submodule_is_still_refused(with_submodule):
+    env, member = with_submodule()
+    env.git("worktree", "lock", str(member.worktree))
+
+    result = place.remove(env.ctx(), member)
+
+    assert result.refusal.kind == "git-unavailable" and "lock" in result.refusal.detail
+    assert (member.worktree / SUB / "lib.txt").is_file()
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_prune_keeps_submodule_with_local_work_and_carries_on(with_submodule, dry_run):
+    env, kept = with_submodule()
+    other = env.chain_for(env.file("y"))
+    assert place.ensure(env.ctx(), other).ok
+    _receipt(env, other[-1], commit_file(other[-1].worktree, "y.txt", "y\n", "Other work"))
+    _local_commit(env, kept.worktree / SUB)
+    env.git("commit", "-qam", "Pin local commit", cwd=kept.worktree)
+    _receipt(env, kept, env.git("rev-parse", "HEAD", cwd=kept.worktree))
+
+    result = place.prune(env.ctx(dry_run=dry_run), [_candidate(env, kept), _candidate(env, other[-1])])
+
+    assert result.ok, result
+    assert [(row.branch, row.why) for row in result.pruned.kept if row.why == "dirty"] == [(kept.branch, "dirty")]
+    assert result.pruned.removed_worktrees == (str(other[-1].worktree),)
+    assert kept.worktree.is_dir() and other[-1].worktree.exists() == dry_run

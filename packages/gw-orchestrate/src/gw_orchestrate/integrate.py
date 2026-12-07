@@ -49,6 +49,7 @@ IntegrateRefusal = Literal[
     "nothing-to-integrate",
     "conflict",
     "git-unavailable",
+    "commit-refused",
     "receipt-refused",
 ]
 StrategySource = Literal["flag", "config", "default"]
@@ -240,8 +241,9 @@ def _merge_observed(
     )
     if committed.returncode != 0:
         raise _Refused(
-            "git-unavailable",
-            f"git commit refused: {_output(committed)}" + _restore(worktree, before, merge_head=False),
+            "commit-refused",
+            f"git commit refused in {worktree}; check the target repository's commit hooks: {_output(committed)}"
+            + _restore(worktree, before, merge_head=False),
             restored=True,
         )
     return _head(worktree, "HEAD")

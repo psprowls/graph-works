@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import date
 
+import gw_pipeline.mutate
 import pytest
 from code_wiki_okf.config import Config, StateGateConfig
 from gw_kernel import apply_init, plan_init
@@ -13,6 +14,7 @@ from gw_kernel.testing.transactions import git as _git
 from gw_kernel.testing.transactions import init_git as _init_git
 from gw_work import commands as work
 from work_tracker_okf.dependencies import DependencyEdge
+from work_tracker_okf.retry import LostRacePolicy
 
 TODAY = date(2026, 8, 17)
 EPIC = "work/epic-parent"
@@ -385,58 +387,52 @@ def test_filing_rollback_preserves_foreign_append_and_existing_directories(tmp_p
     assert transcript.read_bytes() == b"start\nlive\n"
 
 
-@pytest.mark.parametrize("races, expected_attempts", ((1, 2), (3, 3)))
-def test_owned_snapshot_race_replans_with_bounded_backoff(tmp_path, monkeypatch, races, expected_attempts):
+def _record_sleeps(monkeypatch, sleeps):
+    monkeypatch.setitem(gw_pipeline.mutate.mutate.__kwdefaults__, "policy", LostRacePolicy(sleep=sleeps.append))
+
+
+@pytest.mark.parametrize("races", (0, 1))
+def test_run_file_reaches_the_owner(tmp_path, monkeypatch, races):
     from gw_pipeline import transactions
 
-    layout, config = seeded_workspace(tmp_path / str(races))
+    layout, config = seeded_workspace(tmp_path)
     real_copy = transactions._copy_live_entry
-    real_apply = work.apply_mutation
-    attempts = []
+    real_apply = gw_pipeline.mutate.apply_mutation
+    plans = []
     sleeps = []
 
     def observe_attempt(*args, **kwargs):
-        attempts.append(args[1])
+        plans.append(args[1])
         return real_apply(*args, **kwargs)
 
     def race_log(root, member, destination, **kwargs):
         real_copy(root, member, destination, **kwargs)
-        if member == "log.md" and len(attempts) <= races:
+        if member == "log.md" and len(plans) <= races:
             with (layout.bundle_dir / member).open("ab") as stream:
                 stream.write(b"\nforeign append\n")
 
-    with monkeypatch.context() as patch:
-        patch.setattr(work, "apply_mutation", observe_attempt)
-        patch.setattr(transactions, "_copy_live_entry", race_log)
-        # Intercept only the wait; planning, snapshotting and writes remain real.
-        import time
-
-        patch.setattr(time, "sleep", sleeps.append)
-        result = work.run_file(
-            layout, config, type="Feature", title="Raced snapshot", description="d", on=TODAY, dry_run=False
-        )
-    assert len(attempts) == expected_attempts
-    assert sleeps == ([0.05] if races == 1 else [0.05, 0.1])
-    log_digests = [next(w.before_digest for w in plan.writes if w.member == "log.md") for plan in attempts]
-    assert len(set(log_digests)) == expected_attempts
-    assert result.plan.filing.target.exists() is (races == 1)
-    assert result.application.ok is (races == 1)
-    if races == 3:
-        assert result.application.created_directories == ()
-        assert result.application.written == ()
-        assert not result.application.rolled_back
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", observe_attempt)
+    monkeypatch.setattr(transactions, "_copy_live_entry", race_log)
+    _record_sleeps(monkeypatch, sleeps)
+    result = work.run_file(
+        layout, config, type="Feature", title="Raced snapshot", description="d", on=TODAY, dry_run=False
+    )
+    assert [plan.operation for plan in plans] == ["file"] * (races + 1)
+    assert sleeps == [0.05] * races
+    log_digests = {next(w.before_digest for w in plan.writes if w.member == "log.md") for plan in plans}
+    assert len(log_digests) == races + 1
+    assert result.application.ok
+    assert result.plan.filing.target.exists()
 
 
 @pytest.mark.parametrize(
     "cause", ("collision", "stale-log", "permission", "identity", "generic-message", "journal", "rollback")
 )
 def test_non_snapshot_failures_do_not_retry(tmp_path, monkeypatch, cause):
-    import time
-
     from gw_pipeline import transactions
 
     layout, config = seeded_workspace(tmp_path / cause)
-    real_apply = work.apply_mutation
+    real_apply = gw_pipeline.mutate.apply_mutation
     real_copy = transactions._copy_live_entry
     real_journal = transactions._append_journal
     attempts = []
@@ -475,10 +471,10 @@ def test_non_snapshot_failures_do_not_retry(tmp_path, monkeypatch, cause):
         raise OSError("injected restore failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr(work, "apply_mutation", apply_with_refusal)
+        patch.setattr(gw_pipeline.mutate, "apply_mutation", apply_with_refusal)
         patch.setattr(transactions, "_copy_live_entry", copy_with_failure)
         patch.setattr(transactions, "_append_journal", fail_cleanup)
-        patch.setattr(time, "sleep", sleeps.append)
+        _record_sleeps(patch, sleeps)
         if cause == "rollback":
             patch.setattr(transactions, "_validate_postconditions", fail_validation)
             patch.setattr(transactions, "_restore_snapshot", fail_restore)
@@ -495,17 +491,15 @@ def test_non_snapshot_failures_do_not_retry(tmp_path, monkeypatch, cause):
         assert result.plan.filing.target.read_bytes() == b"foreign page"
 
 
-def test_dry_filing_does_not_apply_or_wait(tmp_path, monkeypatch):
-    import time
-
+def test_dry_run_file_applies_nothing(tmp_path, monkeypatch):
     layout, config = seeded_workspace(tmp_path)
 
     def unexpected(*args, **kwargs):
         raise AssertionError("dry run attempted effects or backoff")
 
-    monkeypatch.setattr(work, "apply_mutation", unexpected)
-    monkeypatch.setattr(time, "sleep", unexpected)
-    result = work.run_file(layout, config, type="Feature", title="Dry", description="d", on=TODAY)
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", unexpected)
+    _record_sleeps(monkeypatch, [])
+    result = work.run_file(layout, config, type="Feature", title="Dry", description="d", on=TODAY, dry_run=True)
     assert result.application is None
     assert not result.plan.filing.target.exists()
 

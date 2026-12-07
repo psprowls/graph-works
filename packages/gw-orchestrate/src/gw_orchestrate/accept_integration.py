@@ -17,7 +17,6 @@ from gw_kernel.workspace.bundle import load_workspace_bundle
 from gw_kernel.workspace.commits import WorkspaceCommit, commit_mode, item_stem
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
-from gw_kernel.workspace.repos import resolve_repos
 from gw_pipeline.decision_owner import decision_mutation, locked_decision_owner, planned_write
 from gw_pipeline.finish import (
     FinishRefused,
@@ -31,7 +30,7 @@ from gw_pipeline.finish import (
     resolve_commit,
     resolve_finish_targets,
 )
-from gw_pipeline.transactions import apply_mutation
+from gw_pipeline.mutate import Proposal, apply_proposal
 from okf_io import Document
 from work_tracker_okf import decisions as _decisions
 from work_tracker_okf.items import IGNORE, WorkItem, load_items
@@ -232,14 +231,15 @@ def run_accept_integration(
                 DirectoryPrecondition(d, None) for d in parents if not (context.bundle.root / d).exists()
             ),
         )
-        application = apply_mutation(
+        application = apply_proposal(
             layout,
-            mutation,
-            repo_roots=resolve_repos(layout),
-            baseline_bundle=context.bundle,
-            validate_read_set=validate,
-            commit=WorkspaceCommit(
-                f"workspace: accept {item_stem(path)} integration evidence for {repo_name}", items=(path,)
+            Proposal(
+                plan=mutation,
+                baseline=context.bundle,
+                validate_read_set=validate,
+                commit=WorkspaceCommit(
+                    f"workspace: accept {item_stem(path)} integration evidence for {repo_name}", items=(path,)
+                ),
             ),
         )
         if not application.ok:

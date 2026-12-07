@@ -10,6 +10,7 @@ from gw_kernel import apply_init, plan_init
 from gw_kernel.testing.transactions import git as _git
 from gw_kernel.testing.transactions import init_git as _init_git
 from gw_orchestrate import stage_advance as stage
+from gw_pipeline import mutate as mutation_owner
 from gw_pipeline.placement import NullNotifier
 from okf_io import load
 
@@ -336,7 +337,7 @@ def test_unknown_canonical_outcome_stays_fenced_until_exact_proof(ws, monkeypatc
     from gw_work.commands import run_next
 
     layout, content = ws
-    original_apply = stage.apply_mutation
+    original_apply = mutation_owner.apply_mutation
     original_head, original_blob = returns._head, returns._committed_member
 
     def unavailable(*_args, **_kwargs):
@@ -348,13 +349,13 @@ def test_unknown_canonical_outcome_stays_fenced_until_exact_proof(ws, monkeypatc
         monkeypatch.setattr(returns, "_committed_member", unavailable)
         return applied
 
-    monkeypatch.setattr(stage, "apply_mutation", lose_readback)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", lose_readback)
     result = advance(layout)
     assert not result.application.ok and not result.outcome.written
     assert returns.pending_return(layout, PATH) is not None
     assert run_next(layout, PATH).route.dispatch is None
     content_head = git(content, "rev-parse", "HEAD")
-    monkeypatch.setattr(stage, "apply_mutation", original_apply)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", original_apply)
     monkeypatch.setattr(returns, "_head", original_head)
     monkeypatch.setattr(returns, "_committed_member", original_blob)
     replay = advance(layout, expected_phase="finish")
@@ -520,7 +521,7 @@ def test_saved_dispatch_admission_serializes_concurrent_return(ws, tmp_path, mon
     def interrupted_publish(*_args, **_kwargs):
         raise OSError("interrupt canonical return publication")
 
-    monkeypatch.setattr(stage, "apply_mutation", interrupted_publish)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", interrupted_publish)
 
     def task_list(run_id):
         admission.set()
@@ -619,7 +620,7 @@ def test_saved_dispatch_waits_for_return_and_refuses_pending_without_calls(ws, m
         with original_admission(*args, **kwargs):
             yield
 
-    monkeypatch.setattr(stage, "apply_mutation", interrupt)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", interrupt)
     monkeypatch.setattr(dispatch, "return_dispatch_admission", observe_admission)
     port = FakeOrcaPort()
     plan = {
@@ -847,7 +848,7 @@ def test_completion_revalidates_evidence_at_mutation_boundary(ws, monkeypatch, m
     layout, content = ws
     assert advance(layout).application.ok
     report(layout, content)
-    original = stage.apply_mutation
+    original = mutation_owner.apply_mutation
     target = content / "okf" / COVERAGE if member == "coverage" else layout.bundle_dir / PLAN
 
     def change_then_apply(*args, **kwargs):
@@ -855,7 +856,7 @@ def test_completion_revalidates_evidence_at_mutation_boundary(ws, monkeypatch, m
         write(target, "changed after verification\n")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(stage, "apply_mutation", change_then_apply)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", change_then_apply)
     result = complete(layout, dry_run=False)
     assert result.application is not None and not result.application.ok
     assert not result.outcome.written

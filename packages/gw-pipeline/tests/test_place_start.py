@@ -5,6 +5,7 @@ from datetime import date
 
 import pytest
 from gw_kernel.workspace import provenance
+from gw_pipeline import mutate as mutation_owner
 from gw_pipeline import place, transactions
 from okf_io import parse
 
@@ -252,7 +253,7 @@ def test_start_strict_ancestry_failure(place_env, monkeypatch, dry_run):
 def test_start_failed_mutation_retains_application_and_warnings(place_env, monkeypatch, failure):
     env = place_env
     chain = _item(env)
-    real = place.apply_mutation
+    real = mutation_owner.apply_mutation
 
     def raced(layout, plan, **kwargs):
         if failure == "preimage-race":
@@ -268,7 +269,7 @@ def test_start_failed_mutation_retains_application_and_warnings(place_env, monke
 
     if failure == "rollback-only":
         monkeypatch.setattr(transactions, "_validate_postconditions", lambda *a, **kw: ("injected validation failure",))
-    monkeypatch.setattr(place, "apply_mutation", raced)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", raced)
     result = place.start(env.ctx(), chain)
     assert result.application is not None and not result.application.ok
     assert bool(result.application.failures) is (failure == "preimage-race")

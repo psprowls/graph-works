@@ -19,6 +19,7 @@ from gw_kernel import apply_init, plan_init
 from gw_kernel.workspace import provenance
 from gw_orchestrate import stage_advance as stage
 from gw_pipeline import decision_owner as owners
+from gw_pipeline import mutate as mutation_owner
 from gw_work import commands as work
 from okf_io import load
 from work_tracker_okf.decisions import ledger_ref
@@ -110,8 +111,8 @@ def test_two_guarded_writers_serialize_and_only_one_applies(tmp_path: Path, monk
     def call():
         return stage.run_stage_advance(layout, ITEM, today=TODAY, expected_phase="design", dry_run=False)
 
-    entered, release = _pause(monkeypatch, stage, "apply_mutation")
-    paused_apply = stage.apply_mutation
+    entered, release = _pause(monkeypatch, mutation_owner, "apply_mutation")
+    paused_apply = mutation_owner.apply_mutation
     applications = 0
 
     def counted(*args, **kwargs):
@@ -119,7 +120,7 @@ def test_two_guarded_writers_serialize_and_only_one_applies(tmp_path: Path, monk
         applications += 1
         return paused_apply(*args, **kwargs)
 
-    monkeypatch.setattr(stage, "apply_mutation", counted)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", counted)
     first, second = _Run(call), _Run(call)
     try:
         first.start()
@@ -183,7 +184,7 @@ def test_unsized_design_refuses_before_apply_and_supplied_effort_succeeds(
     before = {path: path.read_bytes() for path in watched}
 
     with monkeypatch.context() as patch:
-        patch.setattr(stage, "apply_mutation", lambda *a, **k: pytest.fail("must refuse before apply"))
+        patch.setattr(mutation_owner, "apply_mutation", lambda *a, **k: pytest.fail("must refuse before apply"))
         refused = stage.run_stage_advance(layout, ITEM, today=TODAY, dry_run=dry_run)
 
     assert refused.outcome.plan.refusal == "effort-required"
@@ -228,7 +229,7 @@ def test_filing_wins_and_the_waiting_advance_is_refused(tmp_path: Path, monkeypa
 def test_advance_wins_and_the_waiting_filing_is_refused(tmp_path: Path, monkeypatch) -> None:
     layout = _layout(tmp_path)
     ledger = layout.bundle_dir / ITEM / "references" / "00-decisions.md"
-    entered, release = _pause(monkeypatch, stage, "apply_mutation")
+    entered, release = _pause(monkeypatch, mutation_owner, "apply_mutation")
     advancing = _Run(_advance(layout, tmp_path))
     before = ledger.read_bytes()
     filing = _Run(_file_skip(layout))
@@ -266,7 +267,7 @@ def test_apply_mutation_runs_while_the_owner_lock_is_held(tmp_path: Path, monkey
     layout = _layout(tmp_path)
     lock = owners.decision_lock_path(layout, ITEM)
     lock.parent.mkdir(parents=True, exist_ok=True)
-    original = stage.apply_mutation
+    original = mutation_owner.apply_mutation
     observed: list[bool] = []
 
     def probe(*args, **kwargs):
@@ -288,7 +289,7 @@ def test_apply_mutation_runs_while_the_owner_lock_is_held(tmp_path: Path, monkey
         assert prober.error is None
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(stage, "apply_mutation", probe)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", probe)
     result = _advance(layout, tmp_path)()
     assert observed == [True]
     assert result.application is not None and result.application.ok

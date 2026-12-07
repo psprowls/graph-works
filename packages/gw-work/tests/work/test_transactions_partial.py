@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import replace
 from datetime import date
 
+import gw_pipeline.mutate
 import pytest
 import test_reparent_fixture_equivalence as fixtures
 from gw_kernel.testing.transactions import snapshot as _snapshot
@@ -85,9 +86,9 @@ def test_live_batch_partial_apply_matches_full_and_retains_fresh_document_identi
             if variant == "partial":
                 # Avoid unrelated Git integration; commit=None still exercises
                 # the durable transaction with real anchored reads and writes.
-                original_apply = commands.apply_mutation
+                original_apply = gw_pipeline.mutate.apply_mutation
                 patch.setattr(
-                    commands,
+                    gw_pipeline.mutate,
                     "apply_mutation",
                     lambda *a, original_apply=original_apply, **kw: original_apply(*a, **(kw | {"commit": None})),
                 )

@@ -26,10 +26,10 @@ error — an unknown status, an id naming no entry, editing an entry that has be
 superseded. That is the door `paths.source_id_for` already opened, and the same
 category: arguments a caller composed, not text a vault contained.
 
-It imports `work_tracker_okf.paths` and `work_tracker_okf.vocabulary` and
-nothing else from the package. The module never discovers a workspace root:
-every file function takes a resolved ledger `Path` and an explicit cache lock
-`Path`.
+It imports `work_tracker_okf.paths`, `work_tracker_okf.pipeline` and
+`work_tracker_okf.retry` and nothing else from the package. The module never
+discovers a workspace root: every file function takes a resolved ledger `Path`
+and an explicit cache lock `Path`.
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ from okf_ext.locking import locked as _locked_file
 
 from work_tracker_okf.paths import MANAGED_ARTIFACTS, ArtifactRef, artifact_ref
 from work_tracker_okf.pipeline import hold_phases
+from work_tracker_okf.retry import LOST_RACE, LostRacePolicy, bounded_retry
 
 VALID_STATUSES = frozenset({"answered", "assumed", "open", "superseded"})
 
@@ -965,16 +966,29 @@ def apply_plan(plan: DecisionPlan, *, lock: Path) -> DecisionApplication:
         return _apply_plan_locked(plan)
 
 
-def _apply_until_current(planner: Callable[[], DecisionPlan], *, lock: Path) -> DecisionPlan:
-    """Apply a direct mutation, re-planning after concurrent writes."""
-    while True:
+class LedgerContended(RuntimeError):
+    """Every bounded attempt at a direct ledger mutation lost its race."""
+
+
+def _apply_until_current(
+    planner: Callable[[], DecisionPlan], *, lock: Path, policy: LostRacePolicy = LOST_RACE
+) -> DecisionPlan:
+    """Apply a direct mutation, re-planning after a concurrent write.
+
+    Bounded by *policy*; raises `LedgerContended` when the last attempt is
+    still stale, having written nothing.
+    """
+
+    def attempt(_index: int) -> tuple[DecisionPlan, DecisionApplication]:
         plan = planner()
-        application = apply_plan(plan, lock=lock)
-        if application.stale:
-            continue
-        if not application.written:
-            raise AssertionError("decision mutation unexpectedly refused")
-        return plan
+        return plan, apply_plan(plan, lock=lock)
+
+    plan, application = bounded_retry(attempt, lambda outcome: outcome[1].stale, policy)
+    if application.stale:
+        raise LedgerContended("decision ledger changed concurrently; re-run")
+    if not application.written:
+        raise AssertionError("decision mutation unexpectedly refused")
+    return plan
 
 
 def _apply_under_lock(planner: Callable[[], DecisionPlan], *, lock: Path) -> DecisionPlan:
@@ -1001,7 +1015,8 @@ def append(
     """Compatibility wrapper that plans and applies a low-level append.
 
     A stale application is re-planned from the newer ledger, preserving the
-    original API's cross-process max-plus-one allocation guarantee.
+    original API's cross-process max-plus-one allocation guarantee. Raises
+    `LedgerContended` if every bounded attempt is stale.
     """
     _check_status(status)
 
@@ -1264,6 +1279,7 @@ __all__ = [
     "DecisionPlan",
     "DecisionRefusal",
     "HoldFact",
+    "LedgerContended",
     "LedgerParse",
     "LedgerSnapshot",
     "Unset",

@@ -18,6 +18,7 @@ from gw_kernel.workspace.repos import ItemRepo
 from gw_kernel.workspace.work_schemas import declarations_dir_for, packaged_schemas
 from gw_orchestrate import commands as orchestrate
 from gw_orchestrate import stage_advance as stage
+from gw_pipeline import mutate as mutation_owner
 from gw_pipeline.placement import branch_name
 from okf_io import load
 from work_tracker_okf.pipeline import PACKAGED_DEFINITION
@@ -1268,14 +1269,14 @@ def _captured_repo_roots(monkeypatch) -> list[Path | None]:
     receives, without changing its behaviour -- this is the value postcondition
     validation actually treats as the resolved repo, which nothing on
     `StageAdvance` otherwise exposes."""
-    real = stage.apply_mutation
+    real = mutation_owner.apply_mutation
     calls: list[Path | None] = []
 
     def _capture(*args, **kwargs):
         calls.append(kwargs.get("repo_root"))
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(stage, "apply_mutation", _capture)
+    monkeypatch.setattr(mutation_owner, "apply_mutation", _capture)
     return calls
 
 

@@ -2770,6 +2770,8 @@ def _validate_postconditions(
 
     notes.extend(intentional_notes)
 
+    # The absolute lane-index staleness check is regen-only by design (epic ledger D-006);
+    # every other plan is checked differentially.
     if plan.operation == "indexes":
         for member in _affected_index_members(plan):
             lane = PurePosixPath(member).parent.as_posix()

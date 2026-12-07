@@ -51,9 +51,10 @@ from gw_pipeline.execute_return import return_dispatch_admission
 from gw_pipeline.finish import finish_read_guard, inspect_finish, resolve_finish_targets
 from gw_pipeline.gate_config import repo_gate
 from gw_pipeline.landed import stale_spec_for
+from gw_pipeline.mutate import Proposal, apply_proposal
 from gw_pipeline.placement import Placement
 from gw_pipeline.placement_resolve import item_placement, worktree_missing_detail
-from gw_pipeline.transactions import MutationApplication, apply_mutation
+from gw_pipeline.transactions import MutationApplication
 from okf_io import Bundle, parse
 from work_tracker_okf import decisions as _decisions
 from work_tracker_okf.advance import COMMIT_GATE_REFUSALS as COMMIT_GATE_REFUSALS
@@ -851,14 +852,16 @@ def _advance(
             raise WorkspaceError("return plan changed; inspect and retry")
 
     def publish() -> MutationApplication:
-        return apply_mutation(
+        return apply_proposal(
             layout,
-            mutation,
-            repo_root=resolved_repo,
-            repo_roots=declared,
-            baseline_bundle=bundle,
-            validate_read_set=validate_reads,
-            commit=workspace_commit,
+            Proposal(
+                plan=mutation,
+                commit=workspace_commit,
+                baseline=bundle,
+                repo_root=resolved_repo,
+                repo_roots=declared,
+                validate_read_set=validate_reads,
+            ),
         )
 
     if return_plan is not None or active_return:

@@ -31,6 +31,7 @@ from work_tracker_okf.decisions import (
     set_fields,
     supersede,
 )
+from work_tracker_okf.retry import LostRacePolicy
 
 DAY = date(2026, 8, 22)
 CANONICAL = """\
@@ -449,6 +450,56 @@ def test_direct_mutation_guards_and_query_errors(tmp_path: Path, monkeypatch) ->
     monkeypatch.setattr(decisions, "apply_plan", lambda plan, lock: next(applications))
     with pytest.raises(AssertionError, match="unexpectedly refused"):
         decisions._apply_until_current(lambda: refused, lock=_lock(tmp_path))
+
+
+def test_append_raises_after_three_stale_attempts(tmp_path: Path, monkeypatch) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.write_text(CANONICAL, encoding="utf-8")
+    sleeps: list[float] = []
+    attempts: list[decisions.DecisionPlan] = []
+
+    def always_stale(plan: decisions.DecisionPlan) -> decisions.DecisionApplication:
+        attempts.append(plan)
+        if len(attempts) > 3:
+            raise RuntimeError("4th attempt")
+        return decisions.DecisionApplication(stale=True)
+
+    monkeypatch.setattr(decisions, "_apply_plan_locked", always_stale)
+    monkeypatch.setattr(
+        decisions._apply_until_current, "__kwdefaults__", {"policy": LostRacePolicy(sleep=sleeps.append)}
+    )
+
+    with pytest.raises(RuntimeError, match="changed concurrently") as caught:
+        append(ledger, lock=_lock(tmp_path), question="q", status="open")
+
+    assert isinstance(caught.value, decisions.LedgerContended)
+    assert len(attempts) == 3
+    assert len({id(plan) for plan in attempts}) == 3
+    assert sleeps == [0.05, 0.1]
+
+
+def test_append_recovers_after_one_stale_attempt(tmp_path: Path, monkeypatch) -> None:
+    ledger = _ledger(tmp_path)
+    ledger.write_text(CANONICAL, encoding="utf-8")
+    sleeps: list[float] = []
+    attempts: list[decisions.DecisionPlan] = []
+    real = decisions._apply_plan_locked
+
+    def stale_once(plan: decisions.DecisionPlan) -> decisions.DecisionApplication:
+        attempts.append(plan)
+        return decisions.DecisionApplication(stale=True) if len(attempts) == 1 else real(plan)
+
+    monkeypatch.setattr(decisions, "_apply_plan_locked", stale_once)
+    monkeypatch.setattr(
+        decisions._apply_until_current, "__kwdefaults__", {"policy": LostRacePolicy(sleep=sleeps.append)}
+    )
+
+    entry = append(ledger, lock=_lock(tmp_path), question="q", status="open")
+
+    assert entry.id == "D-002"
+    assert [d.id for d in load(ledger).entries] == ["D-001", "D-002"]
+    assert len(attempts) == 2
+    assert sleeps == [0.05]
 
 
 def test_direct_supersede_retires_old_entry_and_inherits_affects(tmp_path: Path) -> None:

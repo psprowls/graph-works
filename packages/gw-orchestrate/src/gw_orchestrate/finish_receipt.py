@@ -11,7 +11,6 @@ from gw_kernel.workspace.bundle import load_workspace_bundle
 from gw_kernel.workspace.commits import CommitOutcome, WorkspaceCommit, commit_mode, item_stem
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
-from gw_kernel.workspace.repos import resolve_repos
 from gw_pipeline.decision_owner import DecisionContext, locked_decision_owner
 from gw_pipeline.finish import (
     FinishPlan,
@@ -25,7 +24,7 @@ from gw_pipeline.finish import (
     resolve_finish_targets,
     verify_integration,
 )
-from gw_pipeline.transactions import apply_mutation
+from gw_pipeline.mutate import Proposal, apply_proposal
 from okf_io import Document, parse
 from work_tracker_okf.items import IGNORE, load_items
 from work_tracker_okf.mutation import DirectoryPrecondition, PlannedWrite, WorkMutationPlan
@@ -209,13 +208,16 @@ def record_finish_in(
         ):
             raise WorkspaceError("finish owner, receipt, configuration or Git evidence changed; inspect and retry")
 
-    application = apply_mutation(
+    application = apply_proposal(
         layout,
-        mutation,
-        repo_roots=resolve_repos(layout),
-        baseline_bundle=context.bundle,
-        validate_read_set=validate,
-        commit=WorkspaceCommit(f"workspace: record {item_stem(path)} finish receipt for {repo_name}", items=(path,)),
+        Proposal(
+            plan=mutation,
+            baseline=context.bundle,
+            validate_read_set=validate,
+            commit=WorkspaceCommit(
+                f"workspace: record {item_stem(path)} finish receipt for {repo_name}", items=(path,)
+            ),
+        ),
     )
     if not application.ok:
         return FinishReceiptResult(f"finish receipt transaction refused: {application}", False, ref.rel)

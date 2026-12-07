@@ -8,7 +8,7 @@ dead lines against the 95% floor.
 
 from __future__ import annotations
 
-import importlib
+import subprocess
 import sys
 from pathlib import Path
 
@@ -30,12 +30,18 @@ def test_raw_descriptor_refuses_a_windows_anchor(tmp_path: Path) -> None:
         anchor.close()
 
 
-def test_workspace_engine_imports_with_fcntl_absent(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The native-Windows import path, simulated: hide `fcntl`, drop the
-    modules from `sys.modules`, and import again.  A structural `ast` check
+def test_workspace_engine_imports_with_fcntl_absent() -> None:
+    """The native-Windows import path, simulated: hide `fcntl` in a fresh
+    interpreter and import the engine and its owner.  A structural `ast` check
     cannot catch a lazily-added top-level import in a helper module; this can.
+    A subprocess, because re-importing in this one rebinds the parent packages'
+    attributes to the new modules and leaks them into later tests.
     """
-    for name in [n for n in sys.modules if n.startswith(("gw_kernel.workspace", "gw_pipeline.transactions"))]:
-        monkeypatch.delitem(sys.modules, name, raising=False)
-    monkeypatch.setitem(sys.modules, "fcntl", None)  # a None entry makes `import fcntl` raise
-    importlib.import_module("gw_pipeline.transactions")
+    script = (
+        "import sys\n"
+        "sys.modules['fcntl'] = None\n"  # a None entry makes `import fcntl` raise
+        "import gw_pipeline.transactions\n"
+        "import gw_pipeline.mutate\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 0, done.stderr

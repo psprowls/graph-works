@@ -22,6 +22,7 @@ The package root exports no APIs; import each defining module.
   validation, same-lock baseline capture and anchored delegators. Preserve C3:
   tier/capability wrappers resolve transaction-global names at call time so
   monkeypatches of transactions._TIERS/os/platform continue to control the engine.
+- `mutate`: the mutation owner over `transactions.apply_mutation` — `mutate` (planner, may re-plan) and `apply_proposal` (fixed plan), with the one bounded lost-race retry.
 - `finish`, `execute_return`, `landed`: finish evidence and return journals. Cleanup is not here: it runs through `gw work place --remove` against the computed placement.
 - `gate_config`, `decision_owner`: repository gate settings and owner locks.
 - `repo_context`: repository observations; `members`: bundle-member confinement.

@@ -6,10 +6,13 @@ import json
 from datetime import date
 from pathlib import Path
 
+import gw_pipeline.mutate
 from gw_kernel import apply_init, plan_init
 from gw_kernel.testing.transactions import assert_workspace_commit
 from gw_kernel.testing.transactions import init_git as _init_git
+from gw_pipeline import transactions
 from gw_work import commands as work
+from work_tracker_okf.retry import LostRacePolicy
 
 TODAY = date(2026, 8, 23)
 
@@ -56,12 +59,78 @@ def test_reparent_live_run_is_journaled_and_reloads_at_final_path(tmp_path: Path
     assert not (layout.bundle_dir / "work/feature-b.md").exists()
 
 
+def test_reparent_replans_from_a_fresh_load_after_a_snapshot_race(tmp_path: Path, monkeypatch) -> None:
+    layout = _layout(tmp_path)
+    _write(layout, "work/epic-a", type="Epic")
+    _write(layout, "work/feature-b")
+    source = "work/feature-b.md"
+    real_copy = transactions._copy_live_entry
+    raced: list[str] = []
+
+    def race(root, member, destination, **kwargs):
+        real_copy(root, member, destination, **kwargs)
+        if member == source and not raced:
+            raced.append(member)
+            with (layout.bundle_dir / member).open("ab") as stream:
+                stream.write(b"\nforeign append\n")
+
+    real_apply = gw_pipeline.mutate.apply_mutation
+    baselines = []
+
+    def observe(*args, **kwargs):
+        baselines.append(kwargs["baseline_bundle"])
+        return real_apply(*args, **kwargs)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(transactions, "_copy_live_entry", race)
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", observe)
+    monkeypatch.setitem(gw_pipeline.mutate.mutate.__kwdefaults__, "policy", LostRacePolicy(sleep=sleeps.append))
+
+    result = work.run_reparent(layout, "work/feature-b", "work/epic-a", dry_run=False)
+
+    assert raced == [source]
+    assert result.application is not None and result.application.ok, result.application
+    assert sleeps == [0.05]
+    first, second = baselines
+    assert first is not None and second is not None and first is not second
+    assert "foreign append" not in first.concepts["work/feature-b"].body
+    assert "foreign append" in second.concepts["work/feature-b"].body
+    moved = layout.bundle_dir / "work/epic-a/children/feature-b.md"
+    assert "foreign append" in moved.read_text(encoding="utf-8")
+
+
 def test_release_adoption_is_singular_and_source_first(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
     _write(layout, "work/release-v1", type="Release")
     _write(layout, "work/epic-a", type="Epic")
     result = work.run_release_adoption(layout, "work/epic-a", "work/release-v1")
     assert result.plan.path_mapping == {"work/epic-a": "work/release-v1/children/epic-a"}
+
+
+def test_release_adoption_keeps_unignored_load(tmp_path: Path, monkeypatch) -> None:
+    layout = _layout(tmp_path)
+    _write(layout, "work/release-v1", type="Release")
+    _write(layout, "work/epic-a", type="Epic")
+    real_load = gw_pipeline.mutate.load_workspace_bundle
+    real_apply = gw_pipeline.mutate.apply_mutation
+    loads: list[object] = []
+    baselines: list[object] = []
+
+    def count(*args, **kwargs):
+        loads.append(args)
+        return real_load(*args, **kwargs)
+
+    def observe(*args, **kwargs):
+        baselines.append(kwargs["baseline_bundle"])
+        return real_apply(*args, **kwargs)
+
+    monkeypatch.setattr(gw_pipeline.mutate, "load_workspace_bundle", count)
+    monkeypatch.setattr(gw_pipeline.mutate, "apply_mutation", observe)
+    result = work.run_release_adoption(layout, "work/epic-a", "work/release-v1", dry_run=False)
+
+    assert result.application is not None and result.application.ok
+    assert loads == []
+    assert baselines == [None]
 
 
 def test_reparent_commits_moved_work_item(tmp_path: Path) -> None:

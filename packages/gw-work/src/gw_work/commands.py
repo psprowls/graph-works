@@ -48,7 +48,6 @@ everywhere else in this package and in `work-tracker-okf`.
 from __future__ import annotations
 
 import os
-import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -92,7 +91,7 @@ from gw_kernel.workspace.guidance_setting import guidance_enabled
 from gw_kernel.workspace.lane_facts import gather_lane_facts, has_lane_pages, repository_notes, runner
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.lint_repos import LintRepositories, work_lane_rules
-from gw_kernel.workspace.repos import declared_repositories, resolve_item_repo, resolve_repos
+from gw_kernel.workspace.repos import declared_repositories, resolve_item_repo
 from gw_kernel.workspace.work_schemas import drift_findings, inspect_work_schemas
 from gw_pipeline.decision_owner import (
     DecisionContext,
@@ -108,13 +107,9 @@ from gw_pipeline.execute_return import pending_return
 from gw_pipeline.finish import FinishTarget, resolve_finish_targets
 from gw_pipeline.guidance.assembly import Guidance, assemble_guidance, write_guidance
 from gw_pipeline.landed import LandedMemo, stale_spec_for
+from gw_pipeline.mutate import Planned, Proposal, Round, apply_proposal, mutate
 from gw_pipeline.placement import EffectivePlacement, effective_placement
-from gw_pipeline.transactions import (
-    MutationApplication,
-    _document_members,
-    apply_mutation,
-    only_stale_inventory,
-)
+from gw_pipeline.transactions import MutationApplication, _document_members
 from okf_ext.bundle import SECTIONS_DIRNAME
 from okf_ext.moves import scan_touched
 from okf_ext.schemas import SchemaError
@@ -171,19 +166,6 @@ from gw_work.ingest_brief import (
     source_origins,
 )
 from gw_work.path_report import PathReport, StageArtifactReport, artifact_reports, path_report
-
-
-def _repo_roots(layout: WorkspaceLayout) -> tuple[Path, ...]:
-    """Every code repo `workspace.yaml` declares, for `apply_mutation`'s
-    postcondition validation -- never `layout.repo_root`, which is a `.git`
-    walk-up that lands on the vault in a split topology. All of them, not
-    one: a path resolving under any declared repo is good, so a workspace
-    declaring several never has to choose (and never refuses) here. Every
-    `apply_mutation` call site in this module calls this instead of
-    re-deriving it. Empty when none are declared, which `apply_mutation`
-    treats as no override.
-    """
-    return resolve_repos(layout)
 
 
 def _materialize(value: object) -> object:
@@ -252,7 +234,7 @@ def run_file(
 ) -> FilingRun:
     """Plan one graph-aware page/index/log filing and optionally apply it.
 
-    Re-plans after a concurrent sibling advance (see `_until_inventory_current`).
+    Re-plans from a fresh load after a lost race (`gw_pipeline.mutate.mutate`).
     """
     seed = FilingSeed(
         type=type,
@@ -274,41 +256,24 @@ def run_file(
     )
     sections = load_sections(config.declarations_dir / SECTIONS_DIRNAME)
 
-    def attempt() -> FilingRun:
-        bundle = load_workspace_bundle(layout, ignore=IGNORE)
-        outcome = plan_file_and_reconcile(bundle, load_items(bundle), seed, sections)
-        if dry_run or outcome.plan.refusal is not None:
-            return FilingRun(plan=outcome.plan)
-        return FilingRun(
-            plan=outcome.plan,
-            application=apply_mutation(
-                layout,
-                _filing_mutation(bundle, outcome.plan),
-                repo_roots=_repo_roots(layout),
-                baseline_bundle=bundle,
+    def planner(current: Round) -> Planned[FilingRun]:
+        bundle = current.bundle
+        plan = plan_file_and_reconcile(bundle, load_items(bundle), seed, sections).plan
+        if dry_run or plan.refusal is not None:
+            return Planned(FilingRun(plan=plan), None)
+        return Planned(
+            FilingRun(plan=plan),
+            Proposal(
+                _filing_mutation(bundle, plan),
                 commit=WorkspaceCommit(
-                    f"workspace: file {item_stem(outcome.plan.filing.path)}",
-                    items=tuple(p for p in (outcome.plan.filing.path, parent_path) if p),
+                    f"workspace: file {item_stem(plan.filing.path)}",
+                    items=tuple(p for p in (plan.filing.path, parent_path) if p),
                 ),
             ),
         )
 
-    # A sibling advance between planning the parent's lane index and the
-    # locked apply rolls the filing back as stale; re-plan from a fresh load.
-    result = attempt()
-    snapshot_retries = 0
-    for _ in range(STALE_INVENTORY_ATTEMPTS - 1):
-        application = result.application
-        if application is None:
-            break
-        if application.snapshot_retryable:
-            # apply_mutation has released both locks before we wait/reload.
-            time.sleep(0.05 * (2**snapshot_retries))
-            snapshot_retries += 1
-        elif not only_stale_inventory(application):
-            break
-        result = attempt()
-    return result
+    mutated = mutate(layout, planner, apply=not dry_run)
+    return replace(mutated.result, application=mutated.application)
 
 
 @dataclass(frozen=True, slots=True)
@@ -709,13 +674,14 @@ def _apply_normalizations(
                     (_planned_write(member, before, document.serialize().encode("utf-8")),),
                     validate_paths=(change.path,),
                 )
-                application = apply_mutation(
+                application = apply_proposal(
                     layout,
-                    mutation,
-                    repo_roots=_repo_roots(layout),
-                    baseline_bundle=bundle,
-                    commit=WorkspaceCommit(
-                        f"workspace: normalize {item_stem(change.path)} sources", items=(change.path,)
+                    Proposal(
+                        mutation,
+                        baseline=bundle,
+                        commit=WorkspaceCommit(
+                            f"workspace: normalize {item_stem(change.path)} sources", items=(change.path,)
+                        ),
                     ),
                 )
                 if application.commit is not None:
@@ -1370,37 +1336,9 @@ def _legacy_marker_strips(
     return tuple(strips), tuple(warnings)
 
 
-#: How many times a lane-index-writing run applies before it reports a
-#: stale-inventory rollback as-is. Each retry follows a sibling write that has
-#: already committed, so under auto-drive's normal concurrency a third
-#: collision in a row is not expected; the bound only rules out livelock.
-STALE_INVENTORY_ATTEMPTS = 3
-
-
-def _until_inventory_current[R](run: Callable[[], R], application_of: Callable[[R], MutationApplication | None]) -> R:
-    """Run *run* (load, plan, apply) until its application is not a
-    stale-inventory rollback, at most `STALE_INVENTORY_ATTEMPTS` times.
-
-    Such a writer plans lane indexes from item pages it read *before* taking
-    the bundle lock, and its preconditions cover only the index bytes. A
-    sibling's `gw work advance` rewrites only its own page, so it passes
-    preflight, and the postcondition rolls the write back. Re-planning from a
-    fresh load is the fix. Every other outcome -- success, a dry run, a
-    refusal, any other failure -- returns at once. The same approach as
-    `work_tracker_okf.decisions._apply_until_current`.
-    """
-    result = run()
-    for _ in range(STALE_INVENTORY_ATTEMPTS - 1):
-        application = application_of(result)
-        if application is None or not only_stale_inventory(application):
-            return result
-        result = run()
-    return result
-
-
-def _regen_indexes_once(layout: WorkspaceLayout, *, dry_run: bool) -> RegenIndexesResult:
-    """One load, plan and (unless `dry_run`) apply of `run_regen_indexes`."""
-    bundle = load_workspace_bundle(layout, ignore=IGNORE)
+def _plan_regen_indexes(current: Round) -> Planned[RegenIndexesResult]:
+    """One planning round of `run_regen_indexes`."""
+    bundle = current.bundle
     items = load_items(bundle)
     lane_preconditions = _absent_index_lane_preconditions(bundle.root, items)
     plans = plan_indexes(bundle.root, items)
@@ -1423,18 +1361,10 @@ def _regen_indexes_once(layout: WorkspaceLayout, *, dry_run: bool) -> RegenIndex
             condition for lane, condition in lane_preconditions.items() if lane in changed_lanes
         ),
     )
-    application = (
-        None
-        if dry_run
-        else apply_mutation(
-            layout,
-            mutation,
-            repo_roots=_repo_roots(layout),
-            baseline_bundle=bundle,
-            commit=WorkspaceCommit("workspace: regenerate work indexes"),
-        )
+    return Planned(
+        RegenIndexesResult(plans=plans, mutation=mutation, marker_strips=marker_strips),
+        Proposal(mutation, commit=WorkspaceCommit("workspace: regenerate work indexes")),
     )
-    return RegenIndexesResult(plans=plans, mutation=mutation, application=application, marker_strips=marker_strips)
 
 
 def run_regen_indexes(layout: WorkspaceLayout, *, dry_run: bool = True) -> RegenIndexesResult:
@@ -1444,14 +1374,14 @@ def run_regen_indexes(layout: WorkspaceLayout, *, dry_run: bool = True) -> Regen
     legacy marker lines, stripping only those lines (see
     `_legacy_marker_strips`).
 
-    A sibling advance that lands between the plan and its locked apply makes
-    the postcondition roll the write back as stale; the run then re-plans from
-    a fresh load (`_until_inventory_current`). The result is the last attempt.
+    Lane indexes are planned from item pages read before the bundle lock, and
+    the preconditions cover only the index bytes. A sibling advance that lands
+    between the plan and its locked apply therefore makes the postcondition
+    roll the write back as stale; the run then re-plans from a fresh load
+    (`gw_pipeline.mutate.mutate`). The result is the last attempt.
     """
-    return _until_inventory_current(
-        lambda: _regen_indexes_once(layout, dry_run=dry_run),
-        lambda result: result.application,
-    )
+    mutated = mutate(layout, _plan_regen_indexes, apply=not dry_run)
+    return replace(mutated.result, application=mutated.application)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1569,23 +1499,26 @@ def run_reparent(
 ) -> PathMutationResult:
     """Plan, and unless *dry_run*, apply a reparent; a *parent_path* of None moves to the top level."""
     sources = (source_paths,) if isinstance(source_paths, str) else tuple(source_paths)
-    bundle, plan = _plan_reparent_partial(layout, sources, parent_path)
-    if dry_run or not plan.ok:
-        return PathMutationResult(plan)
-    # run_reparent passes its planning bundle reclassified through IGNORE,
-    # which is the same corpus the gate loads; run_release_adoption still passes none.
-    baseline = reclassify_ignored(bundle, IGNORE) if bundle.partial is not None else None
-    return PathMutationResult(
-        plan,
-        apply_mutation(
-            layout,
+
+    def planner(_: Round) -> Planned[WorkMutationPlan]:
+        bundle, plan = _plan_reparent_partial(layout, sources, parent_path)
+        if dry_run or not plan.ok:
+            return Planned(plan, None)
+        # The baseline is the planning bundle reclassified through IGNORE,
+        # which is the same corpus the gate loads. A full load passes none.
+        baseline = reclassify_ignored(bundle, IGNORE) if bundle.partial is not None else None
+        return Planned(
             plan,
-            repo_roots=_repo_roots(layout),
-            baseline_bundle=baseline,
-            parse_reuse=_document_members(bundle),
-            commit=WorkspaceCommit(_reparent_subject(sources, parent_path)),
-        ),
-    )
+            Proposal(
+                plan,
+                baseline=baseline,
+                parse_reuse=_document_members(bundle),
+                commit=WorkspaceCommit(_reparent_subject(sources, parent_path)),
+            ),
+        )
+
+    mutated = mutate(layout, planner, apply=not dry_run)
+    return PathMutationResult(mutated.result, mutated.application)
 
 
 def _reparent_subject(sources: Sequence[str], parent_path: str | None) -> str:
@@ -1602,21 +1535,17 @@ def run_release_adoption(
     *,
     dry_run: bool = True,
 ) -> PathMutationResult:
-    # run_reparent passes its planning bundle reclassified through IGNORE,
-    # which is the same corpus the gate loads; run_release_adoption still passes none.
-    bundle = load_workspace_bundle(layout, ignore=())
-    plan = plan_release_adoption(bundle, load_items(bundle), source_path, release_path)
-    return PathMutationResult(
-        plan,
-        None
-        if dry_run or not plan.ok
-        else apply_mutation(
-            layout,
-            plan,
-            repo_roots=_repo_roots(layout),
-            commit=WorkspaceCommit(f"workspace: adopt children into {item_stem(release_path)}", items=(release_path,)),
-        ),
-    )
+    def planner(_: Round) -> Planned[WorkMutationPlan]:
+        # Deliberately unignored, so not `Round.bundle`, and never a baseline.
+        bundle = load_workspace_bundle(layout, ignore=())
+        plan = plan_release_adoption(bundle, load_items(bundle), source_path, release_path)
+        if dry_run or not plan.ok:
+            return Planned(plan, None)
+        subject = f"workspace: adopt children into {item_stem(release_path)}"
+        return Planned(plan, Proposal(plan, commit=WorkspaceCommit(subject, items=(release_path,))))
+
+    mutated = mutate(layout, planner, apply=not dry_run)
+    return PathMutationResult(mutated.result, mutated.application)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1681,15 +1610,16 @@ def _apply_decision(
 ) -> MutationApplication | None:
     if plan.refusal is not None:
         return None
-    return apply_mutation(
+    return apply_proposal(
         layout,
-        _decision_mutation(context, plan, ledger_before, extra_writes),
-        repo_roots=_repo_roots(layout),
-        baseline_bundle=context.bundle,
-        allowed_new_findings=allowed_new_findings,
-        commit=WorkspaceCommit(
-            f"workspace: {verb} {item_stem(context.owner.owner_path)} decision {label}",
-            items=(context.owner.owner_path,),
+        Proposal(
+            _decision_mutation(context, plan, ledger_before, extra_writes),
+            baseline=context.bundle,
+            allowed_new_findings=allowed_new_findings,
+            commit=WorkspaceCommit(
+                f"workspace: {verb} {item_stem(context.owner.owner_path)} decision {label}",
+                items=(context.owner.owner_path,),
+            ),
         ),
     )
 
@@ -2100,14 +2030,15 @@ def run_decision_overturn(
             _decision_mutation(context, combined.decision, ledger_before),
             _filing_mutation(context.bundle, combined.filing),
         )
-        application = apply_mutation(
+        application = apply_proposal(
             layout,
-            mutation,
-            repo_roots=_repo_roots(layout),
-            baseline_bundle=context.bundle,
-            commit=WorkspaceCommit(
-                f"workspace: overturn {item_stem(context.owner.owner_path)} decision {decision_id}",
-                items=(context.owner.owner_path, combined.filing.filing.path),
+            Proposal(
+                mutation,
+                baseline=context.bundle,
+                commit=WorkspaceCommit(
+                    f"workspace: overturn {item_stem(context.owner.owner_path)} decision {decision_id}",
+                    items=(context.owner.owner_path, combined.filing.filing.path),
+                ),
             ),
         )
     return OverturnResult(

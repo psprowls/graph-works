@@ -17,7 +17,6 @@ from gw_kernel.workspace.bundle_lock import commit_pending
 from gw_kernel.workspace.commits import CommitOutcome, WorkspaceCommit, item_stem
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.provenance import GitExecutable, GitFailure, strict_dirty_paths, strict_git
-from gw_kernel.workspace.repos import resolve_repos
 from okf_ext.locking import locked
 from okf_io import Bundle, parse
 from work_tracker_okf.items import WorkItem
@@ -28,9 +27,10 @@ from work_tracker_okf.vocabulary import TERMINAL_STATUSES
 
 from gw_pipeline.decision_owner import locked_decision_owner
 from gw_pipeline.finish import read_finish_receipt
+from gw_pipeline.mutate import Proposal, apply_proposal
 from gw_pipeline.placement import Placement, PlacementEvent, PlacementNotifier
 from gw_pipeline.repo_context import RepositoryContext, observe_branch_tips, observe_inventory, observe_repository
-from gw_pipeline.transactions import MutationApplication, apply_mutation
+from gw_pipeline.transactions import MutationApplication
 
 PLACE_TIMEOUT_SECONDS = 120
 SETUP_TIMEOUT_SECONDS = 1800
@@ -1019,14 +1019,15 @@ def start(ctx: PlaceContext, chain: tuple[Placement, ...]) -> PlaceResult:
                 )
             result = replace(result, start_sha=(plan.before, plan.after))
             if plan.changed and not ctx.dry_run:
-                application = apply_mutation(
+                application = apply_proposal(
                     ctx.layout,
-                    _baseline_mutation(context.bundle, plan),
-                    repo_root=placement.repo_root,
-                    repo_roots=resolve_repos(ctx.layout),
-                    baseline_bundle=context.bundle,
-                    commit=WorkspaceCommit(
-                        f"workspace: record {item_stem(placement.path)} execute baseline", items=(placement.path,)
+                    Proposal(
+                        plan=_baseline_mutation(context.bundle, plan),
+                        repo_root=placement.repo_root,
+                        baseline=context.bundle,
+                        commit=WorkspaceCommit(
+                            f"workspace: record {item_stem(placement.path)} execute baseline", items=(placement.path,)
+                        ),
                     ),
                 )
                 result = replace(

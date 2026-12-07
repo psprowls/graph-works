@@ -1,9 +1,9 @@
 """Unverifiable integrations are recorded as attributed, attested evidence."""
 
 import pytest
-from gw_orchestrate import accept_integration as accept_module
 from gw_orchestrate.accept_integration import run_accept_integration
 from gw_orchestrate.finish_receipt import run_record_finish
+from gw_pipeline import mutate as mutation_owner
 from gw_pipeline.finish import inspect_finish, read_finish_receipt
 from gw_pipeline.test_support.finish_repos import FEATURE, OWNER, TODAY, code_repo, git, workspace
 from work_tracker_okf import decisions
@@ -85,7 +85,9 @@ def test_receipt_and_ledger_are_one_mutation(tmp_path, monkeypatch):
 
     repo, source, sha = hand_integrated(tmp_path)
     layout = workspace(tmp_path, repo, source)
-    monkeypatch.setattr(accept_module, "apply_mutation", lambda *a, **k: SimpleNamespace(ok=False))
+    monkeypatch.setattr(
+        mutation_owner, "apply_mutation", lambda *a, **k: SimpleNamespace(ok=False, snapshot_retryable=False)
+    )
 
     assert accept(layout, sha).refusal == "receipt-refused"
     assert read_finish_receipt(layout, OWNER)[0] is None

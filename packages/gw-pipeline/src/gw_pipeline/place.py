@@ -497,12 +497,12 @@ def _pinned_commit(ctx: PlaceContext, source: Path, path: str) -> str | None:
     return fields[2] if len(fields) > 2 and fields[0] == "160000" else None
 
 
-def _reference_store(ctx: PlaceContext, repo_root: Path, stores: Sequence[Path], pinned: str | None) -> Path | None:
+def _reference_store(ctx: PlaceContext, repo_root: Path, stores: Sequence[Path], pinned: str) -> Path | None:
     """The first usable store holding *pinned*, else the first usable one: partial objects still help."""
     usable = (store for store in stores if _usable_store(ctx, repo_root, store))
     first = next(usable, None)
-    if first is None or pinned is None:
-        return first
+    if first is None:
+        return None
     for store in (first, *usable):
         found = strict_git(repo_root, "--git-dir", str(store), "cat-file", "-e", f"{pinned}^{{commit}}", git=ctx.git)
         if not isinstance(found, GitFailure):
@@ -519,6 +519,8 @@ def _submodule_commands(ctx: PlaceContext, placement: Placement, source: Path) -
     only missing objects are fetched; `--dissociate` copies the borrowed objects
     so removing the worktree that owns the store cannot break this one. The
     trailing recursive update covers every other submodule and nested ones.
+    Only a path with a gitlink gets a reference command: git rejects a pathspec
+    its index does not know, which a leftover `.gitmodules` entry would be.
     References are an optimisation: any read failure degrades to the recursive
     update alone, and a missing store is never passed to git.
     """
@@ -532,8 +534,11 @@ def _submodule_commands(ctx: PlaceContext, placement: Placement, source: Path) -
         name = key.removeprefix("submodule.").removesuffix(".path")
         if not path:
             continue
+        pinned = _pinned_commit(ctx, source, path)
+        if pinned is None:
+            continue
         stores = _candidate_stores(ctx, placement, Path(common.strip()), name)
-        store = _reference_store(ctx, placement.repo_root, stores, _pinned_commit(ctx, source, path))
+        store = _reference_store(ctx, placement.repo_root, stores, pinned)
         if store is not None:
             references.append(
                 f"git submodule update --init --reference {shlex.quote(str(store))} --dissociate -- {shlex.quote(path)}"

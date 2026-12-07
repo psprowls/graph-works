@@ -31,11 +31,11 @@ def kind_literal(event_type: type) -> str:
     return get_args(get_type_hints(event_type)["kind"])[0]
 
 
-def test_worker_states_is_the_spec_s_six():
+def test_worker_states_is_the_closed_seven():
     # "unknown" is deliberate and is NOT a synonym for "failed": it is what a
     # backend reports when it holds a record but cannot corroborate the process
     # behind it. Collapsing the two makes a recoverable worker unrecoverable.
-    assert {"pending", "running", "succeeded", "failed", "stopped", "unknown"} == WORKER_STATES
+    assert {"pending", "running", "succeeded", "failed", "stopped", "abandoned", "unknown"} == WORKER_STATES
 
 
 def test_the_union_has_four_members():

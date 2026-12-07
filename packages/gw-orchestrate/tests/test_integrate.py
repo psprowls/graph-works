@@ -247,12 +247,17 @@ def test_rejecting_hook_restores_the_target(tmp_path, strategy):
     hooks.mkdir(exist_ok=True)
     for name in ("pre-commit", "pre-merge-commit"):
         hook = hooks / name
-        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+        hook.write_text("#!/bin/sh\necho hook-marker >&2\nexit 1\n", encoding="utf-8", newline="\n")
         hook.chmod(hook.stat().st_mode | stat.S_IEXEC)
 
     result = run(workspace(tmp_path, repo, source), strategy)
 
-    assert result.refusal == "git-unavailable" and "refused" in result.detail
+    assert "refused" in result.detail
+    if strategy == "squash":
+        assert result.refusal == "commit-refused"
+        assert "hook-marker" in result.detail and "commit hooks" in result.detail
+    else:
+        assert result.refusal == "git-unavailable"
     pristine(repo, before)
 
 

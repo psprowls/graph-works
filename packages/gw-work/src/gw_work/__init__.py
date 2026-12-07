@@ -6,7 +6,7 @@ Archive commands live in `archive.commands`; workspace primitives remain in the 
 
 from __future__ import annotations
 
-from gw_pipeline.transactions import MutationApplication, apply_mutation
+from gw_pipeline.transactions import MutationApplication
 
 from gw_work.archive.commands import ArchiveRun, run_archive
 from gw_work.commands import (
@@ -44,7 +44,6 @@ __all__ = [
     "PendingIngest",
     "RegenIndexesResult",
     "StatusReport",
-    "apply_mutation",
     "run_archive",
     "run_file",
     "run_ingest_brief",

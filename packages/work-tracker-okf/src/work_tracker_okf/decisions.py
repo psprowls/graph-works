@@ -11,6 +11,10 @@ and `apply_plan` enforces each snapshot under the same lock as the replacement
 write.
 
     text (pure)    parse / render / prose helpers — never raises on bad input
+    file reads     `load` is lenient: bytes that are not UTF-8 decode with
+                   replacement characters and are reported as `damage`
+    file writes    strict: every planner and `apply_plan` refuse such a file
+                   with `LedgerUndecodable` rather than rewrite it
     mutation       plan_* (write-free) / apply_plan (stale-safe)
     file           exclusive flock at the caller-provided cache path, then a
                    temp file + `Path.replace`
@@ -88,7 +92,9 @@ HOLD_PHASES: frozenset[str] = hold_phases()
 
 #: `## D-014 — question`. The separator/question tail is optional; an em dash, an
 #: en dash, or one-or-more hyphens all work, because agents type all three.
-_HEADING_RE = re.compile(r"^##\s+D-(\d+)(?:\s*[—–-]+\s*(.*?))?\s*$")  # noqa: RUF001 -- en/em dash intentional
+#: U+FFFD is what a cp1252 em or en dash becomes under `load`'s replacement
+#: decode; without it a re-saved ledger would read as empty and lift its holds.
+_HEADING_RE = re.compile(r"^##\s+D-(\d+)(?:\s*[—–\ufffd-]+\s*(.*?))?\s*$")  # noqa: RUF001 -- en/em dash intentional
 #: `(?!//)` rejects a bare URL's scheme (`https://…`) so it isn't mistaken for
 #: a compact `key:value` — everything else after the colon, spaced or not, is
 #: a legitimate value (`status:open` as much as `status: open`).
@@ -145,6 +151,9 @@ class LedgerParse:
     preamble: str = ""
     entries: list[Decision] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    #: Set by `load` when the file is not valid UTF-8, and then also the first
+    #: member of `warnings`: for consumers that surface only this one.
+    damage: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -526,18 +535,49 @@ class Unset:
 UNSET = Unset()
 
 
+class LedgerUndecodable(ValueError):
+    """A write was asked of a ledger that is not valid UTF-8."""
+
+
+def _read_bytes(ledger: Path) -> bytes:
+    """The ledger's exact bytes; absence is empty."""
+    return ledger.read_bytes() if ledger.exists() else b""
+
+
 def _read_text(ledger: Path) -> str:
-    """Read exact ledger text; absence is the empty snapshot."""
-    return "" if not ledger.exists() else ledger.read_bytes().decode("utf-8")
+    """The strict read every write path goes through.
+
+    Raises `LedgerUndecodable`: rewriting replacement characters would destroy
+    the original bytes.
+    """
+    try:
+        return _read_bytes(ledger).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise LedgerUndecodable(
+            f"decision ledger {ledger} is not valid UTF-8 (first bad byte at byte {exc.start}); "
+            "re-save it as UTF-8; nothing was written"
+        ) from exc
 
 
 def load(ledger: Path) -> LedgerParse:
     """Parse the ledger at *ledger*; an absent file reads as empty.
 
     Reads never fail on content or on absence — a pre-design epic legitimately
-    has no ledger.
+    has no ledger. A file that is not UTF-8 is decoded with replacement
+    characters, so what can be recovered still counts, and says so in `damage`.
+    `OSError` propagates.
     """
-    return parse(_read_text(ledger))
+    data = _read_bytes(ledger)
+    try:
+        return parse(data.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        parsed = parse(data.decode("utf-8", errors="replace"))
+        parsed.damage = (
+            f"{ledger} is not valid UTF-8 (first bad byte at byte {exc.start}); entries may be missing or "
+            "garbled, and writes are refused until it is re-saved as UTF-8"
+        )
+        parsed.warnings.insert(0, parsed.damage)
+        return parsed
 
 
 @contextmanager
@@ -1287,6 +1327,7 @@ __all__ = [
     "LedgerContended",
     "LedgerParse",
     "LedgerSnapshot",
+    "LedgerUndecodable",
     "Unset",
     "append",
     "apply_plan",

@@ -836,6 +836,23 @@ def test_pending_questions_projects_the_join():
     assert len(result["warnings"]) == 1 and "msg_0000000000d4" in result["warnings"][0]
 
 
+def test_pending_never_reads_an_abandoned_askers_mailbox():
+    calls = []
+    base = question_port()[1]
+
+    def runner(argv):
+        calls.append(tuple(argv))
+        if "worker-list" in argv:
+            workers = [{"dispatchId": "ctx_bbbbbbbbbbbb", "workerState": "abandoned"}]
+            return OrcaResult(0, json.dumps({"ok": True, "result": {"workers": workers}}), "")
+        return base(argv)
+
+    result = OrcaCliPort(run=runner).pending_questions(RUN_Q)
+    assert result["questions"] == []
+    assert any("ctx_bbbbbbbbbbbb" in w and "abandoned" in w for w in result["warnings"])
+    assert not [c for c in calls if "dispatch:ctx_bbbbbbbbbbbb" in c]
+
+
 def test_pending_a_full_dispatch_inbox_marks_the_read_truncated():
     def runner(argv):
         if "dispatch:ctx_aaaaaaaaaaaa" in argv:

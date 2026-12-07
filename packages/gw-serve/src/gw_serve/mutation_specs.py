@@ -19,7 +19,12 @@ from gw_wiki.proposals.commands import human_actor
 from gw_wiki.scan import RepoScanRun, run_repo_scan
 from gw_wiki.wiki_page import SectionWriteRun, run_section_write
 from gw_wire.outcome import classify
-from gw_wire.wiki import proposal_decide_payload, repo_scan_payload, section_write_payload
+from gw_wire.wiki import (
+    proposal_decide_payload,
+    repo_scan_outcome,
+    repo_scan_payload,
+    section_write_payload,
+)
 from gw_wire.work import advance_payload, archive_payload, decision_payload
 from gw_work.archive.commands import ArchiveRun, run_archive
 from gw_work.commands import DecisionCommandResult, run_decision_answer
@@ -264,6 +269,5 @@ SCAN = MutationSpec(
     params=(_body("repo", "str", required=True),),
     run=_run_scan,
     project=_project_scan,
-    # A plan whose structural pass already reports errors is not applied.
-    outcome=lambda payload, _params: classify(payload, refused=bool(payload["errors"]) and not payload["applied"]),
+    outcome=lambda payload, _params: repo_scan_outcome(payload),
 )

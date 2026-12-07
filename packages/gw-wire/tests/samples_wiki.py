@@ -128,7 +128,7 @@ def proposal_decide(*, applied: bool, found: bool = True, failed: bool = False) 
     )
 
 
-def proposal_file(*, applied: bool) -> ProposalFileRun:
+def proposal_file(*, applied: bool, refused: bool = False, failed: bool = False) -> ProposalFileRun:
     write = Write(member="proposals/explanations-a.md", mode="create", text="---\nbody\n")
     plan = ProposalPlan(Path("/ws/okf"), "docs/explanations/a.md", write.member, (write,), ())
     return ProposalFileRun(
@@ -136,11 +136,11 @@ def proposal_file(*, applied: bool) -> ProposalFileRun:
         target=plan.target,
         proposal=plan.proposal,
         plan=plan,
-        refusals=(),
+        refusals=(ProposalRefusal(path=write.member, kind="exists", detail="already filed"),) if refused else (),
         result=(
             ApplyResult(
-                written=(),
-                failed=(WriteFailure(path=write.member, kind="stale", error="changed"),),
+                written=() if failed else (write.member,),
+                failed=(WriteFailure(path=write.member, kind="stale", error="changed"),) if failed else (),
                 skipped=(),
             )
             if applied
@@ -495,6 +495,8 @@ WIKI: dict[str, tuple[Callable[[], object], ...]] = {
     "wiki.proposal_file_payload": (
         lambda: wiki.proposal_file_payload(proposal_file(applied=False)),
         lambda: wiki.proposal_file_payload(proposal_file(applied=True)),
+        lambda: wiki.proposal_file_payload(proposal_file(applied=False, refused=True)),
+        lambda: wiki.proposal_file_payload(proposal_file(applied=True, failed=True)),
     ),
     "wiki.tag_inventory_payload": (
         lambda: wiki.tag_inventory_payload(

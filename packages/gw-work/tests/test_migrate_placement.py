@@ -337,3 +337,101 @@ def test_workspace_stamp_is_stripped_and_reported_without_touching_the_worktree(
     for reported in (plan.workspace_stamps, result.workspace_stamps):
         assert [(s.item, s.worktree, s.branch, s.ahead) for s in reported] == [(path, str(ws_tree), "ws/feature-a", 1)]
     assert plan.rows == ()
+
+
+def _add_submodule(tmp_path, repo):
+    source = tmp_path / "sub-source"
+    source.mkdir()
+    git(source, "init", "-q", "-b", "main")
+    git(source, "config", "user.email", "t@example.com")
+    git(source, "config", "user.name", "t")
+    git(source, "commit", "-q", "--allow-empty", "-m", "Initial submodule")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source.as_posix(), "vendor/sub")
+    git(repo, "commit", "-q", "-m", "Add submodule")
+
+
+def _submodule_worktree(tmp_path, repo, branch):
+    path = _worktree(tmp_path, repo, branch)
+    git(path, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q")
+    return path
+
+
+def test_worktree_with_clean_submodule_removed(tmp_path):
+    layout, repo = _workspace(tmp_path)
+    _add_submodule(tmp_path, repo)
+    wt = _submodule_worktree(tmp_path, repo, "feature/a-1")
+    path = _page(layout, "feature-a", _stamp(wt, "feature/a-1"))
+    _, result = _apply(layout)
+    assert result.refusal is None, result.failed_step
+    assert result.removed_worktrees == (str(wt),)
+    assert not wt.exists() and "feature/a-1" not in _branches(repo)
+    assert _stripped(layout, path)
+
+
+def _plain_and_blocked(tmp_path):
+    """Two resolved stamps; the plain one sorts first, so an unchecked apply would remove it."""
+    layout, repo = _workspace(tmp_path)
+    _add_submodule(tmp_path, repo)
+    plain = _worktree(tmp_path, repo, "feature/a-1")
+    blocked = _submodule_worktree(tmp_path, repo, "feature/b-1")
+    _page(layout, "feature-a", _stamp(plain, "feature/a-1"))
+    _page(layout, "feature-b", _stamp(blocked, "feature/b-1"))
+    return layout, repo, plain, blocked
+
+
+def _assert_untouched(layout, repo, plan, before, *worktrees):
+    assert len(_rows(plan, "remove-worktree")) == 2 and plan.strips
+    result = apply_migrate_placement(layout, plan, today=TODAY)
+    assert result.refusal == plan.refusal
+    assert result.removed_worktrees == () and result.deleted_branches == () and result.stripped == ()
+    assert all(path.is_dir() for path in worktrees)
+    assert {"feature/a-1", "feature/b-1"} <= _branches(repo)
+    assert bundle_bytes(layout) == before
+
+
+def test_unpushed_submodule_commit_refuses_in_plan_and_apply(tmp_path):
+    layout, repo, plain, blocked = _plain_and_blocked(tmp_path)
+    sub = blocked / "vendor" / "sub"
+    git(sub, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "unpushed")
+    git(blocked, "add", "vendor/sub")
+    git(blocked, "commit", "-q", "-m", "Bump submodule")
+    before = bundle_bytes(layout)
+    plan = plan_migrate_placement(layout)
+    assert plan.refusal is not None and plan.refusal.startswith("dirty-worktree: "), plan.refusal
+    assert "on no remote" in plan.refusal and "gw work migrate-placement --apply" in plan.refusal
+    _assert_untouched(layout, repo, plan, before, plain, blocked)
+
+
+def test_locked_worktree_refuses_in_plan_and_apply(tmp_path):
+    layout, repo, plain, blocked = _plain_and_blocked(tmp_path)
+    git(repo, "worktree", "lock", "--reason", "in use", str(blocked))
+    before = bundle_bytes(layout)
+    plan = plan_migrate_placement(layout)
+    assert plan.refusal is not None and plan.refusal.startswith("locked-worktree: "), plan.refusal
+    assert "in use" in plan.refusal and "gw work migrate-placement --apply" in plan.refusal
+    _assert_untouched(layout, repo, plan, before, plain, blocked)
+
+
+def test_worktree_locked_after_plan_refuses_in_apply(tmp_path):
+    layout, repo, plain, blocked = _plain_and_blocked(tmp_path)
+    before = bundle_bytes(layout)
+    plan = plan_migrate_placement(layout)
+    assert plan.refusal is None
+    git(repo, "worktree", "lock", str(blocked))
+    result = apply_migrate_placement(layout, plan, today=TODAY)
+    assert result.refusal is not None and result.refusal.startswith("locked-worktree: "), result.refusal
+    assert result.removed_worktrees == (str(plain),) and result.stripped == ()
+    assert blocked.is_dir() and "feature/b-1" in _branches(repo)
+    assert bundle_bytes(layout) == before
+
+
+def test_relative_worktree_stamp_removed(tmp_path):
+    """A relative stamp is workspace-relative; git, run in the repository, would read it otherwise."""
+    layout, repo = _workspace(tmp_path)
+    wt = layout.root / "wts" / "a"
+    git(repo, "worktree", "add", "-q", "-b", "feature/a-1", str(wt))
+    _page(layout, "feature-a", _stamp("./wts/a", "feature/a-1"))
+    _, result = _apply(layout)
+    assert result.refusal is None, result.failed_step
+    assert result.removed_worktrees == ("./wts/a",)
+    assert not wt.exists()

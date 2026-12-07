@@ -163,3 +163,26 @@ def test_worker_show_failing_reports_no_heartbeat_rather_than_raising():
     live = next(r for r in sess.workers() if r.key == FINISH)
     assert live.state == "running"
     assert live.last_heartbeat_at is None
+
+
+def test_an_abandoned_latest_attempt_is_reported_abandoned_and_never_released():
+    # Abandoning hands an owned terminal back as retained, and the process may
+    # still be running: `abandoned` is final but must not be released. A launch
+    # in this session would already owe a release, so seed that obligation to
+    # check `close()` drops it.
+    worker_list = json.loads(fixture("worker_list"))
+    for row in worker_list["result"]["workers"]:
+        if row["taskId"] == "task_338800a1fa14":
+            row["workerState"] = "abandoned"
+    runner = _runner_with_worker_list(
+        worker_list, (("worker-show",), "worker_show_live"), (("worker-release",), "check_timeout")
+    )
+    sess = OrcaBackend(run=runner).open_session(TARGET)
+    abandoned = next(r for r in sess.workers() if r.key == FINISH)
+    assert abandoned.state == "abandoned"
+    assert abandoned.last_heartbeat_at is None
+    assert abandoned.handle not in sess._unreleased
+    sess._unreleased.add(abandoned.handle)
+    sess.close()
+    released = {runner.argv_after("--dispatch", c) for c in runner.calls_matching("worker-release")}
+    assert abandoned.handle not in released

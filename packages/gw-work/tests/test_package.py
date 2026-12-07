@@ -1,6 +1,7 @@
 """The extracted work distribution preserves its public identities."""
 
 import importlib
+import importlib.util
 from importlib.metadata import version
 from pathlib import Path
 
@@ -9,14 +10,13 @@ import pytest
 
 def test_package_shape_and_exports():
     import gw_work
-    from gw_pipeline.transactions import MutationApplication, apply_mutation
+    from gw_pipeline.transactions import MutationApplication
     from gw_work.archive.commands import run_archive
 
     assert version("gw-work") == "0.2.0"
     assert gw_work.__all__ == EXPECTED
     assert gw_work.run_archive is run_archive
     assert gw_work.MutationApplication is MutationApplication
-    assert gw_work.apply_mutation is apply_mutation
     assert Path(gw_work.__file__).with_name("py.typed").is_file()
     kernel = Path(__file__).resolve().parents[2] / "gw-kernel/src/gw_kernel"
     assert not (kernel / "work").exists()
@@ -36,7 +36,6 @@ EXPECTED = [
     "PendingIngest",
     "RegenIndexesResult",
     "StatusReport",
-    "apply_mutation",
     "run_archive",
     "run_file",
     "run_ingest_brief",
@@ -49,6 +48,14 @@ EXPECTED = [
     "run_reparent",
     "run_status",
 ]
+
+
+def test_the_mutation_engine_is_not_handed_out() -> None:
+    """`gw_pipeline.mutate` owns `apply_mutation`; this slice must not offer a way around it."""
+    import gw_work
+
+    assert not hasattr(gw_work, "apply_mutation")
+    assert importlib.util.find_spec("gw_work.transactions") is None
 
 
 @pytest.mark.parametrize("name", ["ArchiveRun", "run_archive"])

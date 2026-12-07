@@ -8,13 +8,16 @@ A legacy `repo_stamps._workspace` entry (the retired workspace-branch placement)
 retired stamp, matching `state.retired-placement`. Its worktree and branch are never removed: the plan and the
 result report each one (path, branch, commits ahead of the workspace `main` when git can tell) so a human can
 merge or prune it by hand.
+
+Worktrees are removed through placement's `removal_flags`: the plan refuses, and apply then removes, deletes and
+strips nothing, when removing one would lose submodule work or it is locked.
 """
 
 from __future__ import annotations
 
 import fnmatch
 import hashlib
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -28,6 +31,7 @@ from gw_kernel.workspace.provenance import GitExecutable, GitFailure, gate_git, 
 from gw_kernel.workspace.repos import declared_repositories, resolve_item_repo
 from gw_pipeline.finish import read_finish_receipt
 from gw_pipeline.mutate import Proposal, apply_proposal
+from gw_pipeline.place import PlaceRefusal, removal_flags
 from gw_pipeline.placement import active_path, branch_name
 from gw_pipeline.repo_context import RepositoryContext, observe_branch_tips, observe_repository
 from okf_ext.locking import locked
@@ -288,6 +292,27 @@ def _classify(
     return steps, blockers
 
 
+def _removal_flags(
+    layout: WorkspaceLayout, repo_path: Path, worktree: str, *, git: GitExecutable, dry_run: bool
+) -> tuple[str, ...] | PlaceRefusal:
+    canonical = _canonical(worktree, layout.root)
+    return removal_flags(
+        repo_root=repo_path,
+        worktree=Path(canonical),
+        subject=canonical,
+        rerun="gw work migrate-placement --apply",
+        git=git,
+        dry_run=dry_run,
+    )
+
+
+def _removals(rows: Sequence[MigrationRow]) -> tuple[tuple[str, str], ...]:
+    """Each distinct `(repo, stamped worktree)` the rows remove."""
+    return tuple(
+        dict.fromkeys((row.repo, row.worktree) for row in rows if row.action == "remove-worktree" and row.worktree)
+    )
+
+
 def plan_migrate_placement(layout: WorkspaceLayout) -> MigrationPlan:
     """Classify every stored legacy placement. Writes nothing."""
     bundle = load_work_bundle(layout)
@@ -360,6 +385,13 @@ def plan_migrate_placement(layout: WorkspaceLayout) -> MigrationPlan:
                             reason,
                         )
                     )
+    refusal: str | None = None
+    if not blockers and isinstance(git, GitExecutable):
+        for repo, worktree in _removals(rows):
+            checked = _removal_flags(layout, declared[repo], worktree, git=git, dry_run=True)
+            if isinstance(checked, PlaceRefusal):
+                refusal = f"{checked.kind}: {checked.detail}"
+                break
     named = {(row.repo, row.branch) for row in rows if row.branch}
     orphans: list[MigrationOrphan] = []
     if isinstance(git, GitExecutable):
@@ -385,7 +417,7 @@ def plan_migrate_placement(layout: WorkspaceLayout) -> MigrationPlan:
         tuple(dict.fromkeys(blockers)),
         tuple(orphans),
         tuple(strips),
-        None,
+        refusal,
         workspace_stamps,
     )
 
@@ -439,7 +471,7 @@ def apply_migrate_placement(layout: WorkspaceLayout, plan: MigrationPlan, *, tod
     if plan.nothing_to_migrate:
         return MigrationResult(kept=kept)
 
-    removals = tuple(dict.fromkeys((row.repo, row.worktree) for row in plan.rows if row.action == "remove-worktree"))
+    removals = _removals(plan.rows)
     deletions = tuple(dict.fromkeys((row.repo, row.branch) for row in plan.rows if row.action == "delete-branch"))
     removed: list[str] = []
     deleted: list[str] = []
@@ -454,14 +486,22 @@ def apply_migrate_placement(layout: WorkspaceLayout, plan: MigrationPlan, *, tod
                 return MigrationResult(kept=kept, refusal="git-unavailable", failed_step=f"unknown repository {repo}")
             with locked(layout.cache_dir / "placement" / f"{repo}.lock"):
                 steps = [
-                    *(
-                        (("worktree", "remove", worktree), worktree)
-                        for r, worktree in removals
-                        if r == repo and worktree
-                    ),
-                    *((("branch", "-D", branch), branch) for r, branch in deletions if r == repo and branch),
+                    *((("worktree", "remove"), worktree) for r, worktree in removals if r == repo),
+                    *((("branch", "-D"), branch) for r, branch in deletions if r == repo and branch),
                 ]
-                for args, subject in steps:
+                for command, subject in steps:
+                    args: tuple[str, ...] = (*command, subject)
+                    if command[0] == "worktree":
+                        # Checked again under the lock: the worktree may have changed since the plan.
+                        flags = _removal_flags(layout, repo_path, subject, git=git, dry_run=False)
+                        if isinstance(flags, PlaceRefusal):
+                            return MigrationResult(
+                                tuple(removed),
+                                tuple(deleted),
+                                kept,
+                                refusal=f"{flags.kind}: {flags.detail}",
+                            )
+                        args = (*command, *flags, _canonical(subject, layout.root))
                     outcome = strict_git(repo_path, *args, git=git, timeout=REMOVE_TIMEOUT_SECONDS)
                     if isinstance(outcome, GitFailure):
                         return MigrationResult(
@@ -473,7 +513,7 @@ def apply_migrate_placement(layout: WorkspaceLayout, plan: MigrationPlan, *, tod
                             "git-failed",
                             f"git {' '.join(args)}: {outcome.detail}",
                         )
-                    (removed if args[0] == "worktree" else deleted).append(subject)
+                    (removed if command[0] == "worktree" else deleted).append(subject)
 
     bundle = load_work_bundle(layout)
     writes: list[PlannedWrite] = []

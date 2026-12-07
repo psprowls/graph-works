@@ -326,7 +326,8 @@ def citations(ctx: RuleContext) -> Iterable[Finding]:
 
     Resolved by **number**, not string, mirroring `_supersedes_findings`: a
     hand-typed `D-1` still resolves against the ledger's zero-padded `D-001`
-    instead of reporting a phantom missing citation.
+    instead of reporting a phantom missing citation. Spellings of one number are
+    one citation: a missing one is reported once, under the first spelling seen.
 
     The message names only the ledgers searched for that cite, and hints at
     ledgers linked elsewhere in the spec that hold the number.
@@ -354,12 +355,12 @@ def citations(ctx: RuleContext) -> Iterable[Finding]:
         ]
         if not candidates:
             continue
-        resolved: dict[str, str] = {}
-        unresolved: set[str] = set()
+        resolved: dict[int, str] = {}
+        unresolved: dict[int, str] = {}
         # Dicts as first-seen ordered sets: every ledger linked anywhere, and
-        # per cite the ledgers linked on the lines where it occurs.
+        # per number the ledgers linked on the lines where it is cited.
         spec_linked: dict[str, None] = {}
-        cite_linked: dict[str, dict[str, None]] = {}
+        cite_linked: dict[int, dict[str, None]] = {}
         for line in text.splitlines():
             linked = _linked_ledgers(line, by_path)
             spec_linked.update(dict.fromkeys(linked))
@@ -368,21 +369,21 @@ def citations(ctx: RuleContext) -> Iterable[Finding]:
                     number = id_number(cite)
                 except ValueError:
                     continue
-                if cite in resolved:
+                if number in resolved:
                     continue
-                cite_linked.setdefault(cite, {}).update(dict.fromkeys(linked))
+                cite_linked.setdefault(number, {}).update(dict.fromkeys(linked))
                 winner = next((path for path in (*linked, *candidates) if number in numbers(path)), None)
                 if winner is not None:
-                    resolved[cite] = f"{cite} -> {_ledger_ref(winner).rel}"
-                    unresolved.discard(cite)
+                    resolved[number] = f"{cite} -> {_ledger_ref(winner).rel}"
+                    unresolved.pop(number, None)
                 else:
-                    unresolved.add(cite)
+                    unresolved.setdefault(number, cite)
         resolved_detail = (
-            f"; resolved citations: {', '.join(resolved[cite] for cite in sorted(resolved))}" if resolved else ""
+            f"; resolved citations: {', '.join(resolved[number] for number in sorted(resolved))}" if resolved else ""
         )
-        for cite in sorted(unresolved):
-            searched = dict.fromkeys((*candidates, *cite_linked[cite]))
-            elsewhere = [path for path in spec_linked if path not in searched and id_number(cite) in numbers(path)]
+        for number, cite in sorted(unresolved.items()):
+            searched = dict.fromkeys((*candidates, *cite_linked[number]))
+            elsewhere = [path for path in spec_linked if path not in searched and number in numbers(path)]
             hint = (
                 f"; present in ledgers linked elsewhere in the spec: "
                 f"{', '.join(_ledger_ref(path).rel for path in elsewhere)} (link the intended one on the citing line)"

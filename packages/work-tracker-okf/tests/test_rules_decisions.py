@@ -700,3 +700,59 @@ def test_each_cite_lists_the_union_of_the_ledgers_linked_where_it_occurs(tmp_pat
     by_cite = {message.split("'")[1]: message for message in _codes(tmp_path, "decisions.cite-missing")}
     assert _searched(by_cite["D-009"]) == [_rel(_CHILD), _rel(_EPIC), _rel(_THIRD), _rel(_OTHER)]
     assert _searched(by_cite["D-007"]) == [_rel(_CHILD), _rel(_EPIC), _rel(_OTHER)]
+
+
+@pytest.mark.parametrize(
+    "linked_line, bare_line, linked_first",
+    [
+        ("D-008", "D-8", True),
+        ("D-008", "D-8", False),
+        ("D-8", "D-008", True),
+        ("D-8", "D-008", False),
+    ],
+)
+def test_a_linked_resolution_covers_every_spelling_of_the_number(
+    tmp_path: Path, linked_line: str, bare_line: str, linked_first: bool
+) -> None:
+    _epic(tmp_path)
+    _ledger(tmp_path, "## D-001 — q\nstatus: answered\n")
+    _other_epic(tmp_path, _OTHER, "## D-008 — other choice\nstatus: answered\n")
+    lines = [f"Per {linked_line} in {_link(_OTHER)}.", f"Also {bare_line} here."]
+    if not linked_first:
+        lines.reverse()
+    _child_with_spec(tmp_path, "# Spec\n\n" + "\n\n".join(lines) + "\n")
+    assert _codes(tmp_path, "decisions.cite-missing") == []
+
+
+def test_two_spellings_of_a_missing_number_are_one_finding_under_the_first(tmp_path: Path) -> None:
+    _epic(tmp_path)
+    _ledger(tmp_path, "## D-001 — q\nstatus: answered\n")
+    _other_epic(tmp_path, _OTHER, "## D-001 — other choice\nstatus: answered\n")
+    _other_epic(tmp_path, _THIRD, "## D-001 — third choice\nstatus: answered\n")
+    _child_with_spec(tmp_path, f"# Spec\n\nPer D-9 in {_link(_THIRD)}.\n\nAgain D-009 in {_link(_OTHER)}.\n")
+    (message,) = _codes(tmp_path, "decisions.cite-missing")
+    assert "design spec cites 'D-9'," in message
+    assert _searched(message) == [_rel(_CHILD), _rel(_EPIC), _rel(_THIRD), _rel(_OTHER)]
+
+
+def test_the_resolved_detail_is_in_number_order(tmp_path: Path) -> None:
+    _epic(tmp_path)
+    _ledger(tmp_path, "## D-002 — a\nstatus: answered\n\n## D-010 — b\nstatus: answered\n")
+    _child_with_spec(tmp_path, "# Spec\n\nD-100, D-10 and D-2.\n")
+    (message,) = _codes(tmp_path, "decisions.cite-missing")
+    assert message.endswith(f"resolved citations: D-2 -> {_rel(_EPIC)}, D-10 -> {_rel(_EPIC)}")
+
+
+def test_a_non_utf8_ledger_is_reported_and_does_not_raise(tmp_path: Path) -> None:
+    _epic(tmp_path)
+    _ledger(tmp_path, "## D-001 — a?\nstatus: open\n")
+    ledger = artifact_ref(_EPIC, MANAGED_ARTIFACTS["decisions"]).path(tmp_path)
+    ledger.write_bytes(ledger.read_bytes() + b"\ncaf\xe9\n")
+    warns = [
+        finding
+        for finding in lane_report(tmp_path).findings
+        if finding.code == "decisions.entry-invalid" and finding.severity == "warn"
+    ]
+    assert len(warns) == 1
+    assert str(ledger) in warns[0].message
+    assert "UTF-8" in warns[0].message

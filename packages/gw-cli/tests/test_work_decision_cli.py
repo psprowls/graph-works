@@ -411,3 +411,40 @@ def test_amend_refusal_exits_nonzero_with_the_literal(workspace: tuple[Path, str
     doc = json.loads(result.stdout)
     assert doc["error"]["reason"] == "refused"
     assert doc["error"]["payload"]["refusal"] == "answer-unchanged"
+
+
+@pytest.mark.parametrize(
+    "verb",
+    [
+        ["add", "--question", "another?"],
+        ["answer", "D-001", "--answer", "yes"],
+        ["amend", "D-001", "--answer", "yes", "--note", "n"],
+        ["supersede", "D-001", "--question", "again?", "--answer", "no"],
+        ["overturn", "D-001", "--answer", "no", "--follow-up-title", "Redo it"],
+    ],
+    ids=lambda verb: verb[0],
+)
+def test_write_verbs_refuse_a_non_utf8_ledger_and_leave_its_bytes(
+    workspace: tuple[Path, str, str], verb: list[str]
+) -> None:
+    root, epic, _child = workspace
+    add(root, epic)
+    ledger = root / "okf" / epic / "references" / "00-decisions.md"
+    damaged = ledger.read_bytes() + b"\ncaf\xe9\n"
+    ledger.write_bytes(damaged)
+    result = runner.invoke(app, ["work", "decision", verb[0], epic, *verb[1:], "--workspace", str(root)])
+    assert result.exit_code != 0
+    assert "re-save it as UTF-8; nothing was written" in result.output
+    assert ledger.read_bytes() == damaged
+
+
+def test_list_reports_a_non_utf8_ledger(workspace: tuple[Path, str, str]) -> None:
+    root, epic, _child = workspace
+    add(root, epic)
+    ledger = root / "okf" / epic / "references" / "00-decisions.md"
+    ledger.write_bytes(ledger.read_bytes() + b"\ncaf\xe9\n")
+    result = runner.invoke(app, ["work", "decision", "list", epic, "--workspace", str(root), "--json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert [entry["id"] for entry in payload["entries"]] == ["D-001"]
+    assert any("not valid UTF-8" in warning for warning in payload["warnings"])

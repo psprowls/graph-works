@@ -601,6 +601,20 @@ def test_repo_scan_incomplete_apply_exits_one(monkeypatch: pytest.MonkeyPatch, i
     assert result.stderr == "Error: scan --repo code: incomplete\n"
 
 
+def test_repo_scan_plan_with_structural_errors_exits_one(
+    monkeypatch: pytest.MonkeyPatch, initialized_workspace: Path
+) -> None:
+    broken = StructuralSummary(entities=SyncSummary(skipped=("code-graph/code.md: commit-error: disk full",)))
+    monkeypatch.setattr(scan_module, "run_repo_scan", lambda *_a, **_k: RepoScanRun("code", broken, None, None))
+
+    result = runner.invoke(
+        app, ["scan", "--repo", "code", "--no-narrate", "--dry-run", "--workspace", str(initialized_workspace)]
+    )
+
+    assert result.exit_code == exit_codes.GENERIC
+    assert result.stderr == "Error: scan --repo code: plan has structural errors\n"
+
+
 # --- work-lane index reconciliation -------------------------------------------------------------
 
 

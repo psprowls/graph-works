@@ -1,4 +1,4 @@
-"""Public work transaction re-export seam under both durability tiers."""
+"""The obligation-add lost-race retry under both durability tiers."""
 
 from __future__ import annotations
 
@@ -9,8 +9,6 @@ import gw_pipeline.mutate
 import pytest
 from gw_kernel.workspace import anchors
 from gw_pipeline import transactions
-from gw_work import MutationApplication, apply_mutation
-from gw_work import transactions as public_transactions
 from gw_work.obligations import run_obligation_add
 from test_obligations import TODAY, _layout
 from work_tracker_okf.retry import LostRacePolicy
@@ -18,7 +16,7 @@ from work_tracker_okf.retry import LostRacePolicy
 
 @pytest.fixture(params=["posix", "windows"], autouse=True)
 def tier(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
-    """Keep the public re-export identity case under both original durability tiers.
+    """Run the retry case under both durability tiers.
 
     The weak-tier anchor runs as path logic on POSIX. The strong tier needs
     POSIX directory descriptors and is skipped on Windows as before.
@@ -37,11 +35,6 @@ def tier(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str
         lambda path: anchors.open_absolute_anchor(path, platform_name=platform_name),
     )
     return request.param
-
-
-def test_public_work_transaction_surface_reexports_the_workspace_executor() -> None:
-    assert public_transactions.apply_mutation is apply_mutation
-    assert public_transactions.MutationApplication is MutationApplication
 
 
 def test_obligation_add_retries_snapshot_instability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

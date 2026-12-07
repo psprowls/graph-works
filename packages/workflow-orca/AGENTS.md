@@ -98,7 +98,8 @@ acknowledgements apply to entire deliveries, every successful completion in a
 batch is checked even when the caller acknowledges its heartbeat first.
 Failures still acknowledge and release according to actual settlement.
 `close()` releases settled workers except unverified successes; unknown state
-never proves settlement. `_verified_launches` is rebuilt from durable receipts
+never proves settlement. `abandoned` is final but never released: Orca hands the
+terminal back as retained and the process may still be running. `_verified_launches` is rebuilt from durable receipts
 on each enumeration; diagnostic text must never decide release eligibility.
 
 `wait()` normalizes current JSON-string and historical mapping payloads through

@@ -260,11 +260,16 @@ def test_a_shallow_store_is_never_referenced(place_env, tmp_path, file_protocol,
     assert calls == [RECURSIVE]
 
 
-def test_a_path_with_no_gitlink_still_gets_the_first_usable_store(place_env, tmp_path, file_protocol):
-    common_store = _add_submodule(place_env, tmp_path)
+def test_a_path_with_no_gitlink_gets_no_reference_command(place_env, tmp_path, file_protocol, monkeypatch):
+    orphaned_store = _add_submodule(place_env, tmp_path)
+    place_env.git("submodule", "add", str(tmp_path / "upstream-lib"), "vendor/other")
+    place_env.git("commit", "-qm", "Add a second submodule")
     place_env.git("rm", "-q", "--cached", "vendor/lib")
     place_env.git("commit", "-qm", "Drop gitlink")
+    assert orphaned_store.is_dir()
     chain = place_env.chain_for(place_env.file())
-    result = place.ensure(place_env.ctx(dry_run=True), chain)
-    assert result.ok
-    assert _reference(common_store) in (result.chain[0].detail or "")
+    calls = _spy(monkeypatch)
+    result = place.ensure(place_env.ctx(), chain)
+    assert result.ok, result.refusal
+    assert calls == [_reference(orphaned_store.with_name("other"), "vendor/other"), RECURSIVE]
+    assert (chain[0].worktree / "vendor/other/lib.txt").read_text() == "lib\n"

@@ -36,8 +36,8 @@ def test_ready_becomes_pending():
     assert worker_state("ready") == "pending"
 
 
-def test_the_four_states_that_pass_through_unchanged():
-    for name in ("running", "succeeded", "failed", "stopped"):
+def test_the_five_states_that_pass_through_unchanged():
+    for name in ("running", "succeeded", "failed", "stopped", "abandoned"):
         assert worker_state(name) == name
 
 
@@ -351,7 +351,7 @@ def test_answering_a_collision_partner_does_not_shrink_a_label():
 
 def test_ending_a_collision_partner_does_not_shrink_a_label():
     questions = [_q("msg_000000a1e862"), _q("msg_000000b1e862", dispatch_id="ctx_ended")]
-    for state in ("succeeded", "failed", "stopped"):
+    for state in ("succeeded", "failed", "stopped", "abandoned"):
         result = join_pending_questions(
             questions,
             worker_states={"ctx_live": "running", "ctx_ended": state},

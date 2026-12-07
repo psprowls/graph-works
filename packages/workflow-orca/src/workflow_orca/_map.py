@@ -36,6 +36,7 @@ WORKER_STATE_BY_ORCA: dict[str, str] = {
     "succeeded": "succeeded",
     "failed": "failed",
     "stopped": "stopped",
+    "abandoned": "abandoned",
 }
 
 
@@ -156,7 +157,7 @@ INBOX_LIMIT: int = 1000
 #: `workerState` values that end a Dispatch. Any other value, including
 #: `None` and an unknown future state, leaves its question open: dropping a
 #: question strands a blocked worker, keeping one costs a reprint.
-SETTLED_ORCA_STATES: frozenset[str] = frozenset({"succeeded", "failed", "stopped"})
+SETTLED_ORCA_STATES: frozenset[str] = frozenset({"succeeded", "failed", "stopped", "abandoned"})
 
 _ASK_MARKER = "gw-ask: "
 

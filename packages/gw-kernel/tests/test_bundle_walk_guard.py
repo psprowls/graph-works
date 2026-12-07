@@ -37,6 +37,16 @@ ALLOWLIST = {
         "_candidate_stores",
         "glob",
     ): "Linked worktrees' git dirs, one shallow git common-dir directory",
+    (
+        "packages/gw-pipeline/src/gw_pipeline/place.py",
+        "_module_stores",
+        "iterdir",
+    ): "Submodule git dirs under one worktree's `modules` directory",
+    (
+        "packages/gw-pipeline/src/gw_pipeline/place.py",
+        "_check_submodules",
+        "iterdir",
+    ): "Emptiness check of one uninitialized submodule directory",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "live_pending", "glob"): "Gate cache records",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "prune", "glob"): "Gate cache records",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "_choose_record", "glob"): "Gate cache records",

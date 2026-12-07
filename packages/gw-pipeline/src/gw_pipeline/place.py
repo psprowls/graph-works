@@ -801,16 +801,16 @@ def _receipt_names_tip(layout: WorkspaceLayout, path: str, repo_name: str, tip: 
     )
 
 
-def _read(ctx: PlaceContext, cwd: Path, *args: str) -> str:
+def _read(git: GitExecutable, cwd: Path, *args: str) -> str:
     """Read removal evidence; unknown is never treated as safe."""
-    outcome = strict_git(cwd, *args, git=ctx.git, preserve_output=True)
+    outcome = strict_git(cwd, *args, git=git, preserve_output=True)
     if isinstance(outcome, GitFailure):
         raise _GitReadFailure(outcome.detail)
     return outcome
 
 
-def _gitlinks(ctx: PlaceContext, checkout: Path) -> tuple[str, ...]:
-    entries = _read(ctx, checkout, "ls-files", "--stage", "-z").split("\0")
+def _gitlinks(git: GitExecutable, checkout: Path) -> tuple[str, ...]:
+    entries = _read(git, checkout, "ls-files", "--stage", "-z").split("\0")
     # An unmerged path has one entry per stage.
     return tuple(dict.fromkeys(entry.split("\t", 1)[1] for entry in entries if entry.startswith("160000 ")))
 
@@ -831,30 +831,28 @@ def _module_stores(modules: Path, prefix: str) -> Iterator[tuple[str, Path]]:
             yield from _module_stores(entry, f"{name}/")
 
 
-def _check_submodules(ctx: PlaceContext, placement: Placement) -> bool | PlaceRefusal:
+def _check_submodules(
+    *, repo_root: Path, worktree: Path, subject: str, rerun: str, git: GitExecutable, dry_run: bool
+) -> bool | PlaceRefusal:
     """Whether removal needs `--force` for submodules, refusing first if forcing it would lose work.
 
     Git refuses to remove a worktree that has a `modules` git directory or a
     populated gitlink. Forcing also skips git's own cleanliness check and deletes
     the per-worktree submodule stores, so both are checked here.
     """
-    worktree = placement.worktree
-    modules = Path(_read(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-dir").strip()) / "modules"
-    if not modules.is_dir() and not any((worktree / link / ".git").exists() for link in _gitlinks(ctx, worktree)):
+    modules = Path(_read(git, worktree, "rev-parse", "--path-format=absolute", "--git-dir").strip()) / "modules"
+    if not modules.is_dir() and not any((worktree / link / ".git").exists() for link in _gitlinks(git, worktree)):
         return False
 
     def lost(what: str, remedy: str) -> PlaceRefusal:
-        return PlaceRefusal(
-            "dirty-worktree",
-            f"{worktree} on {placement.branch}: {what}; {remedy} and rerun gw work place --remove",
-        )
+        return PlaceRefusal("dirty-worktree", f"{subject}: {what}; {remedy} and rerun {rerun}")
 
-    prefix = ("--no-optional-locks",) if ctx.dry_run else ()
+    prefix = ("--no-optional-locks",) if dry_run else ()
     status = (*prefix, "status", "--porcelain", "--ignore-submodules=none", "--untracked-files=normal")
     stores = list(_module_stores(modules, ""))
     checkouts = [("", worktree)]
     for name, checkout in checkouts:  # grows as nested submodules are found
-        for link in _gitlinks(ctx, checkout):
+        for link in _gitlinks(git, checkout):
             directory = checkout / link
             nested = f"{name}/{link}" if name else link
             dot_git = directory / ".git"
@@ -867,14 +865,14 @@ def _check_submodules(ctx: PlaceContext, placement: Placement) -> bool | PlaceRe
                 return lost(f"uninitialized submodule {nested} holds files", "move them elsewhere")
     # Deepest first: that names the file or commit itself, and is where a push has to start.
     for name, checkout in reversed(checkouts):
-        entries = _read(ctx, checkout, *status).splitlines()
+        entries = _read(git, checkout, *status).splitlines()
         if entries:
             where = f"submodule {name}" if name else "the worktree"
             return lost(f"{where} has uncommitted changes: {', '.join(entries)}", "commit or discard them")
     for name, store in reversed(stores):
         count = _read(
-            ctx,
-            placement.repo_root,
+            git,
+            repo_root,
             "--git-dir",
             str(store),
             "rev-list",
@@ -893,13 +891,48 @@ def _check_submodules(ctx: PlaceContext, placement: Placement) -> bool | PlaceRe
     return True
 
 
-def _lock_reason(ctx: PlaceContext, worktree: Path) -> str | None:
+def _lock_reason(git: GitExecutable, worktree: Path) -> str | None:
     """Git's lock reason for *worktree*, `""` for a lock without one, None when unlocked."""
-    git_dir = _read(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-dir").strip()
+    git_dir = _read(git, worktree, "rev-parse", "--path-format=absolute", "--git-dir").strip()
     try:
         return (Path(git_dir) / "locked").read_text(encoding="utf-8", errors="replace").strip()
     except FileNotFoundError:
         return None
+
+
+def removal_flags(
+    *, repo_root: Path, worktree: Path, subject: str, rerun: str, git: GitExecutable, dry_run: bool
+) -> tuple[str, ...] | PlaceRefusal:
+    """The flags `git worktree remove` needs for *worktree*, or why it must not be removed.
+
+    Every caller that removes a worktree asks here first: it refuses lost submodule
+    work and a locked worktree. *subject* names the worktree in a refusal, and
+    *rerun* is the command the refusal says to run again. `--force` is returned only
+    after the worktree itself reads clean; without it git still refuses a dirty one.
+    """
+    try:
+        force = _check_submodules(
+            repo_root=repo_root,
+            worktree=worktree,
+            subject=subject,
+            rerun=rerun,
+            git=git,
+            dry_run=dry_run,
+        )
+        if isinstance(force, PlaceRefusal):
+            return force
+        # Read here, not left to git: a dry run never reaches the removal that would enforce it.
+        lock = _lock_reason(git, worktree)
+    except (OSError, _GitReadFailure) as exc:
+        return PlaceRefusal("git-unavailable", str(exc))
+    if lock is not None:
+        reason = f"lock reason: {lock}" if lock else "no lock reason recorded"
+        return PlaceRefusal(
+            "locked-worktree",
+            f"{subject} is locked ({reason}); run git -C {repo_root} worktree unlock {worktree} and rerun {rerun}",
+        )
+    # A single --force: git still refuses a worktree locked since the check above.
+    return ("--force",) if force else ()
 
 
 def _remove_step(ctx: PlaceContext, placement: Placement, observed: RepositoryContext) -> PlaceStep | PlaceRefusal:
@@ -934,21 +967,17 @@ def _remove_step(ctx: PlaceContext, placement: Placement, observed: RepositoryCo
             f"{placement.worktree} on {placement.branch} has uncommitted changes: {', '.join(dirty)}; "
             "commit or stash them and rerun gw work place --remove",
         )
-    force = _check_submodules(ctx, placement)
-    if isinstance(force, PlaceRefusal):
-        return force
-    # Last, and before the mutation a dry run skips: git alone would enforce the lock only there.
-    lock = _lock_reason(ctx, placement.worktree)
-    if lock is not None:
-        reason = f"lock reason: {lock}" if lock else "no lock reason recorded"
-        return PlaceRefusal(
-            "locked-worktree",
-            f"{placement.worktree} on {placement.branch} is locked ({reason}); run "
-            f"git -C {placement.repo_root} worktree unlock {placement.worktree} and rerun gw work place --remove",
-        )
+    flags = removal_flags(
+        repo_root=placement.repo_root,
+        worktree=placement.worktree,
+        subject=f"{placement.worktree} on {placement.branch}",
+        rerun="gw work place --remove",
+        git=ctx.git,
+        dry_run=ctx.dry_run,
+    )
+    if isinstance(flags, PlaceRefusal):
+        return flags
     if not ctx.dry_run:
-        # A single --force: git still refuses a worktree locked since the check above.
-        flags = ("--force",) if force else ()
         outcome = _mutate(placement.repo_root, "worktree", "remove", *flags, str(placement.worktree), git=ctx.git)
         if isinstance(outcome, PlaceRefusal):
             return outcome

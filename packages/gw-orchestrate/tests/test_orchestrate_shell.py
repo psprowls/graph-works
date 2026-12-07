@@ -17,6 +17,7 @@ from gw_kernel.workspace.layout import layout_for
 from gw_kernel.workspace.repos import ItemRepo
 from gw_kernel.workspace.work_schemas import declarations_dir_for, packaged_schemas
 from gw_orchestrate import commands as orchestrate
+from gw_orchestrate import observation
 from gw_orchestrate import stage_advance as stage
 from gw_pipeline import mutate as mutation_owner
 from gw_pipeline.placement import branch_name
@@ -36,9 +37,9 @@ def test_run_orchestrate_reads_checkpoints_for_execute_items_only(
     captured: dict[str, object] = {}
     real_plan = orchestrate.plan
 
-    def spy(*args: object, **kwargs: object):
-        captured.update(kwargs["checkpoints"])  # type: ignore[arg-type]
-        return real_plan(*args, **kwargs)  # type: ignore[arg-type]
+    def spy(seen: observation.Observation):
+        captured.update(seen.checkpoints)
+        return real_plan(seen)
 
     monkeypatch.setattr(orchestrate, "plan", spy)
     orchestrate.run_orchestrate(layout, executing)
@@ -115,7 +116,7 @@ def _initialized_workspace(tmp_path: Path):
 def _declare_repo(monkeypatch, tmp_path: Path) -> Path:
     """Declare a real code repository for shell dispatch tests."""
     code = _git_repo(tmp_path / "code")
-    monkeypatch.setattr(orchestrate, "resolve_item_repo", lambda *args, **kwargs: ItemRepo("code", code, "sole"))
+    monkeypatch.setattr(observation, "resolve_item_repo", lambda *args, **kwargs: ItemRepo("code", code, "sole"))
     return code
 
 
@@ -388,7 +389,7 @@ def test_explicit_repo_skips_declared_repo_resolution(tmp_path: Path, monkeypatc
     repo = _git_repo(tmp_path / "code")
     path = "work/feature-a"
     _write(layout, path, phase="design")
-    monkeypatch.setattr(orchestrate, "resolve_item_repo", lambda *args, **kwargs: pytest.fail("must not resolve"))
+    monkeypatch.setattr(observation, "resolve_item_repo", lambda *args, **kwargs: pytest.fail("must not resolve"))
     result = orchestrate.run_orchestrate(layout, path, repo=repo)
     assert result.warnings == ()
     # `repo=` bypasses declared-repo resolution; placement names the override by its basename (D-009).
@@ -405,7 +406,7 @@ def test_declared_repo_resolution_note_is_preserved(tmp_path: Path, monkeypatch)
     path = "work/feature-a"
     _write(layout, path)
     monkeypatch.setattr(
-        orchestrate, "resolve_item_repo", lambda *args, **kwargs: ItemRepo(None, None, "sole", "repo unavailable")
+        observation, "resolve_item_repo", lambda *args, **kwargs: ItemRepo(None, None, "sole", "repo unavailable")
     )
     result = orchestrate.run_orchestrate(layout, path)
     assert "repo unavailable" in result.warnings
@@ -445,7 +446,7 @@ def test_no_declared_code_repo_reports_null_and_launches_in_the_workspace(tmp_pa
     path = "work/feature-a"
     _write(layout, path, phase="design")
     monkeypatch.setattr(
-        orchestrate, "resolve_item_repo", lambda *args, **kwargs: ItemRepo(None, None, "sole", "repo unavailable")
+        observation, "resolve_item_repo", lambda *args, **kwargs: ItemRepo(None, None, "sole", "repo unavailable")
     )
     result = orchestrate.run_orchestrate(layout, path)
     assert result.code_repo is None
@@ -1356,9 +1357,9 @@ def test_dirty_foreign_checkout_does_not_withhold_clean_repository_dispatch(tmp_
     observed = {}
     real_plan = orchestrate.plan
 
-    def capture(*args, **kwargs):
-        observed.update(kwargs["repo_contexts"])
-        return real_plan(*args, **kwargs)
+    def capture(seen):
+        observed.update(seen.repositories.contexts)
+        return real_plan(seen)
 
     monkeypatch.setattr(orchestrate, "plan", capture)
     result = orchestrate.run_orchestrate(layout, "work/epic-a")
@@ -1398,12 +1399,12 @@ def test_linked_declared_checkouts_keep_separate_eligibility(tmp_path: Path, mon
     child = "work/epic-a/children/feature-a"
     _tag(layout, child, "ui")
     (linked / "dirty.txt").write_text("local\n", encoding="utf-8")
-    captured = {}
+    captured = []
     real_plan = orchestrate.plan
 
-    def capture(*args, **kwargs):
-        captured.update(kwargs)
-        return real_plan(*args, **kwargs)
+    def capture(seen):
+        captured.append(seen.repositories)
+        return real_plan(seen)
 
     monkeypatch.setattr(orchestrate, "plan", capture)
     result = orchestrate.run_orchestrate(layout, "work/epic-a")
@@ -1412,10 +1413,11 @@ def test_linked_declared_checkouts_keep_separate_eligibility(tmp_path: Path, mon
     assert (placement.repo_name, placement.repo_root) == ("ui", linked.resolve())
     assert placement.parent_branch == branch_name("work/epic-a", "Epic")
     assert result.dispatch_repos[dispatch.key].path == linked.resolve()
-    selected = captured["item_repos"]
+    (repositories,) = captured
+    selected = repositories.item_repos
     assert selected["work/epic-a"].path == code.resolve()
     assert selected[child].path == linked.resolve()
-    (context,) = captured["repo_contexts"].values()
+    (context,) = repositories.contexts.values()
     assert context.checkout_usable_by_path[str(code.resolve())] is True
     assert context.checkout_usable_by_path[str(linked.resolve())] is False
 
@@ -1427,7 +1429,7 @@ def test_non_git_declared_repository_still_states_its_computed_placement(tmp_pat
     _write(layout, path, phase="design")
     code = tmp_path / "plain-directory"
     code.mkdir()
-    monkeypatch.setattr(orchestrate, "resolve_item_repo", lambda *args, **kwargs: ItemRepo("code", code, "sole"))
+    monkeypatch.setattr(observation, "resolve_item_repo", lambda *args, **kwargs: ItemRepo("code", code, "sole"))
     result = orchestrate.run_orchestrate(layout, path)
     assert result.blocked == ()
     [dispatch] = result.dispatches

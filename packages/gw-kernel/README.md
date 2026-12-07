@@ -380,12 +380,15 @@ writes; `workspace.dispatch_projection` owns cache freshness and publication.
 See [Dispatch rules](docs/dispatch-rules.md) for YAML examples, matching and
 reset semantics, launch accounting, and exact manual cutover instructions.
 
-`orchestrate.commands.plan()` is IO-free: it receives items, repository
-observations and finish plans and returns one ordered frontier. The shell
-`run_orchestrate()` resolves each item's repository and observes Git through
-`workspace.provenance.probe_git`. `stage_advance.py`, `placement.py` and
-`finish_receipt.py` own their separate mutations; shared repository and finish
-readers live in `workspace/` so the work and orchestration verticals agree.
+`gw_orchestrate.observation.observe()` gathers one `Observation`: items,
+settings, repository and Git evidence, finish plans, decision ledgers and the
+other readings a run needs. `gw_orchestrate.commands.plan()` is pure: it takes
+that `Observation` whole and returns one ordered frontier. The shell
+`run_orchestrate()` calls one, then the other. `stage_advance.py`,
+`gw_pipeline.place` and `finish_receipt.py` own their separate mutations;
+shared repository and finish readers live in `workspace.repos`,
+`gw_pipeline.repo_context` and `gw_pipeline.finish` so the work and
+orchestration slices agree.
 
 **A reservation describes an emitted dispatch, not a candidate.** `plan()`
 walks the sorted candidates once and checks each against every gate in order —

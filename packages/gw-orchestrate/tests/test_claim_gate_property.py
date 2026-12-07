@@ -7,6 +7,7 @@ import random
 from pathlib import Path
 
 import pytest
+from _observation_helpers import observation
 from gw_kernel.workspace.repos import ItemRepo
 from gw_orchestrate import commands as orchestrate
 from gw_orchestrate.claims import CODE_WRITE_PHASES, Claim, claims_for, conflicts
@@ -95,17 +96,15 @@ def _claims(item: WorkItem, repo: str, phase: str | None = None) -> tuple[Claim,
 def _plan(seed: int):
     items, repos, contexts, live, live_paths, repo_of = _scenario(seed)
     result = orchestrate.plan(
-        items,
-        ROOT,
-        dispatch_rules=(),
-        max_parallel=len(items) + len(live),
-        max_attend=len(items) + len(live),
-        live=live,
-        workspace="/ws",
-        default_base="main",
-        worktrees_dir="/wt",
-        item_repos=repos,
-        repo_contexts=contexts,
+        observation(
+            items,
+            ROOT,
+            max_parallel=len(items) + len(live),
+            max_attend=len(items) + len(live),
+            live=live,
+            item_repos=repos,
+            repo_contexts=contexts,
+        )
     )
     return items, result, live_paths, repo_of
 
@@ -190,17 +189,16 @@ def test_claim_gate_property(seed: int) -> None:
 def test_finish_target_property(seed: int) -> None:
     items, contexts, repos, finish_plans, live = _finish_scenario(seed)
     result = orchestrate.plan(
-        items,
-        ROOT,
-        dispatch_rules=RELAY,
-        max_parallel=5,
-        workspace="/ws",
-        default_base="main",
-        worktrees_dir="/wt",
-        live=live,
-        item_repos=repos,
-        repo_contexts=contexts,
-        finish_plans=finish_plans,
+        observation(
+            items,
+            ROOT,
+            dispatch_rules=RELAY,
+            max_parallel=5,
+            live=live,
+            item_repos=repos,
+            repo_contexts=contexts,
+            finish_plans=finish_plans,
+        )
     )
     by_session, _ = orchestrate.session_index(items)
     live_paths = {by_session[key].path for key in live}
@@ -252,17 +250,16 @@ def test_claim_gate_property_is_not_vacuous() -> None:
         overlap += any(b.kind == "affects-overlap" for b in result.blocked)
         items, contexts, repos, finish_plans, live = _finish_scenario(seed)
         finish_result = orchestrate.plan(
-            items,
-            ROOT,
-            dispatch_rules=RELAY,
-            max_parallel=5,
-            workspace="/ws",
-            default_base="main",
-            worktrees_dir="/wt",
-            live=live,
-            item_repos=repos,
-            repo_contexts=contexts,
-            finish_plans=finish_plans,
+            observation(
+                items,
+                ROOT,
+                dispatch_rules=RELAY,
+                max_parallel=5,
+                live=live,
+                item_repos=repos,
+                repo_contexts=contexts,
+                finish_plans=finish_plans,
+            )
         )
         finish_multi += len(finish_result.dispatches) >= 2
         target_overlap += any(b.kind == "worktree-pending" for b in finish_result.blocked)

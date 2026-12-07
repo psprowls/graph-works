@@ -62,6 +62,31 @@ class HoldReport:
     decision: _decisions.Decision
 
 
+@dataclass(frozen=True, slots=True)
+class OwnerLedger:
+    """One decision owner's ledger as read; an absent file reads as empty."""
+
+    owner: str
+    path: Path
+    entries: tuple[_decisions.Decision, ...]
+    warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LedgerReading:
+    """Every decision ledger of a set of items, each read once."""
+
+    #: Item path to owner path, for every item that has an owner.
+    owner_of: Mapping[str, str]
+    #: Owner path to its ledger.
+    ledgers: Mapping[str, OwnerLedger]
+
+    def for_path(self, path: str) -> OwnerLedger | None:
+        """The ledger of *path*'s decision owner; `None` for a path not read."""
+        owner = self.owner_of.get(path)
+        return None if owner is None else self.ledgers[owner]
+
+
 def _digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
@@ -208,39 +233,54 @@ def hold_for(items: Sequence[WorkItem], bundle_root: Path, path: str) -> HoldFac
     return _decisions.hold_fact(held[0], path) if held else None
 
 
-def holds_by_path(items: Sequence[WorkItem], bundle_root: Path) -> dict[str, HoldFact]:
-    """Every held item's lowest open hold. One ledger read per distinct owner."""
-    entries_by_owner: dict[str, tuple[_decisions.Decision, ...]] = {}
-    found: dict[str, HoldFact] = {}
+def read_ledgers(items: Sequence[WorkItem], bundle_root: Path) -> LedgerReading:
+    """Read the ledger of every item's decision owner, once per distinct owner."""
+    owner_of: dict[str, str] = {}
+    ledgers: dict[str, OwnerLedger] = {}
     for item in items:
         owner = decision_owner(items, item.path)
         if owner is None:  # pragma: no cover -- `item` came out of `items`
             continue
-        if owner not in entries_by_owner:
-            ledger = _decisions.ledger_ref(owner).path(bundle_root)
-            entries_by_owner[owner] = tuple(_decisions.load(ledger).entries)
-        held = _decisions.holds_for(entries_by_owner[owner], item.path)
+        owner_of[item.path] = owner
+        if owner not in ledgers:
+            path = _decisions.ledger_ref(owner).path(bundle_root)
+            parsed = _decisions.load(path)
+            ledgers[owner] = OwnerLedger(owner, path, tuple(parsed.entries), tuple(parsed.warnings))
+    return LedgerReading(MappingProxyType(owner_of), MappingProxyType(ledgers))
+
+
+def holds_by_path_in(reading: LedgerReading) -> dict[str, HoldFact]:
+    """Every held item's lowest open hold."""
+    found: dict[str, HoldFact] = {}
+    for path, owner in reading.owner_of.items():
+        held = _decisions.holds_for(reading.ledgers[owner].entries, path)
         if held:
-            found[item.path] = _decisions.hold_fact(held[0], item.path)
+            found[path] = _decisions.hold_fact(held[0], path)
     return found
 
 
-def open_holds(items: Sequence[WorkItem], bundle_root: Path, paths: Collection[str]) -> tuple[HoldReport, ...]:
-    """Every open hold, sorted by path and decision number; read each owner once."""
-    entries_by_owner: dict[str, tuple[_decisions.Decision, ...]] = {}
+def open_holds_in(reading: LedgerReading, paths: Collection[str]) -> tuple[HoldReport, ...]:
+    """Every open hold on *paths*, sorted by path and decision number."""
     reports: list[HoldReport] = []
     for path in sorted(set(paths)):
-        owner = decision_owner(items, path)
-        if owner is None:
+        ledger = reading.for_path(path)
+        if ledger is None:
             continue
-        ledger = _decisions.ledger_ref(owner).path(bundle_root)
-        if owner not in entries_by_owner:
-            entries_by_owner[owner] = tuple(_decisions.load(ledger).entries)
         reports.extend(
-            HoldReport(path, owner, str(ledger), decision)
-            for decision in _decisions.holds_for(entries_by_owner[owner], path)
+            HoldReport(path, ledger.owner, str(ledger.path), decision)
+            for decision in _decisions.holds_for(ledger.entries, path)
         )
     return tuple(reports)
+
+
+def holds_by_path(items: Sequence[WorkItem], bundle_root: Path) -> dict[str, HoldFact]:
+    """`holds_by_path_in` over a fresh reading of *items*' ledgers."""
+    return holds_by_path_in(read_ledgers(items, bundle_root))
+
+
+def open_holds(items: Sequence[WorkItem], bundle_root: Path, paths: Collection[str]) -> tuple[HoldReport, ...]:
+    """`open_holds_in` over a fresh reading of *items*' ledgers."""
+    return open_holds_in(read_ledgers(items, bundle_root), paths)
 
 
 __all__ = [
@@ -248,14 +288,19 @@ __all__ = [
     "DecisionContext",
     "DecisionOwner",
     "HoldReport",
+    "LedgerReading",
+    "OwnerLedger",
     "decision_context",
     "decision_lock_path",
     "decision_mutation",
     "hold_for",
     "hold_in",
     "holds_by_path",
+    "holds_by_path_in",
     "locked_decision_owner",
     "open_holds",
+    "open_holds_in",
     "planned_write",
+    "read_ledgers",
     "write_plan",
 ]

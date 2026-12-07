@@ -3,6 +3,7 @@ from dataclasses import replace
 
 import pytest
 from gw_kernel.workspace.layout import layout_for
+from gw_kernel.workspace.repos import ItemRepo
 from gw_pipeline import finish as finish_module
 from gw_pipeline.finish import resolve_finish_targets
 from gw_pipeline.placement import branch_name
@@ -90,13 +91,13 @@ def setup(tmp_path, monkeypatch, *, nested=False, base_checkout=True, ui_child=T
 
 
 def _next_and_orchestrate(tmp_path, monkeypatch):
-    from gw_orchestrate import commands
+    from gw_orchestrate import commands, observation
     from gw_pipeline import finish
     from gw_work.commands import run_next
 
     layout, _items, path = setup(tmp_path, monkeypatch)
-    monkeypatch.setattr(commands, "observe_repository", finish.observe_repository)
-    monkeypatch.setattr(commands, "repository_identity", lambda p: str(p))
+    monkeypatch.setattr(observation, "observe_repository", finish.observe_repository)
+    monkeypatch.setattr(observation, "repository_identity", lambda p: str(p))
     # Relay dispatch requires an explicit tail, as in initialized workspaces.
     (layout.root / "workflow.yaml").write_text(
         "pipeline:\n  rules:\n    - match: {stage: finish}\n"
@@ -125,6 +126,7 @@ def test_next_and_orchestrate_payloads_have_identical_finish_targets(tmp_path, m
 
 @pytest.mark.parametrize("refuse_first", [True, False])
 def test_finish_reservations_follow_acceptance(tmp_path, monkeypatch, refuse_first):
+    from _observation_helpers import observation
     from gw_kernel.workspace.dispatch_config import load_dispatch_config
     from gw_orchestrate.commands import plan
     from gw_pipeline.finish import FinishPlan
@@ -141,17 +143,18 @@ def test_finish_reservations_follow_acceptance(tmp_path, monkeypatch, refuse_fir
     # The first candidate refuses; the second must receive the single global slot.
     rules = load_dispatch_config(layout).rules
     result = plan(
-        (root, *children),
-        root_path,
-        dispatch_rules=rules,
-        max_parallel=1 if refuse_first else 2,
-        workspace=str(layout.root),
-        default_base="main",
-        worktrees_dir=str(layout.worktrees_dir),
-        finish_plans={
-            paths[0]: FinishPlan((), ("unverified target",)) if refuse_first else FinishPlan(targets, ()),
-            paths[1]: FinishPlan(targets, ()),
-        },
+        observation(
+            (root, *children),
+            root_path,
+            dispatch_rules=rules,
+            max_parallel=1 if refuse_first else 2,
+            workspace=str(layout.root),
+            worktrees_dir=str(layout.worktrees_dir),
+            finish_plans={
+                paths[0]: FinishPlan((), ("unverified target",)) if refuse_first else FinishPlan(targets, ()),
+                paths[1]: FinishPlan(targets, ()),
+            },
+        )
     )
     assert [d.slug for d in result.dispatches] == [paths[1] if refuse_first else paths[0]]
     assert result.blocked[0].path == (paths[0] if refuse_first else paths[1])
@@ -161,7 +164,7 @@ def test_finish_reservations_follow_acceptance(tmp_path, monkeypatch, refuse_fir
 
 @pytest.mark.parametrize("leaf_type", ["Feature", "Bug"])
 def test_unstamped_leaf_finishes_verified_declared_checkout(tmp_path, monkeypatch, leaf_type):
-    from gw_orchestrate import commands
+    from gw_orchestrate import commands, observation
     from gw_pipeline import finish
     from gw_work.commands import run_next
 
@@ -182,8 +185,8 @@ def test_unstamped_leaf_finishes_verified_declared_checkout(tmp_path, monkeypatc
         )
 
     monkeypatch.setattr(finish, "observe_repository", observe)
-    monkeypatch.setattr(commands, "observe_repository", observe)
-    monkeypatch.setattr(commands, "repository_identity", lambda p: str(p))
+    monkeypatch.setattr(observation, "observe_repository", observe)
+    monkeypatch.setattr(observation, "repository_identity", lambda p: str(p))
     attended = run_next(layout, path)
     assert len(attended.finish_targets) == 1
     target = attended.finish_targets[0]
@@ -200,7 +203,7 @@ def test_unstamped_leaf_finishes_verified_declared_checkout(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("leaf_type", ["Feature", "Bug"])
 def test_unstamped_descendant_finishes_from_enclosing_anchor(tmp_path, monkeypatch, leaf_type):
-    from gw_orchestrate import commands
+    from gw_orchestrate import commands, observation
     from gw_work.commands import run_next
 
     layout, _items, path = setup(tmp_path, monkeypatch, nested=True, ui_child=False)
@@ -209,8 +212,8 @@ def test_unstamped_descendant_finishes_from_enclosing_anchor(tmp_path, monkeypat
         f"---\ntype: {leaf_type}\nrepo: core\nphase: finish\nwork_status: in-progress\naffects: [packages]\n---\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(commands, "observe_repository", finish_module.observe_repository)
-    monkeypatch.setattr(commands, "repository_identity", lambda p: str(p))
+    monkeypatch.setattr(observation, "observe_repository", finish_module.observe_repository)
+    monkeypatch.setattr(observation, "repository_identity", lambda p: str(p))
     attended = run_next(layout, path)
     assert attended.route.blockers == ()
     [target] = attended.finish_targets
@@ -229,6 +232,7 @@ def test_unstamped_descendant_finishes_from_enclosing_anchor(tmp_path, monkeypat
 # reserves only worktrees placement computes, so only the shared-`affects` overlap holds the ready item back.
 @pytest.mark.parametrize("same_worktree", [False])
 def test_live_foreign_source_stays_reserved_after_anchor_revalidation_fails(tmp_path, monkeypatch, same_worktree):
+    from _observation_helpers import observation
     from gw_kernel.workspace.dispatch_config import load_dispatch_config
     from gw_orchestrate.commands import plan, session_name
     from gw_pipeline.finish import FinishPlan
@@ -255,17 +259,23 @@ def test_live_foreign_source_stays_reserved_after_anchor_revalidation_fails(tmp_
     context = finish.observe_repository(Path("/ui"))
     if not same_worktree:
         targets = (replace(targets[0], worktree="/ui/other"),)
+    code = ItemRepo("code", Path("/repo"), "frontmatter")
+    code_context = RepositoryContext(
+        "git-code", "/repo", "main", True, {}, {}, True, checkout_usable_by_path={"/repo": True}
+    )
     result = plan(
-        (root, live_item, ready_item),
-        root_path,
-        dispatch_rules=load_dispatch_config(layout).rules,
-        max_parallel=2,
-        workspace=str(layout.root),
-        default_base="main",
-        worktrees_dir=str(layout.worktrees_dir),
-        live=(session_name(live_path, "Feature", "finish"),),
-        repo_contexts={"ui": context},
-        finish_plans={live_path: FinishPlan((), ("enclosing anchor dirty",)), ready_path: FinishPlan(targets, ())},
+        observation(
+            (root, live_item, ready_item),
+            root_path,
+            dispatch_rules=load_dispatch_config(layout).rules,
+            max_parallel=2,
+            workspace=str(layout.root),
+            worktrees_dir=str(layout.worktrees_dir),
+            live=(session_name(live_path, "Feature", "finish"),),
+            item_repos=dict.fromkeys((root_path, live_path, ready_path), code),
+            repo_contexts={"git-code": code_context, "ui": context},
+            finish_plans={live_path: FinishPlan((), ("enclosing anchor dirty",)), ready_path: FinishPlan(targets, ())},
+        )
     )
     assert not result.dispatches
     expected_kind = "worktree-pending" if same_worktree else "affects-overlap"

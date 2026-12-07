@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 import pytest
-from gw_orchestrate import commands
+from gw_orchestrate import commands, observation
 from gw_pipeline import finish
 from gw_pipeline.placement_resolve import item_placement
 from gw_pipeline.repo_context import RepositoryContext
@@ -63,9 +63,9 @@ def _setup(tmp_path, monkeypatch, *, nested=False, foreign=False):
     def observe(repo, **kwargs):
         return contexts[str(repo)]
 
-    monkeypatch.setattr(commands, "observe_repository", observe)
+    monkeypatch.setattr(observation, "observe_repository", observe)
     monkeypatch.setattr(finish, "observe_repository", observe)
-    monkeypatch.setattr(commands, "repository_identity", lambda p: str(p))
+    monkeypatch.setattr(observation, "repository_identity", lambda p: str(p))
     return layout, a, b, contexts
 
 

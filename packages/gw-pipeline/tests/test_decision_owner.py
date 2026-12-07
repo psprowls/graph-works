@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from work_tracker_okf.items import IGNORE, load_items
 TODAY = date(2026, 9, 13)
 EPIC = "work/epic-a"
 CHILD = f"{EPIC}/children/bug-a"
+SIBLING = f"{EPIC}/children/bug-b"
 LONE = "work/bug-lone"
 
 
@@ -116,3 +118,59 @@ def test_unknown_paths_are_caller_errors(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
     with pytest.raises(ValueError, match="unknown work item"):
         owners.decision_context(layout, "work/nope")
+
+
+def test_read_ledgers_reads_each_owner_once(tmp_path: Path, monkeypatch) -> None:
+    layout = _layout(tmp_path)
+    _page(layout, EPIC, "Epic")
+    _page(layout, CHILD, "Bug")
+    _page(layout, SIBLING, "Bug")
+    _page(layout, LONE, "Bug")
+    _ledger(layout, EPIC, f"## D-001 — a\nstatus: bogus\naffects: [{CHILD}]\n")
+    bundle = load_bundle(layout.bundle_dir, ignore=IGNORE)
+    items = load_items(bundle)
+    reads: list[Path] = []
+    load = owners._decisions.load
+
+    def counting(ledger: Path):
+        reads.append(ledger)
+        return load(ledger)
+
+    monkeypatch.setattr(owners._decisions, "load", counting)
+    reading = owners.read_ledgers(items, bundle.root)
+
+    assert set(Counter(reads).values()) == {1}
+    assert set(reads) == {ledger.path for ledger in reading.ledgers.values()}
+    assert dict(reading.owner_of) == {EPIC: EPIC, CHILD: EPIC, SIBLING: EPIC, LONE: LONE}
+    epic = reading.for_path(SIBLING)
+    assert epic is not None and epic.owner == EPIC
+    assert epic.path == bundle.root / f"{EPIC}/references/00-decisions.md"
+    assert [decision.id for decision in epic.entries] == ["D-001"]
+    assert epic.warnings
+    lone = reading.for_path(LONE)
+    assert lone is not None and (lone.entries, lone.warnings) == ((), ())
+    assert reading.for_path("work/unknown") is None
+
+
+def test_pure_holds_match_the_bundle_root_forms(tmp_path: Path) -> None:
+    layout = _layout(tmp_path)
+    _page(layout, EPIC, "Epic")
+    _page(layout, CHILD, "Bug")
+    _page(layout, SIBLING, "Bug")
+    _ledger(
+        layout,
+        EPIC,
+        f"## D-001 — a\nstatus: open\naffects: [{CHILD}]\n\n## D-002 — b\nstatus: answered\naffects: [{SIBLING}]\n",
+    )
+    bundle = load_bundle(layout.bundle_dir, ignore=IGNORE)
+    items = load_items(bundle)
+    reading = owners.read_ledgers(items, bundle.root)
+    paths = [SIBLING, CHILD, CHILD, "work/unknown"]
+
+    by_path = owners.holds_by_path_in(reading)
+    assert by_path == owners.holds_by_path(items, bundle.root)
+    assert set(by_path) == {CHILD}
+    reports = owners.open_holds_in(reading, paths)
+    assert reports == owners.open_holds(items, bundle.root, paths)
+    assert [(report.path, report.owner_path, report.decision.id) for report in reports] == [(CHILD, EPIC, "D-001")]
+    assert reports[0].ledger_path == str(bundle.root / f"{EPIC}/references/00-decisions.md")

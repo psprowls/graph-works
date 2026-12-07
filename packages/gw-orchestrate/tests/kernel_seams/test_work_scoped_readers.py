@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime
 import pytest
 from gw_kernel import apply_init, plan_init
 from gw_kernel.workspace import bundle as bundle_mod
-from gw_orchestrate import asks, gate, integrate
+from gw_orchestrate import asks, gate, integrate, observation
 from gw_orchestrate import commands as orchestrate
 from gw_pipeline.placement_resolve import item_placement
 from okf_io import load_bundle
@@ -140,7 +140,7 @@ def _phase(layout, phase, *, stamped=False):
 
 
 def test_orchestrate_plan_matches_legacy(layout, monkeypatch):
-    _equivalent(layout, monkeypatch, orchestrate, lambda lay: orchestrate.run_orchestrate(lay, ITEM))
+    _equivalent(layout, monkeypatch, observation, lambda lay: orchestrate.run_orchestrate(lay, ITEM))
 
 
 def test_gate_resolution_matches_legacy(layout, monkeypatch):

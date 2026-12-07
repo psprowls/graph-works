@@ -72,6 +72,7 @@ grep -F 'superseded Task' "$AUTO_DRIVE" >/dev/null || fail "reroutes appear sepa
 if grep -F 'dispatch-checks.md' "$AUTO_DRIVE" >/dev/null; then fail "the legacy dispatch-checks recipe is gone"; fi
 grep -F 'gw work dispatch <key> --plan <plan> --run <run> --retry-of <dispatch_id> --json' "$AUTO_DRIVE" >/dev/null || fail "retry and park-resume relaunch through the dispatch verb"
 grep -F '**The hold recipe for `placement-refused`.**' "$AUTO_DRIVE" >/dev/null || fail "a placement refusal holds the item"
+grep -F 'gw work decision add <item-path> --status open --affects <item-path> --question' "$AUTO_DRIVE" >/dev/null || fail "the placement-refused hold names the item it holds"
 section_three=$(sed -n '/^## 3\. Dispatch mechanics$/,/^## 4\. Delivery processing$/p' "$AUTO_DRIVE")
 grep -F 'gw work dispatch <key>' <<<"$section_three" >/dev/null || fail "section three uses dispatch verb"
 grep -F '### Manual ordered probe (timeout or inconclusive)' <<<"$section_three" >/dev/null || fail "timeout and inconclusive use an executable probe"

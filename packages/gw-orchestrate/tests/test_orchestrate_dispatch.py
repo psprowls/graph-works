@@ -981,12 +981,65 @@ def test_worker_show_supplies_a_missing_worktree_id(env):
     assert record(env).attempts[-1].placement["worktree_id"] == "wt1"
 
 
-@pytest.mark.parametrize("state", ["succeeded", "failed", "stopped"])
+@pytest.mark.parametrize("state", ["succeeded", "failed", "stopped", "abandoned"])
 def test_settled_workers_do_not_claim_worktree(env, state):
     env[2].workers = [
         {"dispatch_id": "old", "task_id": "old", "worktree_id": "wt1", "state": state, "dispatch_status": "settled"}
     ]
     assert run(env).ok
+
+
+def test_stop_unknown_worker_still_claims_worktree(env):
+    env[2].workers = [
+        {
+            "dispatch_id": "old",
+            "task_id": "old",
+            "worktree_id": "wt1",
+            "state": "stop_unknown",
+            "dispatch_status": "dispatched",
+        }
+    ]
+    failure(run(env), "settle", "placement-mismatch", "task_1", "ctx_1")
+
+
+ABANDONED_NOTE = "abandoned dispatch {} (terminal {}) may still be running in this worktree"
+
+
+def test_abandoned_workers_are_named_in_placement_notes(env):
+    abandoned = {"state": "abandoned", "dispatch_status": "failed"}
+    env[2].workers = [
+        {"dispatch_id": "ctx_old", "task_id": "old", "worktree_id": "wt1", "terminal": "term_old", **abandoned},
+        # Same Task as the new dispatch, as a --retry-of relaunch would leave; no terminal handle.
+        {"dispatch_id": "ctx_bare", "task_id": "task_1", "worktree_id": "wt1", **abandoned},
+        {"dispatch_id": "ctx_far", "task_id": "far", "worktree_id": "wt_other", "terminal": "term_far", **abandoned},
+    ]
+    result = run(env)
+    assert result.ok, result.failure
+    expected = (ABANDONED_NOTE.format("ctx_old", "term_old"), ABANDONED_NOTE.format("ctx_bare", "unknown"))
+    assert tuple(note for note in result.placement.notes if note.startswith("abandoned dispatch")) == expected
+    assert result.placement.notes[-2:] == expected
+    env[2].workers = []
+    assert run(env).placement.notes == result.placement.notes  # read back from the journal, not recomputed
+
+
+def test_dispatch_abandoned_before_settle_does_not_note_itself(env, monkeypatch):
+    start = env[2].worker_start
+
+    def abandoned_at_once(*args, **kwargs):
+        receipt = start(*args, **kwargs)
+        env[2].workers[0]["state"] = "abandoned"
+        return receipt
+
+    monkeypatch.setattr(env[2], "worker_start", abandoned_at_once)
+    result = run(env)
+    assert result.ok, result.failure
+    assert not any(note.startswith("abandoned dispatch") for note in result.placement.notes)
+
+
+def test_clean_dispatch_has_no_abandoned_note(env):
+    result = run(env)
+    assert result.ok, result.failure
+    assert not any("abandoned dispatch" in note for note in result.placement.notes)
 
 
 @pytest.mark.parametrize("field", ["branch", "worktree", "parent_branch", "parent_worktree", "repo"])
@@ -1563,8 +1616,8 @@ def test_attempted_settle_halts_without_placing(env, monkeypatch):
 
 def test_occupied_answers_from_run_journal_and_orca(env, monkeypatch, tmp_path):
     calls = fake_realize(monkeypatch, placing.Refused("occupied", "stop"))
-    held, orca_held, free = (str(tmp_path / name) for name in ("held", "orca", "free"))
-    for path in ("work/other", "work/done", "work/far", "work/bad"):
+    held, orca_held, free, gone = (str(tmp_path / name) for name in ("held", "orca", "free", "gone"))
+    for path in ("work/other", "work/done", "work/far", "work/bad", "work/gone"):
         write_item(env[0], path)
     other = dr.DispatchRecord("gw-execute-other-9f9f", "work/other", "execute", "run_1")
     other = other.with_attempt(
@@ -1582,6 +1635,10 @@ def test_occupied_answers_from_run_journal_and_orca(env, monkeypatch, tmp_path):
         dr.Attempt(None, None, "far", {"version": 2}, {"path": free}, {"create": dr.StepState("attempted")})
     )
     dr.save_record(env[0], elsewhere)
+    unsent = dr.DispatchRecord("gw-execute-gone-5b5b", "work/gone", "execute", "run_1")
+    steps = {"create": dr.StepState("done"), "launch": dr.StepState("attempted")}
+    unsent = unsent.with_attempt(dr.Attempt("task_g", "ctx_gone", "gone", {"version": 2}, {"path": gone}, steps))
+    dr.save_record(env[0], unsent)
     env[2].worktrees[f"path:{orca_held}"] = row(orca_held, "b", id="wt_orca")
     env[2].workers = [{"dispatch_id": "ctx_orca", "task_id": "t", "state": "running", "worktree_id": "wt_orca"}]
     run(env)
@@ -1593,6 +1650,17 @@ def test_occupied_answers_from_run_journal_and_orca(env, monkeypatch, tmp_path):
     assert occupied(orca_held) is None
     env[2].fail["worker_list"] = BackendError("offline")
     assert "offline" in occupied(orca_held)
+    del env[2].fail["worker_list"]
+    assert "gw-execute-gone-5b5b" in occupied(gone)  # no worker row for its dispatch
+    env[2].workers.append({"dispatch_id": "ctx_gone", "task_id": "task_g", "state": "", "worktree_id": "wt_gone"})
+    for state in ("stop_unknown", "succeeded", "failed", "stopped"):  # not final, or a resumable journal
+        env[2].workers[-1]["state"] = state
+        assert "gw-execute-gone-5b5b" in occupied(gone), state
+    env[2].workers[-1]["state"] = "abandoned"
+    assert occupied(gone) is None
+    env[2].fail["worker_list"] = BackendError("offline")
+    assert "offline" in occupied(gone)
+    assert "gw-execute-other-9f9f" in occupied(held)  # no dispatch id: held without asking Orca
     bad = dr.record_file(env[0], "work/bad", "gw-execute-bad-6c6c")
     bad.parent.mkdir(parents=True)
     bad.write_text("garbage", encoding="utf-8", newline="\n")

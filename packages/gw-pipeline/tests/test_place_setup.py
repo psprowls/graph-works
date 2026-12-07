@@ -2,6 +2,7 @@
 
 import shlex
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -108,6 +109,36 @@ def _spy(monkeypatch):
     return calls
 
 
+def _reference(store, path="vendor/lib"):
+    return f"git submodule update --init --reference {shlex.quote(str(store))} --dissociate -- {path}"
+
+
+def _assert_dissociated(env, worktree):
+    sub_git_dir = Path(env.git("rev-parse", "--absolute-git-dir", cwd=worktree / "vendor/lib"))
+    assert not (sub_git_dir / "objects/info/alternates").exists()
+
+
+def _linked_checkout(env, tmp_path, name):
+    """A linked worktree of the code repository with its own initialized `vendor/lib` store."""
+    checkout = tmp_path / name
+    env.git("worktree", "add", "-q", "-b", name, str(checkout))
+    env.git("submodule", "update", "--init", cwd=checkout)
+    git_dir = Path(env.git("rev-parse", "--absolute-git-dir", cwd=checkout))
+    return checkout, git_dir / "modules" / "vendor/lib"
+
+
+def _advance_upstream(env, tmp_path):
+    upstream = tmp_path / "upstream-lib"
+    (upstream / "lib.txt").write_text("lib two\n")
+    env.git("-c", "user.email=u@example.test", "-c", "user.name=U", "commit", "-qam", "lib two", cwd=upstream)
+    return env.git("rev-parse", "HEAD", cwd=upstream)
+
+
+def _pin_without_fetching(env, sha):
+    env.git("update-index", "--cacheinfo", f"160000,{sha},vendor/lib")
+    env.git("commit", "-qm", "Bump submodule")
+
+
 def test_gitmodules_triggers_submodule_update_first(place_env, monkeypatch):
     (place_env.repo / ".gitmodules").write_text("")
     place_env.git("add", ".gitmodules")
@@ -126,13 +157,9 @@ def test_initialized_submodule_reuses_the_main_checkouts_module_store(place_env,
     calls = _spy(monkeypatch)
     result = place.ensure(place_env.ctx(setup=_setup("true")), chain)
     assert result.ok, result.refusal
-    reference = f"git submodule update --init --reference {shlex.quote(str(store))} -- vendor/lib"
-    assert calls == [reference, RECURSIVE, "true"]
-    worktree = chain[0].worktree
-    assert (worktree / "vendor/lib/lib.txt").read_text() == "lib\n"
-    sub_git_dir = Path(place_env.git("rev-parse", "--absolute-git-dir", cwd=worktree / "vendor/lib"))
-    alternates = (sub_git_dir / "objects/info/alternates").read_text().strip()
-    assert Path(alternates).resolve() == (store / "objects").resolve()
+    assert calls == [_reference(store), RECURSIVE, "true"]
+    assert (chain[0].worktree / "vendor/lib/lib.txt").read_text() == "lib\n"
+    _assert_dissociated(place_env, chain[0].worktree)
 
 
 def test_uninitialized_submodule_gets_no_reference_and_still_checks_out(
@@ -155,5 +182,89 @@ def test_dry_run_reports_the_reference_command_without_executing(place_env, tmp_
     result = place.ensure(place_env.ctx(dry_run=True), chain)
     assert result.ok
     detail = result.chain[0].detail or ""
-    assert f"--reference {shlex.quote(str(store))} -- vendor/lib" in detail and RECURSIVE in detail
+    assert _reference(store) in detail and RECURSIVE in detail
     assert not chain[0].worktree.exists()
+
+
+def test_linked_checkouts_store_wins_when_only_it_holds_the_pinned_commit(
+    place_env, tmp_path, file_protocol, monkeypatch
+):
+    common_store = _add_submodule(place_env, tmp_path)
+    checkout, linked_store = _linked_checkout(place_env, tmp_path, "checkout")
+    pinned = _advance_upstream(place_env, tmp_path)
+    place_env.git("fetch", "-q", "origin", cwd=checkout / "vendor/lib")
+    _pin_without_fetching(place_env, pinned)
+    chain = place_env.chain_for(place_env.file())
+    calls = _spy(monkeypatch)
+    result = place.ensure(place_env.ctx(), chain)
+    assert result.ok, result.refusal
+    assert common_store != linked_store
+    assert calls == [_reference(linked_store), RECURSIVE]
+    assert (chain[0].worktree / "vendor/lib/lib.txt").read_text() == "lib two\n"
+    _assert_dissociated(place_env, chain[0].worktree)
+
+
+def test_parent_checkouts_store_is_preferred(place_env, tmp_path, file_protocol, monkeypatch):
+    _add_submodule(place_env, tmp_path)
+    _linked_checkout(place_env, tmp_path, "aaa")
+    parent, parent_store = _linked_checkout(place_env, tmp_path, "zzz")
+    chain = place_env.chain_for(place_env.file())
+    calls = _spy(monkeypatch)
+    result = place.ensure(place_env.ctx(), (replace(chain[0], parent_worktree=parent),))
+    assert result.ok, result.refusal
+    assert calls == [_reference(parent_store), RECURSIVE]
+
+
+def test_common_store_precedes_other_linked_worktrees_when_the_parent_is_unplaced(place_env, tmp_path, file_protocol):
+    common_store = _add_submodule(place_env, tmp_path)
+    _linked_checkout(place_env, tmp_path, "aaa")
+    chain = place_env.chain_for(place_env.file())
+    unplaced = (replace(chain[0], parent_worktree=tmp_path / "not-placed-yet"),)
+    result = place.ensure(place_env.ctx(dry_run=True), unplaced)
+    assert result.ok
+    assert _reference(common_store) in (result.chain[0].detail or "")
+
+
+def test_no_store_holding_the_pin_falls_back_to_the_first_usable(place_env, tmp_path, file_protocol, monkeypatch):
+    common_store = _add_submodule(place_env, tmp_path)
+    _linked_checkout(place_env, tmp_path, "aaa")
+    _pin_without_fetching(place_env, _advance_upstream(place_env, tmp_path))
+    chain = place_env.chain_for(place_env.file())
+    calls = _spy(monkeypatch)
+    result = place.ensure(place_env.ctx(), chain)
+    assert result.ok, result.refusal
+    assert calls == [_reference(common_store), RECURSIVE]
+    assert (chain[0].worktree / "vendor/lib/lib.txt").read_text() == "lib two\n"
+    _assert_dissociated(place_env, chain[0].worktree)
+
+
+def test_the_placed_worktrees_own_store_is_never_referenced(place_env, tmp_path, file_protocol, monkeypatch):
+    common_store = _add_submodule(place_env, tmp_path)
+    chain = place_env.chain_for(place_env.file())
+    assert place.ensure(place_env.ctx(setup=_setup("exit 1")), chain).refusal.kind == "setup-failed"
+    shutil.rmtree(common_store)
+    calls = _spy(monkeypatch)
+    result = place.ensure(place_env.ctx(), chain)
+    assert result.ok, result.refusal
+    assert calls == [RECURSIVE]
+
+
+def test_a_shallow_store_is_never_referenced(place_env, tmp_path, file_protocol, monkeypatch):
+    common_store = _add_submodule(place_env, tmp_path)
+    head = place_env.git("rev-parse", "HEAD", cwd=place_env.repo / "vendor/lib")
+    (common_store / "shallow").write_text(head + "\n")
+    chain = place_env.chain_for(place_env.file())
+    calls = _spy(monkeypatch)
+    result = place.ensure(place_env.ctx(), chain)
+    assert result.ok, result.refusal
+    assert calls == [RECURSIVE]
+
+
+def test_a_path_with_no_gitlink_still_gets_the_first_usable_store(place_env, tmp_path, file_protocol):
+    common_store = _add_submodule(place_env, tmp_path)
+    place_env.git("rm", "-q", "--cached", "vendor/lib")
+    place_env.git("commit", "-qm", "Drop gitlink")
+    chain = place_env.chain_for(place_env.file())
+    result = place.ensure(place_env.ctx(dry_run=True), chain)
+    assert result.ok
+    assert _reference(common_store) in (result.chain[0].detail or "")

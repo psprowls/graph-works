@@ -209,3 +209,21 @@ def test_finish_hold_completion_evidence_includes_the_allowance(tmp_path: Path, 
     else:
         assert (layout.bundle_dir / FEATURE / "references/04-finish-checkpoint-D-001.md").is_file()
         assert "open decision D-001" in work.run_next(layout, FEATURE).route.blockers[0].message
+
+
+def test_multiline_question_naming_a_lone_finish_item_files_and_holds_it(tmp_path: Path) -> None:
+    layout = _layout(tmp_path)
+    path = "work/bug-held"
+    _page(layout, path, type="Bug", phase="finish")
+    result = work.run_decision_add(
+        layout,
+        path,
+        question="Placement refused (setup-failed):\nfirst line\nsecond line",
+        affects=(path,),
+        on=TODAY,
+        decided_by="coordinator",
+        dry_run=False,
+    )
+    assert result.application is not None and result.application.ok
+    assert result.plan.primary.question == "Placement refused (setup-failed): first line second line"
+    assert "open decision D-001" in work.run_next(layout, path).route.blockers[0].message

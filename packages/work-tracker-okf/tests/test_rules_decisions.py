@@ -640,3 +640,63 @@ def test_a_linked_ledger_resolution_is_named_in_the_resolved_detail(tmp_path: Pa
     _child_with_spec(tmp_path, f"# Spec\n\nPer D-003 in {_link(_OTHER)}; also D-009.\n")
     (message,) = _codes(tmp_path, "decisions.cite-missing")
     assert f"D-003 -> {_OTHER}/references/00-decisions.md" in message
+
+
+_THIRD = "work/epic-third-owner"
+_HINT = "; present in ledgers linked elsewhere in the spec: "
+
+
+def _rel(path: str) -> str:
+    return f"{path}/references/00-decisions.md"
+
+
+def _searched(message: str) -> list[str]:
+    """Only the searched list: the hint and `resolved citations:` also name ledgers."""
+    return message.split("searched ledgers: ", 1)[1].split(";", 1)[0].split(", ")
+
+
+def test_a_ledger_linked_on_another_line_is_hinted_not_listed_as_searched(tmp_path: Path) -> None:
+    _epic(tmp_path)
+    _ledger(tmp_path, "## D-001 — q\nstatus: answered\n")
+    _other_epic(tmp_path, _OTHER, "## D-005 — a\nstatus: answered\n\n## D-008 — b\nstatus: answered\n")
+    _child_with_spec(tmp_path, f"# Spec\n\nPer D-005 in {_link(_OTHER)}.\n\nAlso D-008 here.\n")
+    (message,) = _codes(tmp_path, "decisions.cite-missing")
+    assert _searched(message) == [_rel(_CHILD), _rel(_EPIC)]
+    assert (
+        f"{_HINT}{_rel(_OTHER)} (link the intended one on the citing line); resolved citations: D-005 -> {_rel(_OTHER)}"
+    ) in message
+
+
+def test_the_hint_names_a_ledger_linked_on_a_line_with_no_citation(tmp_path: Path) -> None:
+    _epic(tmp_path)
+    _ledger(tmp_path, "## D-001 — q\nstatus: answered\n")
+    _other_epic(tmp_path, _OTHER, "## D-008 — b\nstatus: answered\n")
+    _child_with_spec(tmp_path, f"# Spec\n\nSee {_link(_OTHER)}.\n\nAlso D-008 here.\n")
+    (message,) = _codes(tmp_path, "decisions.cite-missing")
+    assert _searched(message) == [_rel(_CHILD), _rel(_EPIC)]
+    assert f"{_HINT}{_rel(_OTHER)} (link the intended one on the citing line)" in message
+
+
+def test_an_id_in_no_ledger_gets_no_hint_and_only_the_candidates(tmp_path: Path) -> None:
+    _epic(tmp_path)
+    _ledger(tmp_path, "## D-001 — q\nstatus: answered\n")
+    _other_epic(tmp_path, _OTHER, "## D-003 — other choice\nstatus: answered\n")
+    _child_with_spec(tmp_path, f"# Spec\n\nSee {_link(_OTHER)}.\n\nAlso D-009 here.\n")
+    (message,) = _codes(tmp_path, "decisions.cite-missing")
+    assert _searched(message) == [_rel(_CHILD), _rel(_EPIC)]
+    assert _HINT not in message
+
+
+def test_each_cite_lists_the_union_of_the_ledgers_linked_where_it_occurs(tmp_path: Path) -> None:
+    _epic(tmp_path)
+    _ledger(tmp_path, "## D-001 — q\nstatus: answered\n")
+    _other_epic(tmp_path, _OTHER, "## D-003 — other choice\nstatus: answered\n")
+    _other_epic(tmp_path, _THIRD, "## D-004 — third choice\nstatus: answered\n")
+    _child_with_spec(
+        tmp_path,
+        f"# Spec\n\nPer D-009 in {_link(_THIRD)}.\n\nAgain D-009 in {_link(_OTHER)} and {_link(_THIRD)}.\n"
+        f"\nAlso D-007 in {_link(_EPIC)} and {_link(_OTHER)}.\n",
+    )
+    by_cite = {message.split("'")[1]: message for message in _codes(tmp_path, "decisions.cite-missing")}
+    assert _searched(by_cite["D-009"]) == [_rel(_CHILD), _rel(_EPIC), _rel(_THIRD), _rel(_OTHER)]
+    assert _searched(by_cite["D-007"]) == [_rel(_CHILD), _rel(_EPIC), _rel(_OTHER)]

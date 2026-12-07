@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import shlex
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -454,34 +454,90 @@ def _run_setup_command(worktree: Path, command: str) -> str | None:
     return f"`{command}` exited {done.returncode}: {tail}"
 
 
-def _submodule_commands(ctx: PlaceContext, source: Path, repo_root: Path) -> tuple[str, ...]:
+def _git_dir(ctx: PlaceContext, checkout: Path) -> Path | None:
+    git_dir = strict_git(checkout, "rev-parse", "--path-format=absolute", "--git-dir", git=ctx.git)
+    return None if isinstance(git_dir, GitFailure) else Path(git_dir.strip())
+
+
+def _candidate_stores(ctx: PlaceContext, placement: Placement, common: Path, name: str) -> tuple[Path, ...]:
+    """Module stores that could back submodule *name*, best first, never the placed worktree's own.
+
+    The parent checkout's store comes first because the new branch forks from it,
+    then the common dir's, then every other linked worktree's. The placed
+    worktree's own store may be half-written by an earlier failed setup.
+    """
+    parent = _git_dir(ctx, placement.parent_worktree) if placement.parent_worktree.is_dir() else None
+    git_dirs = [common, *sorted(common.glob("worktrees/*"))]
+    if parent is not None:
+        git_dirs.insert(0, parent)
+    own = None if ctx.dry_run else _git_dir(ctx, placement.worktree)
+    excluded = None if own is None else own.resolve()
+    stores = {
+        (git_dir / "modules" / name).resolve(): git_dir / "modules" / name
+        for git_dir in git_dirs
+        if git_dir.resolve() != excluded
+    }
+    return tuple(stores.values())
+
+
+def _usable_store(ctx: PlaceContext, repo_root: Path, store: Path) -> bool:
+    """Whether git accepts *store* as a `--reference`; it refuses a shallow one outright."""
+    if not store.is_dir() or (store / "shallow").exists():
+        return False
+    return not isinstance(
+        strict_git(repo_root, "--git-dir", str(store), "rev-parse", "--git-dir", git=ctx.git), GitFailure
+    )
+
+
+def _pinned_commit(ctx: PlaceContext, source: Path, path: str) -> str | None:
+    entry = strict_git(source, "ls-tree", "HEAD", "--", path, git=ctx.git)
+    if isinstance(entry, GitFailure):
+        return None
+    fields = entry.split()
+    return fields[2] if len(fields) > 2 and fields[0] == "160000" else None
+
+
+def _reference_store(ctx: PlaceContext, repo_root: Path, stores: Sequence[Path], pinned: str | None) -> Path | None:
+    """The first usable store holding *pinned*, else the first usable one: partial objects still help."""
+    usable = (store for store in stores if _usable_store(ctx, repo_root, store))
+    first = next(usable, None)
+    if first is None or pinned is None:
+        return first
+    for store in (first, *usable):
+        found = strict_git(repo_root, "--git-dir", str(store), "cat-file", "-e", f"{pinned}^{{commit}}", git=ctx.git)
+        if not isinstance(found, GitFailure):
+            return store
+    return first
+
+
+def _submodule_commands(ctx: PlaceContext, placement: Placement, source: Path) -> tuple[str, ...]:
     """Submodule setup for a worktree whose `.gitmodules` sits in *source*.
 
     A linked worktree keeps its own submodule git dirs, so a plain update clones
-    every submodule from its remote again. Each submodule the main checkout
-    (*repo_root*) already holds under `<common-dir>/modules/<name>` is first
-    initialized with `--reference` to that store, so only missing objects are
-    fetched; the trailing recursive update covers every other submodule and
-    nested ones. References are an optimisation: any read failure degrades to
-    the recursive update alone, and a missing store is never passed to git.
+    every submodule from its remote again. Each submodule that some module store
+    of the repository can back is first initialized with `--reference` to it, so
+    only missing objects are fetched; `--dissociate` copies the borrowed objects
+    so removing the worktree that owns the store cannot break this one. The
+    trailing recursive update covers every other submodule and nested ones.
+    References are an optimisation: any read failure degrades to the recursive
+    update alone, and a missing store is never passed to git.
     """
     entries = strict_git(source, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", git=ctx.git)
-    common = strict_git(repo_root, "rev-parse", "--path-format=absolute", "--git-common-dir", git=ctx.git)
+    common = strict_git(placement.repo_root, "rev-parse", "--path-format=absolute", "--git-common-dir", git=ctx.git)
     if isinstance(entries, GitFailure) or isinstance(common, GitFailure):
         return (SUBMODULE_SETUP,)
-    modules = Path(common.strip()) / "modules"
     references: list[str] = []
     for line in entries.splitlines():
         key, _, path = line.partition(" ")
         name = key.removeprefix("submodule.").removesuffix(".path")
-        store = modules / name
-        if not path or not store.is_dir():
+        if not path:
             continue
-        if isinstance(
-            strict_git(repo_root, "--git-dir", str(store), "rev-parse", "--git-dir", git=ctx.git), GitFailure
-        ):
-            continue
-        references.append(f"git submodule update --init --reference {shlex.quote(str(store))} -- {shlex.quote(path)}")
+        stores = _candidate_stores(ctx, placement, Path(common.strip()), name)
+        store = _reference_store(ctx, placement.repo_root, stores, _pinned_commit(ctx, source, path))
+        if store is not None:
+            references.append(
+                f"git submodule update --init --reference {shlex.quote(str(store))} --dissociate -- {shlex.quote(path)}"
+            )
     return (*references, SUBMODULE_SETUP)
 
 
@@ -489,12 +545,12 @@ def _setup_commands(ctx: PlaceContext, placement: Placement, *, source: Path) ->
     configured = ctx.setup(placement.repo_name) if ctx.setup is not None else ()
     if not (source / ".gitmodules").exists():
         return configured
-    return (*_submodule_commands(ctx, source, placement.repo_root), *configured)
+    return (*_submodule_commands(ctx, placement, source), *configured)
 
 
 def _setup_marker(ctx: PlaceContext, worktree: Path) -> Path | None:
-    git_dir = strict_git(worktree, "rev-parse", "--path-format=absolute", "--git-dir", git=ctx.git)
-    return None if isinstance(git_dir, GitFailure) else Path(git_dir.strip()) / SETUP_MARKER
+    git_dir = _git_dir(ctx, worktree)
+    return None if git_dir is None else git_dir / SETUP_MARKER
 
 
 def _prepare(
@@ -739,6 +795,98 @@ def _receipt_names_tip(layout: WorkspaceLayout, path: str, repo_name: str, tip: 
     )
 
 
+def _read(ctx: PlaceContext, cwd: Path, *args: str) -> str:
+    """Read removal evidence; unknown is never treated as safe."""
+    outcome = strict_git(cwd, *args, git=ctx.git, preserve_output=True)
+    if isinstance(outcome, GitFailure):
+        raise _GitReadFailure(outcome.detail)
+    return outcome
+
+
+def _gitlinks(ctx: PlaceContext, checkout: Path) -> tuple[str, ...]:
+    entries = _read(ctx, checkout, "ls-files", "--stage", "-z").split("\0")
+    # An unmerged path has one entry per stage.
+    return tuple(dict.fromkeys(entry.split("\t", 1)[1] for entry in entries if entry.startswith("160000 ")))
+
+
+def _module_stores(modules: Path, prefix: str) -> Iterator[tuple[str, Path]]:
+    """Every submodule git dir under *modules*; names contain slashes, and stores nest their own."""
+    if not modules.is_dir():
+        return
+    for entry in sorted(modules.iterdir()):
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        name = f"{prefix}{entry.name}"
+        # A store that lost its HEAD is still a store, so reading it fails instead of passing unseen.
+        if (entry / "HEAD").exists() or (entry / "objects").is_dir():
+            yield name, entry
+            yield from _module_stores(entry / "modules", f"{name}/")
+        else:
+            yield from _module_stores(entry, f"{name}/")
+
+
+def _check_submodules(ctx: PlaceContext, placement: Placement) -> bool | PlaceRefusal:
+    """Whether removal needs `--force` for submodules, refusing first if forcing it would lose work.
+
+    Git refuses to remove a worktree that has a `modules` git directory or a
+    populated gitlink. Forcing also skips git's own cleanliness check and deletes
+    the per-worktree submodule stores, so both are checked here.
+    """
+    worktree = placement.worktree
+    modules = Path(_read(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-dir").strip()) / "modules"
+    if not modules.is_dir() and not any((worktree / link / ".git").exists() for link in _gitlinks(ctx, worktree)):
+        return False
+
+    def lost(what: str, remedy: str) -> PlaceRefusal:
+        return PlaceRefusal(
+            "dirty-worktree",
+            f"{worktree} on {placement.branch}: {what}; {remedy} and rerun gw work place --remove",
+        )
+
+    prefix = ("--no-optional-locks",) if ctx.dry_run else ()
+    status = (*prefix, "status", "--porcelain", "--ignore-submodules=none", "--untracked-files=normal")
+    stores = list(_module_stores(modules, ""))
+    checkouts = [("", worktree)]
+    for name, checkout in checkouts:  # grows as nested submodules are found
+        for link in _gitlinks(ctx, checkout):
+            directory = checkout / link
+            nested = f"{name}/{link}" if name else link
+            dot_git = directory / ".git"
+            if dot_git.exists():
+                checkouts.append((nested, directory))
+                if dot_git.is_dir():
+                    stores += [(nested, dot_git), *_module_stores(dot_git / "modules", f"{nested}/")]
+            elif directory.is_dir() and any(directory.iterdir()):
+                # No git status reports files left in an uninitialized submodule directory.
+                return lost(f"uninitialized submodule {nested} holds files", "move them elsewhere")
+    # Deepest first: that names the file or commit itself, and is where a push has to start.
+    for name, checkout in reversed(checkouts):
+        entries = _read(ctx, checkout, *status).splitlines()
+        if entries:
+            where = f"submodule {name}" if name else "the worktree"
+            return lost(f"{where} has uncommitted changes: {', '.join(entries)}", "commit or discard them")
+    for name, store in reversed(stores):
+        count = _read(
+            ctx,
+            placement.repo_root,
+            "--git-dir",
+            str(store),
+            "rev-list",
+            "--count",
+            "--all",
+            "HEAD",
+            "--not",
+            "--remotes",
+            "--tags",
+        ).strip()
+        if count != "0":
+            return lost(
+                f"submodule {name} has {count} commit(s) on no remote branch or tag, held only in {store}",
+                "push them to the submodule's remote, or save them elsewhere and drop the local ref,",
+            )
+    return True
+
+
 def _remove_step(ctx: PlaceContext, placement: Placement, observed: RepositoryContext) -> PlaceStep | PlaceRefusal:
     state, branch = _checkout_at(placement.worktree, observed.identity, ctx.git)
     if state == "absent":
@@ -771,8 +919,13 @@ def _remove_step(ctx: PlaceContext, placement: Placement, observed: RepositoryCo
             f"{placement.worktree} on {placement.branch} has uncommitted changes: {', '.join(dirty)}; "
             "commit or stash them and rerun gw work place --remove",
         )
+    force = _check_submodules(ctx, placement)
+    if isinstance(force, PlaceRefusal):
+        return force
     if not ctx.dry_run:
-        outcome = _mutate(placement.repo_root, "worktree", "remove", str(placement.worktree), git=ctx.git)
+        # A single --force: git still refuses a locked worktree.
+        flags = ("--force",) if force else ()
+        outcome = _mutate(placement.repo_root, "worktree", "remove", *flags, str(placement.worktree), git=ctx.git)
         if isinstance(outcome, PlaceRefusal):
             return outcome
     return PlaceStep(placement, "removed", None, None)

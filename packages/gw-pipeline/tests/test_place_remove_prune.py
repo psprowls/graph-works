@@ -1060,14 +1060,114 @@ def test_remove_unreadable_submodule_refuses(with_submodule, damage):
     _refused(env, member, "git-unavailable")
 
 
-def test_remove_locked_worktree_with_submodule_is_still_refused(with_submodule):
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_remove_locked_worktree_with_submodule_is_still_refused(with_submodule, dry_run):
     env, member = with_submodule()
     env.git("worktree", "lock", str(member.worktree))
 
-    result = place.remove(env.ctx(), member)
+    result = place.remove(env.ctx(dry_run=dry_run), member)
 
-    assert result.refusal.kind == "git-unavailable" and "lock" in result.refusal.detail
+    assert result.refusal.kind == "locked-worktree", result
     assert (member.worktree / SUB / "lib.txt").is_file()
+
+
+def _locked(env, member, reason="on a stick\nsecond line"):
+    flags = () if reason is None else ("--reason", reason)
+    env.git("worktree", "lock", *flags, str(member.worktree))
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_remove_refuses_locked_worktree(place_env, dry_run):
+    env = place_env
+    chain, tip = _created(env)
+    member = chain[-1]
+    _receipt(env, member, tip)
+    _locked(env, member)
+
+    result = place.remove(env.ctx(dry_run=dry_run), member)
+
+    assert result.refusal.kind == "locked-worktree", result
+    detail = result.refusal.detail
+    assert str(member.worktree) in detail and member.branch in detail
+    assert "on a stick\nsecond line" in detail
+    assert f"git -C {member.repo_root} worktree unlock {member.worktree}" in detail
+    assert "-f -f" not in detail
+    assert result.chain[0].action == "skipped" and result.chain[0].detail == detail
+    assert member.worktree.is_dir()
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_remove_refuses_locked_worktree_without_reason(place_env, dry_run):
+    env = place_env
+    chain, tip = _created(env)
+    _receipt(env, chain[-1], tip)
+    _locked(env, chain[-1], reason=None)
+
+    result = place.remove(env.ctx(dry_run=dry_run), chain[-1])
+
+    assert result.refusal.kind == "locked-worktree", result
+    assert "no lock reason recorded" in result.refusal.detail
+    assert chain[-1].worktree.is_dir()
+
+
+def test_remove_locked_worktree_never_calls_git_remove(place_env, monkeypatch):
+    env = place_env
+    chain, tip = _created(env)
+    _receipt(env, chain[-1], tip)
+    _locked(env, chain[-1])
+    monkeypatch.setattr(place, "_mutate", lambda *args, **kwargs: pytest.fail("a locked worktree reached git"))
+
+    assert place.remove(env.ctx(), chain[-1]).refusal.kind == "locked-worktree"
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_remove_locked_and_dirty_refuses_dirty_first(place_env, dry_run):
+    env = place_env
+    chain, tip = _created(env)
+    _receipt(env, chain[-1], tip)
+    _locked(env, chain[-1])
+    (chain[-1].worktree / "untracked.txt").touch()
+
+    result = place.remove(env.ctx(dry_run=dry_run), chain[-1])
+
+    assert result.refusal.kind == "dirty-worktree", result
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_remove_unreadable_lock_is_not_treated_as_unlocked(place_env, monkeypatch, dry_run):
+    env = place_env
+    chain, tip = _created(env)
+    _receipt(env, chain[-1], tip)
+    _locked(env, chain[-1])
+    original = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        if self.name == "locked":
+            raise PermissionError(f"denied: {self}")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(place, "_mutate", lambda *args, **kwargs: pytest.fail("an unreadable lock reached git"))
+
+    result = place.remove(env.ctx(dry_run=dry_run), chain[-1])
+
+    assert result.refusal.kind == "git-unavailable" and "denied" in result.refusal.detail, result
+    assert chain[-1].worktree.is_dir()
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_prune_refuses_locked_worktree(place_env, dry_run):
+    env = place_env
+    chain, tip = _created(env)
+    candidate = _candidate(env, chain[-1], archived=True)
+    _receipt(env, candidate.placement, tip)
+    _locked(env, chain[-1])
+
+    result = place.prune(env.ctx(dry_run=dry_run), [candidate])
+
+    assert result.refusal is not None and result.refusal.kind == "locked-worktree", result
+    assert result.pruned.removed_worktrees == result.pruned.deleted_branches == ()
+    assert chain[-1].worktree.is_dir()
 
 
 @pytest.mark.parametrize("dry_run", [False, True])

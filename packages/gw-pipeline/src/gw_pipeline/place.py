@@ -52,6 +52,7 @@ RefusalKind = Literal[
     "already-started",
     "not-finished",
     "setup-failed",
+    "locked-worktree",
 ]
 
 
@@ -892,6 +893,15 @@ def _check_submodules(ctx: PlaceContext, placement: Placement) -> bool | PlaceRe
     return True
 
 
+def _lock_reason(ctx: PlaceContext, worktree: Path) -> str | None:
+    """Git's lock reason for *worktree*, `""` for a lock without one, None when unlocked."""
+    git_dir = _read(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-dir").strip()
+    try:
+        return (Path(git_dir) / "locked").read_text(encoding="utf-8", errors="replace").strip()
+    except FileNotFoundError:
+        return None
+
+
 def _remove_step(ctx: PlaceContext, placement: Placement, observed: RepositoryContext) -> PlaceStep | PlaceRefusal:
     state, branch = _checkout_at(placement.worktree, observed.identity, ctx.git)
     if state == "absent":
@@ -927,8 +937,17 @@ def _remove_step(ctx: PlaceContext, placement: Placement, observed: RepositoryCo
     force = _check_submodules(ctx, placement)
     if isinstance(force, PlaceRefusal):
         return force
+    # Last, and before the mutation a dry run skips: git alone would enforce the lock only there.
+    lock = _lock_reason(ctx, placement.worktree)
+    if lock is not None:
+        reason = f"lock reason: {lock}" if lock else "no lock reason recorded"
+        return PlaceRefusal(
+            "locked-worktree",
+            f"{placement.worktree} on {placement.branch} is locked ({reason}); run "
+            f"git -C {placement.repo_root} worktree unlock {placement.worktree} and rerun gw work place --remove",
+        )
     if not ctx.dry_run:
-        # A single --force: git still refuses a locked worktree.
+        # A single --force: git still refuses a worktree locked since the check above.
         flags = ("--force",) if force else ()
         outcome = _mutate(placement.repo_root, "worktree", "remove", *flags, str(placement.worktree), git=ctx.git)
         if isinstance(outcome, PlaceRefusal):

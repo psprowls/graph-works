@@ -164,6 +164,8 @@ omitted or `null` paths mean sweep, while an empty paths list is `400`.
 Adding a mutation = one `MutationSpec` in `mutation_specs.py` +
 `mutation_routes()` in `ROUTES` + a golden regen.
 
+A spec's `outcome` defaults to `gw_wire.outcome.classify`, which reads a closed set of payload keys; override it only for a fact the payload doesn't carry, and add the projection to the parity list in `packages/gw-wire/tests/test_outcome.py`.
+
 ## Read state
 
 `readstate.py` owns the only read state: one process-local generation, starting

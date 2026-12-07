@@ -39,7 +39,6 @@ ECHO = MutationSpec(
     params=(Param("name", "str", required=True, location="body"),),
     run=_echo,
     project=_project,
-    refused=lambda _plan, _params: None,
 )
 
 

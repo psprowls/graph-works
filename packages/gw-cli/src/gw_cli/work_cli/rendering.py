@@ -16,12 +16,14 @@ output is unaffected.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from typing import Any, Never, Protocol, cast
 
 import typer
 from gw_kernel.workspace.commits import NOTE_REASONS
 from gw_wire.errors import REASONS, error_envelope
+from gw_wire.outcome import Outcome, Verdict
 from gw_work.commands import NextResult
 
 from gw_cli import exit_codes
@@ -117,6 +119,45 @@ def fail(
 def warn(message: str) -> None:
     """One diagnostic line on stderr, in both human and JSON mode."""
     typer.echo(f"[warn] {message}", err=True)
+
+
+Message = str | Callable[[Mapping[str, Any]], str]
+"""A refusal line, or one built from the payload only once its verdict applies."""
+
+
+def check(
+    outcome: Outcome,
+    payload: Mapping[str, Any],
+    *,
+    refused: Message,
+    incomplete_apply: Message | None = None,
+    conflict: Message | None = None,
+    incomplete: Message | None = None,
+    code: int = exit_codes.GENERIC,
+    warn_failures: bool = True,
+) -> None:
+    """Return when *outcome* is ok; otherwise `fail()` with its verdict as the reason.
+
+    A caller passes a message for every verdict its projection can produce. An
+    incomplete apply warns each of its failures first, unless *warn_failures*
+    is off.
+    """
+    verdict = outcome.verdict
+    if verdict is None:
+        return
+    messages: dict[Verdict, Message | None] = {
+        "conflict": conflict,
+        "refused": refused,
+        "incomplete-apply": incomplete_apply,
+        "incomplete": incomplete,
+    }
+    message = messages[verdict]
+    if message is None:
+        raise AssertionError(f"no message for {verdict}")
+    if verdict == "incomplete-apply" and warn_failures:
+        for failure in outcome.failures:
+            warn(failure)
+    fail(message if isinstance(message, str) else message(payload), reason=verdict, code=code, payload=payload)
 
 
 def split_csv(value: str) -> list[str]:

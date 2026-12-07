@@ -16,6 +16,7 @@ import dataclasses
 import json
 import sys
 import time
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from functools import partial
 from pathlib import Path
@@ -38,6 +39,7 @@ from gw_pipeline.finish import STRATEGIES, IntegrationStrategy
 from gw_pipeline.place import PlaceMode
 from gw_wire import work as wire_work
 from gw_wire._jsonable import commit_payload
+from gw_wire.outcome import classify
 from gw_work import commands as work
 from gw_work.archive.commands import run_archive, stranded_warnings
 from gw_work.ingest_brief import run_ingest_brief
@@ -96,6 +98,16 @@ def _warn_refusals(refusals: object) -> None:
     for refusal in refusals:
         assert isinstance(refusal, dict)
         rendering.warn(f"{refusal['path']}: {refusal['kind']} — {refusal['detail']}")
+
+
+def _after_refusals(message: str) -> rendering.Message:
+    """A refusal message that names every refusal first."""
+
+    def build(payload: Mapping[str, Any]) -> str:
+        _warn_refusals(payload["refusals"])
+        return message
+
+    return build
 
 
 def _optional_date(raw: str, option: str) -> date | None:
@@ -226,21 +238,16 @@ def file(
         rendering.fail(str(exc), reason="io", cause=exc)
 
     payload = wire_work.file_payload(outcome)
-    if outcome.plan.refusal is not None:
+    checked = classify(payload)
+    if checked.verdict == "refused":
         for warning in payload["warnings"]:
             rendering.warn(warning)
-        rendering.fail(
-            f"{payload['path']}: refused ({payload['refusal']}) — {payload['detail']}",
-            reason="refused",
-            payload=payload,
-        )
-    failures = payload["failures"]
-    assert isinstance(failures, list)
-    if payload["rolled_back"] or failures:
-        for failure in failures:
-            rendering.warn(failure)
-        blocking = failures[0] if failures else f"{payload['path']}: filing apply was incomplete"
-        rendering.fail(blocking, reason="incomplete-apply", payload=payload)
+    rendering.check(
+        checked,
+        payload,
+        refused=lambda p: f"{p['path']}: refused ({p['refusal']}) — {p['detail']}",
+        incomplete_apply=lambda p: p["failures"][0] if p["failures"] else f"{p['path']}: filing apply was incomplete",
+    )
     for warning in payload["warnings"]:
         rendering.warn(warning)
 
@@ -486,16 +493,12 @@ def advance(
         rendering.fail(str(exc), reason="io", cause=exc)
 
     payload = wire_work.advance_payload(result, path)
-    if payload["refusal"] is not None:
-        rendering.fail(
-            f"{path}: refused ({payload['refusal']['reason']}) — {payload['refusal']['detail']}",
-            reason="refused",
-            payload=payload,
-        )
-    if payload["applied"] and (payload["rolled_back"] or payload["failures"]):
-        for failure in payload["failures"]:
-            rendering.warn(failure)
-        rendering.fail(f"{path}: apply was incomplete", reason="incomplete-apply", payload=payload)
+    rendering.check(
+        classify(payload),
+        payload,
+        refused=lambda p: f"{path}: refused ({p['refusal']['reason']}) — {p['refusal']['detail']}",
+        incomplete_apply=f"{path}: apply was incomplete",
+    )
     for warning in payload["warnings"]:
         rendering.warn(warning)
 
@@ -550,14 +553,12 @@ def place(
     payload = wire_work.place_payload(result)
     for warning in payload["warnings"]:
         rendering.warn(warning)
-    if payload["refusal"] is not None:
-        rendering.fail(
-            f"{path}: refused ({payload['refusal']['kind']}) — {payload['refusal']['detail']}",
-            reason="refused",
-            payload=payload,
-        )
-    if result.application is not None and not result.application.ok:
-        rendering.fail(f"{path}: apply was incomplete", reason="incomplete-apply", payload=payload)
+    rendering.check(
+        classify(payload, incomplete_apply=result.application is not None and not result.application.ok),
+        payload,
+        refused=lambda p: f"{path}: refused ({p['refusal']['kind']}) — {p['refusal']['detail']}",
+        incomplete_apply=f"{path}: apply was incomplete",
+    )
     if json_output:
         rendering.emit(payload)
         return
@@ -598,13 +599,12 @@ def migrate_placement(
     except OSError as exc:
         rendering.fail(str(exc), reason="io", cause=exc)
     payload = wire_work.migrate_placement_payload(plan, result)
-    if payload["refusal"] is not None:
-        detail = result.failed_step if result is not None and result.failed_step else None
-        rendering.fail(
-            f"migrate-placement refused ({payload['refusal']})" + (f": {detail}" if detail else ""),
-            reason="refused",
-            payload=payload,
-        )
+    detail = result.failed_step if result is not None and result.failed_step else None
+    rendering.check(
+        classify(payload),
+        payload,
+        refused=f"migrate-placement refused ({payload['refusal']})" + (f": {detail}" if detail else ""),
+    )
     if json_output:
         rendering.emit(payload)
         return
@@ -635,12 +635,11 @@ def touch_active_work(
         rendering.fail(str(exc), reason="io", cause=exc)
 
     payload = wire_work.touch_active_work_payload(result)
-    if payload["refusal"] is not None:
-        rendering.fail(
-            f"{path}: refused ({payload['refusal']['reason']}) — {payload['refusal']['detail']}",
-            reason="refused",
-            payload=payload,
-        )
+    rendering.check(
+        classify(payload),
+        payload,
+        refused=lambda p: f"{path}: refused ({p['refusal']['reason']}) — {p['refusal']['detail']}",
+    )
     if payload["pointer_path"] is None:
         rendering.warn(f"{path}: active-work pointer was not written (cache directory unwritable)")
         if json_output:
@@ -867,13 +866,12 @@ def regen_index(
     payload = wire_work.regen_index_payload(update)
     for warning in payload["warnings"]:
         rendering.warn(warning)
-    if payload["refusals"]:
-        _warn_refusals(payload["refusals"])
-        rendering.fail("index reconciliation refused; nothing was applied", reason="refused", payload=payload)
-    if payload["applied"] and (payload["rolled_back"] or payload["failures"]):
-        for failure in payload["failures"]:
-            rendering.warn(failure)
-        rendering.fail("index reconciliation apply was incomplete", reason="incomplete-apply", payload=payload)
+    rendering.check(
+        classify(payload),
+        payload,
+        refused=_after_refusals("index reconciliation refused; nothing was applied"),
+        incomplete_apply="index reconciliation apply was incomplete",
+    )
     if json_output:
         rendering.emit(payload)
     elif payload["indexes"]:
@@ -924,21 +922,15 @@ def archive(
     # number needs to know which lane stranded what.
     for warning in stranded_warnings(run):
         rendering.warn(warning)
-    if payload["conflict"]:
-        rendering.fail(
-            f"cross-lane conflict on {', '.join(payload['conflict'])}; nothing was applied",
-            reason="conflict",
-            payload=payload,
-        )
-    if payload["refusals"]:
-        _warn_refusals(payload["refusals"])
-        rendering.fail("archive refused; nothing was applied", reason="refused", payload=payload)
-    if payload["applied"] and (payload["rolled_back"] or payload["failures"]):
-        for failure in payload["failures"]:
-            rendering.warn(failure)
-        rendering.fail("archive apply was incomplete", reason="incomplete-apply", payload=payload)
-    if not run.ok or (targeted and any(path not in payload["path_mapping"] for path in targeted)):
-        rendering.fail("archive did not complete for every requested path", reason="incomplete", payload=payload)
+    rendering.check(
+        # Relies on the default `wiki_slugs=()`: `ok` is not read, so a wiki-lane refusal would classify as success.
+        classify(payload, targets=targeted),
+        payload,
+        conflict=lambda p: f"cross-lane conflict on {', '.join(p['conflict'])}; nothing was applied",
+        refused=_after_refusals("archive refused; nothing was applied"),
+        incomplete_apply="archive apply was incomplete",
+        incomplete="archive did not complete for every requested path",
+    )
 
     if json_output:
         rendering.emit(payload)
@@ -963,17 +955,12 @@ def _finish_path_mutation(payload: dict[str, object], *, dry_run: bool, json_out
     assert isinstance(warnings, list)
     for warning in warnings:
         rendering.warn(str(warning))
-    refusals = payload["refusals"]
-    assert isinstance(refusals, list)
-    if refusals:
-        _warn_refusals(refusals)
-        rendering.fail("work mutation refused; nothing was applied", reason="refused", payload=payload)
-    failures = payload["failures"]
-    assert isinstance(failures, list)
-    if payload["applied"] and (payload["rolled_back"] or failures):
-        for failure in failures:
-            rendering.warn(str(failure))
-        rendering.fail("work mutation apply was incomplete", reason="incomplete-apply", payload=payload)
+    rendering.check(
+        classify(payload),
+        payload,
+        refused=_after_refusals("work mutation refused; nothing was applied"),
+        incomplete_apply="work mutation apply was incomplete",
+    )
     if json_output:
         rendering.emit(payload)
     elif dry_run:
@@ -1071,12 +1058,11 @@ def integrate(
     except OSError as exc:
         rendering.fail(str(exc), reason="io", cause=exc)
     payload = wire_work.integrate_payload(result)
-    if payload["refusal"] is not None:
-        rendering.fail(
-            f"{path}: refused ({payload['refusal']['reason']}) — {payload['refusal']['detail']}",
-            reason="refused",
-            payload=payload,
-        )
+    rendering.check(
+        classify(payload),
+        payload,
+        refused=lambda p: f"{path}: refused ({p['refusal']['reason']}) — {p['refusal']['detail']}",
+    )
     if json_output:
         rendering.emit(payload)
     else:
@@ -1109,12 +1095,11 @@ def accept_integration(
     except OSError as exc:
         rendering.fail(str(exc), reason="io", cause=exc)
     payload = wire_work.accept_integration_payload(result)
-    if payload["refusal"] is not None:
-        rendering.fail(
-            f"{path}: refused ({payload['refusal']['reason']}) — {payload['refusal']['detail']}",
-            reason="refused",
-            payload=payload,
-        )
+    rendering.check(
+        classify(payload),
+        payload,
+        refused=lambda p: f"{path}: refused ({p['refusal']['reason']}) — {p['refusal']['detail']}",
+    )
     if json_output:
         rendering.emit(payload)
     else:

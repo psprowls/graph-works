@@ -10,6 +10,7 @@ import typer
 from gw_cli import exit_codes
 from gw_cli.work_cli import rendering
 from gw_wire import work as wire_work
+from gw_wire.outcome import Outcome, Verdict
 
 
 @pytest.fixture(autouse=True)
@@ -525,3 +526,68 @@ def test_render_migrate_placement_lists_rows_blockers_and_orphans(capsys: pytest
     assert capsys.readouterr().out == "migrate-placement applied: 1 pages carry retired keys\n"
     rendering.render_migrate_placement({**payload, "nothing_to_migrate": True})
     assert capsys.readouterr().out == "nothing to migrate\n"
+
+
+def test_check_returns_on_ok(capsys: pytest.CaptureFixture[str]) -> None:
+    rendering.check(Outcome(None, ()), {}, refused="x")
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err == ""
+
+
+def test_check_incomplete_apply_warns_each_failure_then_fails(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(typer.Exit) as caught:
+        rendering.check(
+            Outcome("incomplete-apply", ("first-failure", "second-failure")),
+            {},
+            refused="r",
+            incomplete_apply="the-message",
+        )
+    assert caught.value.exit_code == exit_codes.GENERIC
+    err = capsys.readouterr().err
+    assert err.index("[warn] first-failure") < err.index("[warn] second-failure") < err.index("the-message")
+
+
+def test_check_callable_message_receives_payload(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(typer.Exit):
+        rendering.check(Outcome("refused", ()), {"x": "from-the-payload"}, refused=lambda p: p["x"])
+    assert "from-the-payload" in capsys.readouterr().err
+
+
+def test_check_passes_code() -> None:
+    with pytest.raises(typer.Exit) as caught:
+        rendering.check(Outcome("refused", ()), {}, refused="r", code=7)
+    assert caught.value.exit_code == 7
+
+
+def test_check_without_a_message_for_the_verdict_is_an_assertion() -> None:
+    with pytest.raises(AssertionError, match="no message for conflict"):
+        rendering.check(Outcome("conflict", ()), {}, refused="r")
+
+
+def test_check_warn_failures_false_prints_only_the_message(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(typer.Exit):
+        rendering.check(
+            Outcome("incomplete-apply", ("hidden-failure",)),
+            {},
+            refused="r",
+            incomplete_apply="the-message",
+            warn_failures=False,
+        )
+    err = capsys.readouterr().err
+    assert "the-message" in err and "hidden-failure" not in err
+
+
+@pytest.mark.parametrize("verdict", ["conflict", "refused", "incomplete-apply", "incomplete"])
+def test_check_envelope_reason_is_the_verdict(verdict: Verdict, capsys: pytest.CaptureFixture[str]) -> None:
+    rendering._JSON_MODE.set(True)
+    with pytest.raises(typer.Exit):
+        rendering.check(
+            Outcome(verdict, ()),
+            {"a": 1},
+            refused="refused-message",
+            incomplete_apply="incomplete-apply-message",
+            conflict="conflict-message",
+            incomplete="incomplete-message",
+        )
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert (error["reason"], error["message"], error["payload"]) == (verdict, f"{verdict}-message", {"a": 1})

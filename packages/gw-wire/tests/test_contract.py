@@ -247,7 +247,7 @@ def test_schema_refresh_payload_shape() -> None:
 
 
 def test_migrate_placement_payload_explicit_shape() -> None:
-    plan, applied, empty = (sample() for sample in WORK["work.migrate_placement_payload"])
+    plan, applied, empty, *_ = (sample() for sample in WORK["work.migrate_placement_payload"])
     assert plan == {
         "mode": "plan",
         "nothing_to_migrate": False,

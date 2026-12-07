@@ -21,6 +21,7 @@ from typing import Any
 
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
+from gw_wire import outcome as wire_outcome
 
 from gw_serve.context import Reply
 from gw_serve.errors import refusal
@@ -74,13 +75,12 @@ def digest(route: str, params: Mapping[str, object], as_of: str, plan: object) -
     return "sha256:" + hashlib.sha256(canonical_json(document)).hexdigest()
 
 
-def incomplete(projection: Mapping[str, Any]) -> bool:
-    """The CLI's own incomplete-apply test (`work_cli/main.py:394`)."""
-    return bool(projection.get("applied")) and bool(projection.get("rolled_back") or projection.get("failures"))
-
-
 def _accept(_params: Params) -> None:
     return None
+
+
+def _classify(payload: Mapping[str, Any], _params: Params) -> wire_outcome.Outcome:
+    return wire_outcome.classify(payload)
 
 
 @dataclass(frozen=True)
@@ -91,7 +91,7 @@ class MutationSpec:
     params: tuple[Param, ...]
     run: Callable[[WorkspaceLayout, Params, datetime, bool, BeforeApply | None], object]
     project: Callable[[object, Params, bool], dict[str, Any]]
-    refused: Callable[[Mapping[str, Any], Params], str | None]
+    outcome: Callable[[Mapping[str, Any], Params], wire_outcome.Outcome] = _classify
     validate: Callable[[Params], None] = _accept
     errors: ErrorMap = DEFAULT_ERRORS
 
@@ -203,9 +203,9 @@ def _apply(
         fresh = _planned(spec, layout, params, as_of)
         if fresh["digest"] != claimed:
             return _error(spec, "stale-plan", "the plan changed since it was shown; review the fresh plan", fresh)
-        reason = spec.refused(fresh["plan"], params)
-        if reason is not None:
-            return _error(spec, reason, f"{spec.command}: plan is {reason}; nothing was applied", fresh["plan"])
+        verdict = spec.outcome(fresh["plan"], params).verdict
+        if verdict is not None:
+            return _error(spec, verdict, f"{spec.command}: plan is {verdict}; nothing was applied", fresh["plan"])
 
         def check_candidate(candidate: object) -> None:
             # This is core's actual candidate, not another independent dry run.
@@ -218,12 +218,12 @@ def _apply(
                 )
 
         result = _call(spec, layout, params, as_of, False, check_candidate)
-        if incomplete(result):
-            return _error(spec, "incomplete-apply", f"{spec.command}: apply was incomplete", result)
         # Live-only gates and core snapshot preconditions can still refuse
         # after the candidate matched; they do not select a new candidate.
-        reason = spec.refused(result, params)
-        if reason is not None:
-            return _error(spec, reason, f"{spec.command}: apply was {reason}; nothing was applied", result)
+        verdict = spec.outcome(result, params).verdict
+        if verdict == "incomplete-apply":
+            return _error(spec, verdict, f"{spec.command}: apply was incomplete", result)
+        if verdict is not None:
+            return _error(spec, verdict, f"{spec.command}: apply was {verdict}; nothing was applied", result)
         generation = write_through(layout) if write_through is not None else None
         return Outcome(200, {"as_of": fresh["as_of"], "digest": fresh["digest"], "result": result}, generation)

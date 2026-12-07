@@ -99,7 +99,7 @@ def lint_report(*, oldest: bool) -> object:
     )
 
 
-def proposal_decide(*, applied: bool, found: bool = True) -> ProposalDecideRun:
+def proposal_decide(*, applied: bool, found: bool = True, failed: bool = False) -> ProposalDecideRun:
     write = Write(member="proposals/a.md", mode="update", frontmatter={"page_status": "approved"})
     if not found:
         return ProposalDecideRun(
@@ -115,9 +115,15 @@ def proposal_decide(*, applied: bool, found: bool = True) -> ProposalDecideRun:
         proposal="proposals/a.md",
         plan=DecisionPlan(Path("/ws/okf"), "proposals/a.md", "approved", (write,), ()),
         refusals=(),
-        result=ApplyResult(written=("proposals/a.md",), failed=(), skipped=()) if applied else None,
-        commit=CommitOutcome("committed", "abc123", "workspace: approve proposal a", ("okf/proposals/a.md",), None)
+        result=ApplyResult(
+            written=() if failed else ("proposals/a.md",),
+            failed=(WriteFailure(path=write.member, kind="stale", error="changed"),) if failed else (),
+            skipped=(),
+        )
         if applied
+        else None,
+        commit=CommitOutcome("committed", "abc123", "workspace: approve proposal a", ("okf/proposals/a.md",), None)
+        if applied and not failed
         else None,
     )
 
@@ -461,6 +467,7 @@ WIKI: dict[str, tuple[Callable[[], object], ...]] = {
         lambda: wiki.proposal_decide_payload(proposal_decide(applied=False)),
         lambda: wiki.proposal_decide_payload(proposal_decide(applied=True)),
         lambda: wiki.proposal_decide_payload(proposal_decide(applied=False, found=False)),
+        lambda: wiki.proposal_decide_payload(proposal_decide(applied=True, failed=True)),
     ),
     "wiki.section_write_payload": (
         lambda: wiki.section_write_payload(SectionWriteRun("docs/x", "Context", "\nold\n", "\nnew\n", None)),

@@ -194,6 +194,7 @@ GATE_WAIT_FINISHED = GateWaitResult(
 GATE_RUN_QUEUED = GateRunResult("queued", None, "", GATE_RUN.run_id, None, "just check", ("a",), "/l", (), position=2)
 GATE_WAIT_QUEUED = GateWaitResult("queued", None, "", GATE_RUN.run_id, None, False, "/l", None, None, position=2)
 GATE_WAIT_REFUSED = GateWaitResult(None, "no-run", "d", None, None, False, None, None, None)
+GATE_CHECK_REFUSED = GateCheckResult(None, "worktree-missing", "d", None, None, ())
 GATE_CHECK_SATISFIED = GateCheckResult("satisfied", None, "", GATE_MATCH, "b" * 40, ())
 GATE_CHECK_UNSATISFIED = GateCheckResult("unsatisfied", None, "no receipt", None, "b" * 40, ("w",), stale=("a",))
 
@@ -229,10 +230,10 @@ def advance(*, applied: bool, bypass: bool = False) -> object:
     )
 
 
-def filing(*, applied: bool) -> object:
+def filing(*, applied: bool, refusal: str | None = None) -> object:
     plan = ns(
         filing=ns(path="work/a", target=Path("/ws/okf/work/a.md"), detail=""),
-        refusal=None,
+        refusal=refusal,
         log=ns(entry="- filed") if applied else None,
         warnings=("p",),
     )
@@ -255,11 +256,11 @@ def status(*, resume: bool) -> object:
     )
 
 
-def regen(*, applied: bool) -> object:
+def regen(*, applied: bool, refusals: tuple[object, ...] = (REFUSAL,)) -> object:
     return ns(
         application=APPLICATION if applied else None,
         plans=(ns(path=Path("/ws/okf/work/index.md"), changed=True), ns(path=Path("/ws/y.md"), changed=False)),
-        mutation=ns(warnings=("planned",), refusals=(REFUSAL,)),
+        mutation=ns(warnings=("planned",), refusals=refusals),
         marker_strips=(),
     )
 
@@ -310,13 +311,13 @@ def archive_run(*, applied: bool, wiki: bool = False) -> object:
     )
 
 
-def path_mutation(*, applied: bool) -> object:
+def path_mutation(*, applied: bool, refusals: tuple[object, ...] = (REFUSAL,)) -> object:
     return ns(
         plan=ns(
             path_mapping={"work/a": "work/e/children/a"},
             writes=(ns(member="work/index.md"), ns(member="work/a.md")),
             warnings=("p",),
-            refusals=(REFUSAL,),
+            refusals=refusals,
         ),
         application=APPLICATION if applied else None,
     )
@@ -583,6 +584,7 @@ WORK: dict[str, tuple[Callable[[], object], ...]] = {
         lambda: work.migrate_placement_payload(MIGRATION_PLAN),
         lambda: work.migrate_placement_payload(MIGRATION_PLAN, MIGRATION_RESULT),
         lambda: work.migrate_placement_payload(MigrationPlan((), (), (), (), None)),
+        lambda: work.migrate_placement_payload(MigrationPlan((), (), (), (), "blocked")),
     ),
     "work.place_payload": (
         lambda: work.place_payload(PLACE_ENSURE),
@@ -597,6 +599,7 @@ WORK: dict[str, tuple[Callable[[], object], ...]] = {
             ObligationRecord(ObligationPlan("work/a", (), (Obligation("Tag it", "deferred", "2026-09-29"),)))
         ),
         lambda: work.obligation_payload(ObligationRecord(ObligationPlan("work/a", (), (), "empty-text", "one line"))),
+        lambda: work.obligation_payload(ObligationRecord(ObligationPlan("work/a", (), ()), APPLICATION)),
     ),
     "work.item_payload": (
         lambda: work.item_payload(
@@ -804,6 +807,7 @@ WORK: dict[str, tuple[Callable[[], object], ...]] = {
     "work.gate_check_payload": (
         lambda: work.gate_check_payload(GATE_CHECK_SATISFIED, "work/a"),
         lambda: work.gate_check_payload(GATE_CHECK_UNSATISFIED, "work/a"),
+        lambda: work.gate_check_payload(GATE_CHECK_REFUSED, "work/a"),
     ),
     "work.advance_payload": (
         lambda: work.advance_payload(advance(applied=True), "work/a"),
@@ -930,6 +934,7 @@ WORK: dict[str, tuple[Callable[[], object], ...]] = {
     "work.file_payload": (
         lambda: work.file_payload(filing(applied=True)),
         lambda: work.file_payload(filing(applied=False)),
+        lambda: work.file_payload(filing(applied=False, refusal="exists")),
     ),
     "work.status_payload": (
         lambda: work.status_payload(status(resume=True)),
@@ -982,10 +987,26 @@ WORK: dict[str, tuple[Callable[[], object], ...]] = {
     "work.regen_index_payload": (
         lambda: work.regen_index_payload(regen(applied=True)),
         lambda: work.regen_index_payload(regen(applied=False)),
+        lambda: work.regen_index_payload(regen(applied=True, refusals=())),
     ),
     "work.archive_payload": (
         lambda: work.archive_payload(archive_run(applied=True, wiki=True), dry_run=False),
         lambda: work.archive_payload(archive_run(applied=False), dry_run=True),
+        # Refused by the work plan alone: `ok` is false and nothing applied.
+        lambda: work.archive_payload(ns(**{**vars(archive_run(applied=False)), "conflict": ()}), dry_run=True),
+        # A rolled-back work transaction: `run_archive` reports no conflict and no refusal, so `ok` holds.
+        lambda: work.archive_payload(
+            ns(
+                **{
+                    **vars(archive_run(applied=False)),
+                    "ok": True,
+                    "conflict": (),
+                    "plan": ns(path_mapping={"work/a": "work/_archive/a"}, warnings=(), refusals=()),
+                    "result": ns(written=(), warnings=(), rolled_back=True, failures=("f",), commit=None),
+                }
+            ),
+            dry_run=False,
+        ),
     ),
     "work.ask_payload": (
         lambda: work.ask_payload(
@@ -1022,10 +1043,15 @@ WORK: dict[str, tuple[Callable[[], object], ...]] = {
         lambda: work.path_mutation_payload(path_mutation(applied=False), sources=()),
         lambda: work.path_mutation_payload(path_mutation(applied=False), sources=("work/a",)),
         lambda: work.path_mutation_payload(path_mutation(applied=True), sources=("work/a", "work/b")),
+        lambda: work.path_mutation_payload(path_mutation(applied=True, refusals=())),
     ),
     "work.decision_payload": (
         lambda: work.decision_payload(decision(planned=True)),
         lambda: work.decision_payload(decision(planned=False)),
+        lambda: work.decision_payload(
+            ns(**{**vars(decision(planned=False)), "plan": ns(primary=None, superseded=None, refusal="not-open")})
+        ),
+        lambda: work.decision_payload(ns(**{**vars(decision(planned=True)), "application": APPLICATION})),
     ),
     "work.open_decisions_payload": (
         lambda: work.open_decisions_payload(
@@ -1055,6 +1081,7 @@ WORK: dict[str, tuple[Callable[[], object], ...]] = {
     "work.overturn_payload": (
         lambda: work.overturn_payload(overturn(applied=True)),
         lambda: work.overturn_payload(overturn(applied=False)),
+        lambda: work.overturn_payload(ns(**{**vars(overturn(applied=True)), "application": ns(mutation=APPLICATION)})),
     ),
     "work.orchestrate_payload": (
         lambda: work.orchestrate_payload(orchestrate(busy=True)),

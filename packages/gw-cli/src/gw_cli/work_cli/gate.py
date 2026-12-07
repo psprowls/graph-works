@@ -15,14 +15,16 @@ from __future__ import annotations
 import os
 import secrets
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Any, Literal, NoReturn
+from typing import Any, Literal
 
 import typer
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_orchestrate.gate import run_gate_check, run_gate_run, run_gate_wait, spawn_runner
 from gw_orchestrate.wait import WAIT_FLOOR_S, WaitClock, apply_wait_floor
 from gw_wire import work as wire_work
+from gw_wire.outcome import classify
 
 from gw_cli import exit_codes
 from gw_cli.work_cli import rendering
@@ -36,13 +38,12 @@ DEFAULT_WAIT_TIMEOUT = 540.0
 _PATH = typer.Argument(..., help="Extensionless bundle-relative canonical concept path.")
 
 
-def _refuse(path: str, payload: dict[str, Any]) -> NoReturn:
-    refusal = payload["refusal"]
-    rendering.fail(
-        f"{path}: refused ({refusal['reason']}) -- {refusal['detail']}",
-        reason="refused",
+def _check(path: str, payload: Mapping[str, Any]) -> None:
+    rendering.check(
+        classify(payload),
+        payload,
+        refused=lambda p: f"{path}: refused ({p['refusal']['reason']}) -- {p['refusal']['detail']}",
         code=REFUSED,
-        payload=payload,
     )
 
 
@@ -83,8 +84,7 @@ def gate_run(
     except OSError as exc:
         rendering.fail(str(exc), reason="io", cause=exc)
     payload = wire_work.gate_run_payload(result, path)
-    if payload["refusal"] is not None:
-        _refuse(path, payload)
+    _check(path, payload)
     if json_output:
         rendering.emit(payload)
     else:
@@ -125,8 +125,7 @@ def gate_wait(
     except OSError as exc:
         rendering.fail(str(exc), reason="io", cause=exc)
     payload = wire_work.gate_wait_payload(result, path, warnings=warnings)
-    if payload["refusal"] is not None:
-        _refuse(path, payload)
+    _check(path, payload)
     if json_output:
         rendering.emit(payload)
     else:
@@ -153,8 +152,7 @@ def gate_check(
     except OSError as exc:
         rendering.fail(str(exc), reason="io", cause=exc)
     payload = wire_work.gate_check_payload(result, path)
-    if payload["refusal"] is not None:
-        _refuse(path, payload)
+    _check(path, payload)
     if json_output:
         rendering.emit(payload)
     else:

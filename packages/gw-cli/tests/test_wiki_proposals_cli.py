@@ -33,7 +33,9 @@ def _plan(*, ok: bool = True, writes: tuple[object, ...] = ()) -> SimpleNamespac
 
 
 def _result(*, ok: bool = True, written: tuple[str, ...] = ()) -> SimpleNamespace:
-    return SimpleNamespace(ok=ok, written=written, failed=())
+    # As `okf_ext.writing.ApplyResult`: not ok exactly when something failed.
+    failed = () if ok else (SimpleNamespace(path="proposals/a.md", kind="io", error="denied"),)
+    return SimpleNamespace(ok=ok, written=written, failed=failed)
 
 
 def _decide_run(*, plan_ok: bool = True, result_ok: bool = True, written: tuple[str, ...] = ()) -> SimpleNamespace:
@@ -220,6 +222,79 @@ def test_proposal_decision_refusal_or_incomplete_apply_exits_one(
     )
     assert result.exit_code == exit_codes.GENERIC
     assert result.stderr == f"Error: {message}\n"
+
+
+def _json_error(result: object) -> tuple[str, str]:
+    error = json.loads(result.stdout)["error"]  # type: ignore[attr-defined]
+    return error["reason"], error["message"]
+
+
+def test_proposal_decision_unknown_target_envelope_is_refused(initialized_workspace: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "wiki",
+            "proposal",
+            "approve",
+            "docs/explanations/nope.md",
+            "--json",
+            "--workspace",
+            str(initialized_workspace),
+        ],
+    )
+    bundle = proposals_module.resolve_workspace(str(initialized_workspace)).bundle_dir
+    assert result.exit_code == exit_codes.GENERIC
+    assert _json_error(result) == ("refused", f"no proposal targets 'docs/explanations/nope.md' in {bundle}")
+
+
+@pytest.mark.parametrize(
+    ("plan_ok", "apply_ok", "reason", "message"),
+    (
+        (False, True, "refused", "proposal decision plan was refused"),
+        (True, False, "incomplete-apply", "proposal decision was incomplete"),
+    ),
+)
+def test_proposal_decision_failure_envelope_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    initialized_workspace: Path,
+    plan_ok: bool,
+    apply_ok: bool,
+    reason: str,
+    message: str,
+) -> None:
+    monkeypatch.setattr(
+        proposals_module,
+        "run_proposal_decide",
+        lambda *_args, **_kwargs: _decide_run(plan_ok=plan_ok, result_ok=apply_ok),
+    )
+    result = runner.invoke(
+        app, ["wiki", "proposal", "approve", "concepts/a.md", "--json", "--workspace", str(initialized_workspace)]
+    )
+    assert result.exit_code == exit_codes.GENERIC
+    assert _json_error(result) == (reason, message)
+
+
+@pytest.mark.parametrize(
+    ("plan_ok", "apply_ok", "reason", "message"),
+    (
+        (False, True, "refused", "proposal filing plan was refused"),
+        (True, False, "incomplete-apply", "proposal filing was incomplete"),
+    ),
+)
+def test_proposal_file_failure_envelope_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    initialized_workspace: Path,
+    plan_ok: bool,
+    apply_ok: bool,
+    reason: str,
+    message: str,
+) -> None:
+    monkeypatch.setattr(
+        proposals_module, "run_proposal_file", lambda *_args, **_kwargs: _file_run(plan_ok=plan_ok, result_ok=apply_ok)
+    )
+    result = runner.invoke(app, [*_file_args(initialized_workspace), "--json"])
+    assert result.exit_code == exit_codes.GENERIC
+    assert _json_error(result) == (reason, message)
 
 
 def test_proposal_decision_reports_core_io_and_echoes_written_members(

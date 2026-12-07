@@ -6,7 +6,7 @@ Bootstrap, scan, ingest, query, lint, drift, stats, proposal decide/file, sectio
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,7 @@ from okf_ext.proposals import Proposal, Refusal, Write
 from okf_ext.tags import TagInventory
 
 from gw_wire._jsonable import commit_payload, jsonable
+from gw_wire.outcome import Outcome, classify
 
 
 def _page_link(link: PageLink) -> dict[str, object]:
@@ -229,6 +230,15 @@ def repo_scan_payload(run: RepoScanRun) -> dict[str, object]:
         **_mirror_keys(run.structural),
         "commit": commit_payload(run.commit),
     }
+
+
+def repo_scan_outcome(payload: Mapping[str, Any]) -> Outcome:
+    """The verdict on `repo_scan_payload`, for the CLI and serve alike.
+
+    A plan whose structural pass already reports errors is not applied, so it
+    is refused: no key `classify` reads carries that fact.
+    """
+    return classify(payload, refused=bool(payload["errors"]) and not payload["applied"])
 
 
 def scan_apply_payload(result: ApplyResult) -> dict[str, object]:

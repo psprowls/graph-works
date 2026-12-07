@@ -7,8 +7,9 @@ import json
 import pytest
 import typer
 from gw_cli import errors, exit_codes
-from gw_cli.errors import fail
+from gw_cli.errors import fail, fail_on
 from gw_cli.wiki_cli import errors as wiki_errors
+from gw_wire.outcome import Outcome, Verdict
 
 
 def test_wiki_errors_reexports_the_promoted_helper() -> None:
@@ -126,3 +127,44 @@ def test_work_fail_restyles_stderr_preserving_envelope_code_and_cause(json_mode,
         }
     else:
         assert captured.out == ""
+
+
+def _fail_on(verdict: Verdict | None, *, refused_reason: str = "refused") -> None:
+    fail_on(
+        Outcome(verdict, ()),
+        {"k": 1},
+        json_mode=True,
+        command="wiki x",
+        refused="was refused",
+        incomplete_apply="was incomplete",
+        refused_reason=refused_reason,
+    )
+
+
+def test_fail_on_returns_when_the_outcome_is_ok(capsys: pytest.CaptureFixture[str]) -> None:
+    _fail_on(None)
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", "")
+
+
+@pytest.mark.parametrize(
+    ("verdict", "refused_reason", "reason", "message"),
+    (
+        ("refused", "refused", "refused", "was refused"),
+        ("refused", "unresolved", "unresolved", "was refused"),
+        ("incomplete-apply", "unresolved", "incomplete-apply", "was incomplete"),
+    ),
+)
+def test_fail_on_maps_a_verdict_to_its_reason_and_message(
+    capsys: pytest.CaptureFixture[str], verdict: Verdict, refused_reason: str, reason: str, message: str
+) -> None:
+    with pytest.raises(typer.Exit):
+        _fail_on(verdict, refused_reason=refused_reason)
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert (error["reason"], error["message"], error["payload"]) == (reason, message, {"k": 1})
+
+
+@pytest.mark.parametrize("verdict", ["conflict", "incomplete"])
+def test_fail_on_rejects_a_verdict_it_has_no_message_for(verdict: Verdict) -> None:
+    with pytest.raises(AssertionError, match=verdict):
+        _fail_on(verdict)

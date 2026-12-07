@@ -12,6 +12,7 @@ from typing import Any, get_args
 import pytest
 from gw_wire.errors import REASONS
 from gw_wire.outcome import Outcome, Verdict, classify
+from gw_wire.wiki import repo_scan_outcome
 from samples_wiki import WIKI
 from samples_work import WORK
 
@@ -33,6 +34,7 @@ PROJECTIONS = (
     "work.integrate_payload",
     "work.accept_integration_payload",
     "wiki.proposal_decide_payload",
+    "wiki.proposal_file_payload",
     "wiki.section_write_payload",
     "wiki.repo_scan_payload",
 )
@@ -63,10 +65,9 @@ UNREACHABLE_BOTH_SET: dict[str, str] = {
     "work.path_mutation_payload[4]": f"{_REFUSED_PLAN_NEVER_APPLIES}; gw_work/commands.py:1573, :1612",
 }
 
-# Samples only serve refuses: its scan route holds back a plan with structural
-# errors, a fact it passes as `refused=`. The CLI never passes that keyword
-# (`wiki_cli/scan.py` reports the same state with its own message).
-SERVE_ONLY_REFUSAL = frozenset({"wiki.repo_scan_payload[0]"})
+# Samples only `repo_scan_outcome` refuses: a plan with structural errors is
+# not applied, a fact no key `classify` reads carries.
+REPO_SCAN_ONLY_REFUSAL = frozenset({"wiki.repo_scan_payload[0]"})
 
 
 def _applied_incompletely(p: Mapping[str, Any]) -> bool:
@@ -74,7 +75,7 @@ def _applied_incompletely(p: Mapping[str, Any]) -> bool:
     return bool(p.get("applied")) and bool(p.get("rolled_back") or p.get("failures"))
 
 
-# Models the work verbs only: the CLI does not call classify on the wiki projections.
+# The CLI's rules before it called classify, kept for parity only.
 def _old_cli(name: str, p: Mapping[str, Any]) -> str | None:
     if p.get("conflict"):
         return "conflict"
@@ -106,17 +107,17 @@ def _old_serve(name: str, p: Mapping[str, Any], *, after_apply: bool, targets: S
     return _old_serve_refused(name, p, targets)
 
 
-def _serve_extras(name: str, p: Mapping[str, Any]) -> dict[str, Any]:
+def _serve_verdict(name: str, p: Mapping[str, Any]) -> str | None:
     if name == "wiki.repo_scan_payload":
-        return {"refused": bool(p["errors"]) and not p["applied"]}
-    return {}
+        return repo_scan_outcome(p).verdict
+    return classify(p).verdict
 
 
 def _old_rules_disagree(sample: str, name: str, p: Mapping[str, Any]) -> bool:
     cli = _old_cli(name, p)
     if cli in ("conflict", "refused") and _applied_incompletely(p):
         return True
-    if sample in SERVE_ONLY_REFUSAL:
+    if sample in REPO_SCAN_ONLY_REFUSAL:
         return False
     return name in SERVE and cli != _old_serve(name, p, after_apply=True)
 
@@ -134,7 +135,7 @@ def test_parity_with_the_old_rules(sample: str) -> None:
     if name != "work.place_payload":  # its CLI rule reads the typed result, not the payload
         assert classify(p).verdict == _old_cli(name, p)
     if name in SERVE:
-        verdict = classify(p, **_serve_extras(name, p)).verdict
+        verdict = _serve_verdict(name, p)
         assert verdict == _old_serve(name, p, after_apply=True)
         # Serve asks before apply only of a dry-run plan, which never carries apply facts.
         if not (p["applied"] or p["rolled_back"] or p["failures"]):
@@ -142,7 +143,7 @@ def test_parity_with_the_old_rules(sample: str) -> None:
 
 
 def test_listed_exceptions_name_real_samples() -> None:
-    assert set(UNREACHABLE_BOTH_SET) | SERVE_ONLY_REFUSAL <= set(SAMPLES)
+    assert set(UNREACHABLE_BOTH_SET) | REPO_SCAN_ONLY_REFUSAL <= set(SAMPLES)
 
 
 @pytest.mark.parametrize("sample", [key for key in SAMPLES if key.startswith("work.archive_payload")])
@@ -178,6 +179,7 @@ def test_archive_targets_parity(sample: str, after_apply: bool) -> None:
             "work.integrate_payload": ("refused",),
             "work.accept_integration_payload": ("refused",),
             "wiki.proposal_decide_payload": ("refused", "incomplete-apply"),
+            "wiki.proposal_file_payload": ("refused", "incomplete-apply"),
             "wiki.section_write_payload": ("refused", "incomplete-apply"),
             "wiki.repo_scan_payload": ("refused", "incomplete-apply"),
         }.items()
@@ -266,6 +268,26 @@ def test_precedence() -> None:
 def test_proposal_decide_failed_apply_is_incomplete_apply() -> None:
     payload = {"ok": False, "refusals": [], "applied": True, "rolled_back": False, "failures": ["p: k -- e"]}
     assert classify(payload).verdict == "incomplete-apply"
+
+
+@pytest.mark.parametrize(
+    ("sample", "verdict"),
+    [
+        ("wiki.repo_scan_payload[0]", "refused"),  # a plan with structural errors
+        ("wiki.repo_scan_payload[1]", "incomplete-apply"),  # applied, with errors
+        ("wiki.repo_scan_payload[2]", "refused"),  # unknown repository
+    ],
+)
+def test_repo_scan_outcome(sample: str, verdict: str) -> None:
+    p = SAMPLES[sample][1]()
+    assert isinstance(p, dict)
+    assert repo_scan_outcome(p).verdict == verdict
+
+
+@pytest.mark.parametrize("applied", [False, True])
+def test_repo_scan_outcome_without_errors_is_ok(applied: bool) -> None:
+    p = {"refusal": None, "applied": applied, "rolled_back": False, "failures": [], "errors": []}
+    assert repo_scan_outcome(p).ok
 
 
 def test_every_verdict_is_an_envelope_reason() -> None:

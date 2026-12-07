@@ -9,10 +9,11 @@ from typing import Any
 import typer
 from doc_wiki_okf.actors import producer_actor
 from gw_wiki.proposals import run_proposal_decide, run_proposal_file, run_proposals_read
+from gw_wire.outcome import classify
 from gw_wire.wiki import proposal_decide_payload, proposal_file_payload, proposals_payload
 from okf_ext.proposals import ApplyResult, Decision, Write
 
-from gw_cli.errors import fail
+from gw_cli.errors import fail, fail_on
 from gw_cli.json_output import encode
 from gw_cli.wiki_cli.errors import exit_error
 from gw_cli.workspace_resolution import resolve_workspace
@@ -86,30 +87,18 @@ def _decide(
     except (OSError, ValueError) as exc:
         fail(str(exc), reason="io", json_mode=json_output, command=command, cause=exc)
     payload = proposal_decide_payload(run)
-    if run.proposal is None:
-        fail(
-            f"no proposal targets {target!r} in {layout.bundle_dir}",
-            reason="refused",
-            json_mode=json_output,
-            command=command,
-            payload=payload,
-        )
-    if run.refusals:
-        fail(
-            "proposal decision plan was refused",
-            reason="refused",
-            json_mode=json_output,
-            command=command,
-            payload=payload,
-        )
-    if run.result is not None and not run.result.ok:
-        fail(
-            "proposal decision was incomplete",
-            reason="incomplete-apply",
-            json_mode=json_output,
-            command=command,
-            payload=payload,
-        )
+    fail_on(
+        classify(payload),
+        payload,
+        json_mode=json_output,
+        command=command,
+        refused=(
+            f"no proposal targets {target!r} in {layout.bundle_dir}"
+            if run.proposal is None
+            else "proposal decision plan was refused"
+        ),
+        incomplete_apply="proposal decision was incomplete",
+    )
     _report(
         payload, run.plan.writes if run.plan is not None else (), run.result, dry_run=dry_run, json_output=json_output
     )
@@ -151,23 +140,16 @@ def file_proposal(
         fail(str(exc), reason="usage", json_mode=json_output, command=command, cause=exc)
     except (OSError, ValueError) as exc:
         fail(str(exc), reason="io", json_mode=json_output, command=command, cause=exc)
-    if run.refusals:
-        fail(
-            "proposal filing plan was refused",
-            reason="refused",
-            json_mode=json_output,
-            command=command,
-            payload=proposal_file_payload(run),
-        )
-    if run.result is not None and not run.result.ok:
-        fail(
-            "proposal filing was incomplete",
-            reason="incomplete-apply",
-            json_mode=json_output,
-            command=command,
-            payload=proposal_file_payload(run),
-        )
-    _report(proposal_file_payload(run), run.plan.writes, run.result, dry_run=dry_run, json_output=json_output)
+    payload = proposal_file_payload(run)
+    fail_on(
+        classify(payload),
+        payload,
+        json_mode=json_output,
+        command=command,
+        refused="proposal filing plan was refused",
+        incomplete_apply="proposal filing was incomplete",
+    )
+    _report(payload, run.plan.writes, run.result, dry_run=dry_run, json_output=json_output)
 
 
 def approve(

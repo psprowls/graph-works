@@ -26,7 +26,13 @@ from gw_wiki.scan.commands import (
 from gw_wiki.scan.repo_scan import run_repo_scan
 from gw_wiki.scan.scan_contract import UnsupportedWorklistSchema
 from gw_wire.outcome import classify
-from gw_wire.wiki import repo_scan_payload, scan_apply_payload, scan_emit_payload, scan_normal_payload
+from gw_wire.wiki import (
+    repo_scan_outcome,
+    repo_scan_payload,
+    scan_apply_payload,
+    scan_emit_payload,
+    scan_normal_payload,
+)
 from gw_wire.work import regen_index_payload
 from gw_work import run_regen_indexes
 
@@ -154,15 +160,19 @@ def scan(
             run = run_repo_scan(layout, config, repo=repo, at=now, today=now.date(), dry_run=dry_run)
         except (OSError, ScanError, ValueError) as exc:
             exit_error(str(exc), cause=exc)
+        payload = repo_scan_payload(run)
         if json_output:
-            _emit_json(repo_scan_payload(run))
+            _emit_json(payload)
         else:
             for warning in run.structural.warnings:
                 typer.echo(f"Warning: {warning}", err=True)
-        if run.refusal is not None:
-            exit_error(f"scan --repo {repo}: {run.refusal}: {run.detail}")
-        if run.structural.errors:
-            exit_error(f"scan --repo {repo}: {'incomplete' if run.applied else 'plan has structural errors'}")
+        # `exit_error`, not `fail_on`: under --json the payload above is the only document.
+        verdict = repo_scan_outcome(payload).verdict
+        if verdict == "refused":
+            why = "plan has structural errors" if run.refusal is None else f"{run.refusal}: {run.detail}"
+            exit_error(f"scan --repo {repo}: {why}")
+        if verdict == "incomplete-apply":
+            exit_error(f"scan --repo {repo}: incomplete")
         return
 
     try:

@@ -1,10 +1,15 @@
 # Grace-period / checkpoint / park protocol
 
-Referenced by every dispatch mode whose worker may block on `orca orchestration
-ask` and a human might not answer in time (`GRACE_PERIOD_TAIL` in
+Referenced by every dispatch mode whose worker waits on an `orca orchestration
+ask` answer that a human might not give in time (`GRACE_PERIOD_TAIL` in
 `gw_kernel.workspace.pipeline`, folded into `RELAY_TAIL_SEED`). One copy,
 so `finishing-relay/SKILL.md` and every relay dispatch prompt agree on what
 "the worker gives up" means.
+
+A worker's ask returns at once, so the worker itself waits with `ask --resume`,
+even though its Orca preamble says to end its turn. Pass
+`--dispatch-capability` on the commands below only when your dispatch preamble
+prints a value for it.
 
 **Attend workers do not use this protocol.** An attended stage asks its
 questions in its own terminal (`ATTEND_TAIL`), never through `orca
@@ -21,7 +26,9 @@ the `branch`-variant `prompt_tail` in the workflow file named by
 `workflow_config` (or its `.local` sibling), then run
 `gw config sync`. Until that is done, a finish-stage worker in that workspace
 follows this protocol only because `finishing-relay/SKILL.md`'s R3 names it
-directly.
+directly. A relay tail written before the send-then-resume shape also still
+opens its grace-period line on a question that "times out"; replace that line
+with `GRACE_PERIOD_TAIL`'s current text.
 
 **The problem this exists to prevent.** Ending this Dispatch while a question
 is still pending closes the question — Orca closes every pending question on a
@@ -34,24 +41,40 @@ and it will, once it sees you park (below).
 
 ## The loop
 
-1. **Record when you first asked.** Note the wall-clock instant of your
-   *first* `orca orchestration ask --question ...` call for this decision.
-   Every subsequent re-arm measures its remaining budget from that original
-   instant, never from the most recent timeout.
+1. **Send once, and record it.** Send the question with `--json`:
+   ```
+   orca orchestration ask --from <this session's --from> \
+     --question "<the question>" [--options "<options>"] --json
+   ```
+   Note the wall-clock instant of this *first* ask and its `result.messageId`.
+   Every later wait measures its remaining budget from that original instant,
+   never from the most recent wait, and resumes that same `messageId` — never
+   send the question again.
 2. **Grace period: 30 minutes**, unless the dispatch prompt or the work item
    names a different value.
-3. **On timeout,** compute elapsed time since the original ask.
-   - Elapsed < grace period: re-arm with
-     ```
-     orca orchestration ask --resume <original message_id> \
-       --timeout-ms <remaining budget in ms, capped at 600000> \
-       --from <this session's --from> --dispatch-capability <this session's --dispatch-capability>
-     ```
-     This blocks again — it is not a poll. Repeat this step on every
-     subsequent timeout, shrinking the remaining budget each time, until
-     either an answer arrives or the grace period is exhausted.
+3. **Wait at once.** The send returned with `pending: true`; do not end your
+   turn. Block on the answer:
+   ```
+   orca orchestration ask --resume <messageId> \
+     --timeout-ms <remaining budget in ms, capped at 600000> \
+     --from <this session's --from>
+   ```
+   This blocks — it is not a poll. It prints the reply body when the answer
+   arrives; continue the stage with it. The 600000 cap is the longest one
+   shell call blocks before control comes back, though Orca itself accepts
+   more.
+4. **When a `--resume` wait returns without an answer,** the question is still
+   pending. Compute elapsed time since the original ask.
+   - Elapsed < grace period: run step 3's command again, shrinking the
+     remaining budget each time, until either an answer arrives or the grace
+     period is exhausted.
    - Elapsed >= grace period: go to **Checkpoint and park**, below, instead
      of giving up and calling `worker_done --outcome failed`.
+
+**A late wake is harmless.** After `--resume` has returned the answer, Orca may
+still deliver the same answer as mail (`Re: Question`) and prompt you that you
+have messages. Read it with `orca orchestration check`; if it answers a
+question you have already acted on (same ask resource), do nothing further.
 
 ## Checkpoint and park
 
@@ -84,8 +107,9 @@ and it will, once it sees you park (below).
 
    ## Question
 
-   <The exact question you asked, verbatim, including its options — and, for
-   a typed ask, its `gw-ask:` payload resource.>
+   <The exact question you asked, verbatim, including its options — for a
+   typed ask, its `gw-ask:` payload resource — and the ask's `messageId`, so
+   a resumed Dispatch can `--resume` it instead of re-asking.>
 
    ## Placement
 
@@ -118,7 +142,6 @@ and it will, once it sees you park (below).
    transcript records why you stopped, then end your turn:
    ```
    orca orchestration send --from <this session's --from> \
-     --dispatch-capability <this session's --dispatch-capability> \
      --type status --subject "Parked: grace period exceeded" \
      --body "Filed park hold <decision id from step 2's JSON> on <item path> at phase <phase>; checkpoint at <checkpoint resource from step 2's JSON>." \
      --task-id <this session's --task-id>

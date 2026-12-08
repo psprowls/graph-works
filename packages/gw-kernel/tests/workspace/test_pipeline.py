@@ -255,6 +255,16 @@ def test_the_grace_period_pointer_names_the_plugin_skill_not_a_repo_path():
     assert "references/grace-period-protocol.md" in tail
 
 
+def test_the_grace_period_tail_waits_on_resume_after_a_returning_ask():
+    # A worker's new ask returns at once (Orca 1.4.281), so a tail triggered by
+    # a timeout is never reached: it must send the worker straight to --resume.
+    tail = pipeline.GRACE_PERIOD_TAIL
+    assert "returns at once" in tail
+    assert "do not end your turn" in tail
+    assert "`orca orchestration ask --resume <message id>`" in tail
+    assert "times out" not in tail
+
+
 def test_no_packaged_tail_names_an_unsubstituted_placeholder():
     # `_prompt`'s tail substitution is a literal `str.replace` over exactly
     # this set; a tail naming anything else ships a literal brace to a worker.

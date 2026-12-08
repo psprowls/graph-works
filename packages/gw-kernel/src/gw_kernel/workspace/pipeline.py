@@ -40,7 +40,7 @@ _ATTEND_BASE = (
     "--task-id <yours> --dispatch-id <yours>`."
 )
 
-#: The obligation of every dispatch mode whose worker may block on an
+#: The obligation of every dispatch mode whose worker waits on an
 #: `orca orchestration ask` that a human might not answer before its grace
 #: period (design item bug-relayed-answer-arrives-after-ask-timeout, D-004).
 #: Only `RELAY_TAIL_SEED` folds it in now: an attend worker asks in its own
@@ -56,11 +56,13 @@ _ATTEND_BASE = (
 #: runs a `gw` plugin skill, so the skill-qualified name resolves wherever the
 #: plugin is installed.
 GRACE_PERIOD_TAIL = (
-    "If an `orca orchestration ask` question of yours times out, follow the "
+    "An `orca orchestration ask` question of yours returns at once with a "
+    "message id; do not end your turn as your Orca preamble says. Wait for the "
+    "answer with `orca orchestration ask --resume <message id>` and follow the "
     "grace-period protocol in the `gw` plugin's `auto-drive` skill -- its "
     "`references/grace-period-protocol.md`, which you read through that "
-    "installed skill rather than by repository path -- before giving up on "
-    "it. Never end this Dispatch (no `worker_done`, and never call "
+    "installed skill rather than by repository path -- until it is answered or "
+    "you park. Never end this Dispatch (no `worker_done`, and never call "
     "`worker-stop` or `worker-abandon` yourself -- only the coordinator may) "
     "while a question you asked is still unanswered."
 )

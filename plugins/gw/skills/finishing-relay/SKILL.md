@@ -25,9 +25,11 @@ prompt and routed here instead of `finishing-a-development-branch`. Nothing
 in this skill re-checks that condition.
 
 Every `orca orchestration` command below uses **this session's own**
-`--from`, `--dispatch-capability`, `--task-id`, and `--dispatch-id` — the
-values printed in the dispatch preamble that launched this session — never
-the example values shown in this skill or in any other document.
+`--from`, `--task-id`, and `--dispatch-id` — the values printed in the
+dispatch preamble that launched this session — never the example values shown
+in this skill or in any other document. Pass `--dispatch-capability` only when
+that preamble prints a value for it; otherwise leave it off every command in
+this skill.
 
 An empty `finish_targets` list is missing evidence, never proof of integration.
 Enter the Escalation path and hold the finish stage until targets are verified.
@@ -138,34 +140,39 @@ gw work ask <work-path> --kind choice \
 ```
 
 The three integration tokens are listed first, and the targets' default strategy is listed first among them: the `default_strategy` of the first `finish_targets` entry that has a non-null one, or `squash` when none does. The other two follow in the order `squash`, `merge`, `ff`; then `pr`, `hold`, `discard`. The example above shows default `squash`; reorder the first three lines for another default. The question file states each code target's `default_strategy`. One answer applies to every code target. Drop `squash`, `merge` and `ff` when any target is detached or unverified. Then send
-one `orca orchestration ask` with this session's own `--from` /
-`--dispatch-capability` from its dispatch preamble, passing `orca.question`
-and `orca.options` from that JSON **unchanged**. Never hand-write `--options`:
+one `orca orchestration ask` with this session's own `--from`, passing
+`orca.question` and `orca.options` from that JSON **unchanged**. Never
+hand-write `--options`. Send, then wait, as two steps:
 
 ```
 orca orchestration ask --from <this session's --from> \
-  --dispatch-capability <this session's --dispatch-capability> \
   --question "<orca.question>" \
   --options "<orca.options>" \
-  --timeout-ms 600000
+  --json
+# read result.messageId; result.pending is true
+orca orchestration ask --from <this session's --from> \
+  --resume <messageId> \
+  --timeout-ms <min(remaining grace budget in ms, 600000)>
 ```
 
-`ask` blocks until the coordinator replies and prints the reply body — there
-is no separate poll/fetch step. If the call times out or disconnects, check
-`orca orchestration ask --help` for the resume syntax before sending a
-second, duplicate question — never re-send blind.
+The send returns at once with `pending: true`. **Do not end your turn**, even
+though the Orca preamble's ask guidance says to. Wait with `--resume`, which
+prints the reply body when the answer arrives. Every later wait resumes that
+same `messageId`; never send the question a second time. Orca may also deliver
+the same answer later as mail: read it with `check`, and do nothing further
+for a question you have already acted on.
 
-**If it times out:** follow
-`../auto-drive/references/grace-period-protocol.md`'s loop — re-arm with
-`ask --resume` for the remaining grace-period budget, and if the budget
-is exhausted, checkpoint and park exactly as that doc describes rather than
-giving up. Do not call `worker_done` while this question is unanswered: the
+**If a `--resume` wait returns without an answer:** follow
+`../auto-drive/references/grace-period-protocol.md`'s loop — resume again for
+the remaining grace-period budget, and if the budget is exhausted, checkpoint
+and park exactly as that doc describes rather than giving up. Do not call
+`worker_done` while this question is unanswered: the
 finish stage has already verified tests and detected merge state by the time
 R3 sends its ask (R1/R2), so a park's `## Completed work` section is "tests
 verified, merge target `<target>`, ready to settle" and its `## Remaining
-actions` section is "re-send R3's ask (reusing its payload — never call
-`gw work ask` twice for one question), or resume from the recorded answer,
-and execute R4/R5." Reuse the prepared payload on a resume of any typed
+actions` section is "resume R3's ask by its message id (recorded in the
+checkpoint) — never call `gw work ask` twice for one question — or resume from
+the recorded answer, and execute R4/R5." Reuse the prepared payload on a resume of any typed
 ask in R3, R4 or R5; never prepare a second payload for the same question.
 
 The reply body is JSON: read `choice` from the JSON reply (`squash`, `merge`, `ff`, `pr`,
@@ -229,14 +236,16 @@ gw work ask <work-path> --kind free \
 ```
 
 Then `orca orchestration ask` with its `orca.question` and **no `--options`**
-(a `free` ask prints `orca.options: null`), same `--from` /
-`--dispatch-capability` / `--timeout-ms 600000` as R3:
+(a `free` ask prints `orca.options: null`), using the same send-then-resume
+steps as R3:
 
 ```
 orca orchestration ask --from <this session's --from> \
-  --dispatch-capability <this session's --dispatch-capability> \
   --question "<orca.question>" \
-  --timeout-ms 600000
+  --json
+orca orchestration ask --from <this session's --from> \
+  --resume <messageId> \
+  --timeout-ms <min(remaining grace budget in ms, 600000)>
 ```
 
 - The reply JSON's `notes` is exactly `discard` → confirmed. **Discard is
@@ -264,7 +273,8 @@ integration into the merge target; PR, hold and discard do not.
   missing, prepare a typed ask —
   `gw work ask <work-path> --kind free --summary "Release date for <work-path> (YYYY-MM-DD)?" --question "<the merge that happened, and that a YYYY-MM-DD release date is needed to resolve>" --json`
   — and send its `orca.question` through one `orca orchestration ask` (this
-  session's own `--from` / `--dispatch-capability`, no `--options`). Read the
+  session's own `--from`, no `--options`), using the same send-then-resume
+  steps as R3. Read the
   date from the reply JSON's `notes`, and add `--released-at <date>` to the
   advance. Never invent a release date, and never retry an advance that
   refused `released_at required`; a missing or malformed
@@ -329,7 +339,6 @@ release date or phase-mismatch):
    conflict file list) in the body:
    ```
    orca orchestration send --from <this session's --from> \
-     --dispatch-capability <this session's --dispatch-capability> \
      --type escalation --subject "Blocked: <one-line reason>" \
      --body "<failure output>" --task-id <this session's --task-id>
    ```

@@ -651,6 +651,12 @@ assert_contains "skills/auto-drive/SKILL.md" "untyped ask from <key>" \
     "auto-drive §4.3 marks untyped asks"
 assert_contains "skills/auto-drive/SKILL.md" "--by policy:auto-merge" \
     "auto-drive step 0 records the auto-merge answerer on a typed ask"
+assert_contains "skills/auto-drive/SKILL.md" 'take the `live_finishes[]` entry whose `key`' \
+    "auto-drive step 0 reads the live finish verdict, not the admission schedule"
+assert_contains "skills/auto-drive/SKILL.md" '- `live_finishes[]` — ' \
+    "auto-drive §2.2 lists the live_finishes field"
+assert_not_matches "skills/auto-drive/SKILL.md" '<every live key except' \
+    "auto-drive step 0 no longer re-plans with the sender left out of --live"
 assert_contains "skills/auto-drive/SKILL.md" 'successful exit, `ok: true`, and a nonempty string `reply_body`' \
     "auto-drive gates a typed auto-answer on a usable recording result"
 assert_contains "skills/auto-drive/SKILL.md" 'On refusal or an unusable `reply_body`, show the result to the human' \

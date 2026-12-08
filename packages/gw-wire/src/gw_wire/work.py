@@ -1138,6 +1138,16 @@ def orchestrate_payload(result: OrchestrateResult) -> dict[str, Any]:
         "attend_slots_free": result.attend_slots_free,
         "supervise_merges": result.supervise_merges,
         "live": list(result.live),
+        "live_finishes": [
+            {
+                "key": finish.key,
+                "path": finish.path,
+                "merge_target": finish.merge_target,
+                "auto_merge": finish.auto_merge,
+                "finish_targets": [_finish_target(t) for t in finish.finish_targets],
+            }
+            for finish in result.live_finishes
+        ],
         "repo": None
         if result.code_repo is None
         else {"name": result.code_repo_name, "path": result.code_repo, "source": result.code_repo_source},

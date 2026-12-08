@@ -533,6 +533,7 @@ def test_complex_payloads_project_explicit_current_fields(tmp_path: Path) -> Non
         max_attend=1,
         attend_slots_free=0,
         supervise_merges=False,
+        live_finishes=(),
         live=("x",),
         dispatches=(dispatch,),
         dispatch_repos={dispatch.key: SimpleNamespace(name="code", path=Path("/code"), source="sole")},
@@ -584,6 +585,21 @@ def test_orchestrate_dispatches_project_human_checkpoints_or_null() -> None:
     assert busy["dispatches"][0]["human_checkpoints"] == {"status": "declared", "items": ["Task 2: skim"]}
 
 
+def test_orchestrate_payload_projects_live_finishes() -> None:
+    from samples_work import WORK
+
+    busy, idle = (sample() for sample in WORK["work.orchestrate_payload"])
+    [entry] = busy["live_finishes"]
+    assert {key: entry[key] for key in ("key", "path", "merge_target", "auto_merge")} == {
+        "key": "x",
+        "path": "work/f",
+        "merge_target": "epic/e-1a2b3c4d",
+        "auto_merge": True,
+    }
+    assert [t["default_strategy"] for t in entry["finish_targets"]] == ["squash"]
+    assert idle["live_finishes"] == []
+
+
 def test_orchestrate_payload_carries_holds() -> None:
     decision = SimpleNamespace(
         id="D-004",
@@ -610,6 +626,7 @@ def test_orchestrate_payload_carries_holds() -> None:
         attend_slots_free=0,
         supervise_merges=False,
         live=(),
+        live_finishes=(),
         dispatches=(),
         advances=(),
         blocked=(),
@@ -1148,6 +1165,7 @@ def _orchestration_with(placements: dict[str, object]) -> SimpleNamespace:
         max_attend=1,
         attend_slots_free=0,
         supervise_merges=False,
+        live_finishes=(),
         live=(),
         dispatches=(dispatch,),
         dispatch_repos={dispatch.key: SimpleNamespace(name="code", path=Path("/code"), source="sole")},

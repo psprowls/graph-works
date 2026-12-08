@@ -375,6 +375,7 @@ def test_render_orchestrate_prints_holds(capsys: pytest.CaptureFixture[str]) -> 
         attend_slots_free=0,
         supervise_merges=False,
         live=(),
+        live_finishes=(),
         dispatches=(),
         advances=(),
         blocked=(),

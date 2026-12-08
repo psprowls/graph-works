@@ -254,10 +254,11 @@ On success, the result contains:
   pool only; a live attended session does not reduce it), `max_attend` /
   `attend_slots_free` (ints — the separate pool for `mode: attend` dispatches,
   default 1), `supervise_merges`
-  (bool, default `false`; display only — §4.3 reads each dispatch's
+  (bool, default `false`; display only — §4.3 reads a live finish's
   `auto_merge`, never this), and `live` (the echoed input list).
 - `repo` — `{"name": "<declared name>", "path": "<code repository>", "source": "frontmatter|flag|sole|fallback"}`, root metadata for the repository `workspace.yaml` declares, or `null` when none resolves. Each dispatch carries its own `repo={name,path,source}` and its own computed `placement`; the top-level `repo` is root metadata only. `source` says why that repository was chosen; `frontmatter` means the item (or an ancestor) sets `repo:`.
 - `dispatches[]` — each entry: `key` (the exact planner session name, `gw-<phase>-<stem>`, at most 64 characters with the path hash retained), `path`, `phase`, `kind`, `effort`, `skill`, `mode` (`autonomous` | `attend` | `relay`), `agent`, `model` (`null` = selected agent default, omit `--model`), `reasoning_effort`, `provenance` (the winning origin and reason for every profile field), `placement` (below), `merge_target`, `auto_merge` (bool — core's verdict that §4.3 step 0 may answer this dispatch's finish-relay `merge` question itself; true only for a non-root item at `finish` whose merge target is its owner's integration branch, with `supervise_merges` off), `prompt`. `placement` says where the item's code lives, computed by `placement_for` and stated as a fact, never an action: `{"repo": {"name", "path"}, "branch", "worktree", "parent_branch", "parent_worktree", "owner_path", "slug"}`. `worktree` and `branch` are the item's own deterministic checkout; `parent_worktree` and `parent_branch` are its enclosing owner's (an epic's) in the same repository, or the repository's working checkout and default base for a root; `owner_path` is that owner, `null` for a root. A child's placement therefore names its epic's branch and worktree as parent. `gw work dispatch` makes the placement real before launching; nothing here asks the coordinator to create, adopt or pin a checkout. A dispatch with no code repository (a workspace-only item) carries `placement: null`.
+- `live_finishes[]` — one entry per `--live` key at `finish`, in `--live` order: `key`, `path`, `merge_target`, `auto_merge` (the same verdict as a dispatch's, about the item alone: no claim, capacity or worktree gate applies to a worker already running), `finish_targets`. §4.3 step 0 reads this, never `dispatches[].auto_merge`.
 - `advances[]` — each: `path`, `reason`, `mode` (`advance`, `return`, or `repair`).
 - `blocked[]` — each: `path`, `kind` (one of exactly `deps`, `capacity`,
   `affects-overlap`, `effort-required`, `decisions`, `human`,
@@ -1451,25 +1452,28 @@ branch, step 0 — and relays everything else to the human. It never decides
 what the options *mean*; that is the worker's job.
 
 0. **Auto-answer the integration choice?** Answer it yourself, without mirroring, when
-   **both** hold. The answer is the dispatch's **strategy token**: the `default_strategy` of the first entry in that dispatch's `finish_targets` (from the same read-only plan entry as `auto_merge`) whose `default_strategy` is non-null, or `merge` when none has one:
+   **both** hold. The answer is the dispatch's **strategy token**: the `default_strategy` of the first entry in that dispatch's `finish_targets` (from the same `live_finishes[]` entry as `auto_merge`) whose `default_strategy` is non-null, or `merge` when none has one:
 
-   1. The sending dispatch's `auto_merge` is `true`. A live dispatch is
-      excluded from the plan's `dispatches[]` (it rides in `--live`), so read
-      the verdict from a fresh **read-only** plan that does not count the
-      sender as live:
+   1. The sending dispatch's `auto_merge` is `true`. A live dispatch is never
+      in the plan's `dispatches[]`, and that list is an admission schedule, not
+      a verdict: read the verdict from `live_finishes[]` in a fresh
+      **read-only** plan:
       1. Resolve the sender. The message's sender handle is `dispatch:<id>`;
          join that id to its `taskId` through §2.1's worker-list snapshot,
          then read that Task from `task-list`: its `task_title` is the
          dispatch key, and its `display_name` split on the first ` · ` is the
          path (§2.5.2's key-to-path rule). **Never** parse the question text.
-      2. Run `gw work orchestrate <work-path> --live <every live key except
-         that one> --json` and take the `dispatches[]` entry whose `key`
+      2. Run `gw work orchestrate <work-path> --live <every live key, the
+         sender's included> --json`, where `<work-path>` is the run's root as
+         in §2.2 (a child planned alone is its own root and is never
+         auto-merged), and take the `live_finishes[]` entry whose `key`
          equals the sender's key. Act on nothing else in that plan — launch,
          advance and record nothing from it.
-      3. If you cannot resolve the sender with certainty, if no entry carries
-         its key, or if more than one does, **mirror** — an unattributable
-         question is not a structurally identified case. Otherwise read that
-         entry's `auto_merge`.
+      3. If you cannot resolve the sender with certainty, if the plan has no
+         `live_finishes` field (an older `gw`), or if no entry or more than one
+         carries the sender's key, **mirror** — an unattributable question is
+         not a structurally identified case. Otherwise read that entry's
+         `auto_merge`.
    2. The question's `options` include that strategy token.
 
    `auto_merge` already folds in everything about *where* the merge lands:
@@ -1525,6 +1529,9 @@ what the options *mean*; that is the worker's job.
    ```
    auto-merged <work-path> -> <merge_target> (child of <root-path>; not mirrored)
    ```
+
+   Here `<work-path>` is the sender's path and `<merge_target>` comes from the
+   same `live_finishes[]` entry as the verdict.
 
    Go straight to step 2. **Steps 2 and 3 are not optional on this path**: an
    undelivered auto-answer strands the worker exactly as an undelivered human

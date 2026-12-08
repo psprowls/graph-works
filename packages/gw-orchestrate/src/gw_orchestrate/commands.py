@@ -161,6 +161,18 @@ def read_human_checkpoints(bundle_root: Path, item: WorkItem) -> HumanCheckpoint
 
 
 @dataclass(frozen=True, slots=True)
+class LiveFinish:
+    """The auto-merge verdict for one live finish worker. It is about the item,
+    not admission: the worker already runs, so no claim or slot gates it."""
+
+    key: str
+    path: str
+    merge_target: str
+    auto_merge: bool
+    finish_targets: tuple[FinishTarget, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class OrchestratePlan:
     path: str
     terminal: bool
@@ -179,6 +191,7 @@ class OrchestratePlan:
     human_checkpoints: Mapping[str, HumanCheckpoints] = field(default_factory=lambda: MappingProxyType({}))
     max_attend: int = 1
     attend_slots_free: int = 0
+    live_finishes: tuple[LiveFinish, ...] = ()
 
 
 #: The character budget for a session name. Orca renders it in a task row and
@@ -566,6 +579,29 @@ def _live_is_attend(
         return True
 
 
+def _candidate_phase(item: WorkItem, result: RouteResult) -> str:
+    """The phase a `_frontier` candidate would dispatch at."""
+    assert result.dispatch is not None, "every candidate carries a dispatch (see _frontier)"
+    on_dispatch_phase = result.on_dispatch.phase if result.on_dispatch else None
+    return item.phase or on_dispatch_phase or result.dispatch.stage
+
+
+def _merge_target(placement: Placement | None, owner: WorkItem | None, base: str) -> str:
+    """The branch an item merges into. With no code placement, the owner's
+    integration branch has the same deterministic name in every repository."""
+    if placement is not None:
+        return placement.parent_branch
+    return branch_name(owner.path, owner.type) if owner is not None else base
+
+
+def _auto_merge(*, phase: str, mode: str, supervise_merges: bool, owner: WorkItem | None, path: str, root: str) -> bool:
+    """Verdict for the coordinator's finish-relay question: only a non-root
+    item merging into its owner's integration branch (never the release base,
+    never the root's own finish) is auto-answered, and only when merges are
+    unsupervised."""
+    return phase == "finish" and mode == "relay" and not supervise_merges and owner is not None and path != root
+
+
 def plan(observation: Observation) -> OrchestratePlan:
     """The whole dispatch plan for `observation.root`'s subtree. Mutates nothing, reads nothing.
 
@@ -622,6 +658,12 @@ def plan(observation: Observation) -> OrchestratePlan:
     `plan.live`, holds its claims against every other candidate, and appears
     in neither `dispatches` nor `blocked` merely because its stage is still
     routable.
+
+    `OrchestratePlan.live_finishes` has one entry per live `finish` key, in
+    live order. Its `auto_merge` applies every condition about the item itself
+    (frontier candidacy at `finish`, repository and finish-plan evidence, a
+    resolvable `relay` profile, and `_auto_merge`) and none of the admission
+    gates: claims, capacity and worktree occupancy.
 
     `settings.max_attend` is the separate pool for dispatches whose resolved
     profile has `mode == "attend"`; `settings.max_parallel` covers every other
@@ -697,6 +739,51 @@ def plan(observation: Observation) -> OrchestratePlan:
         if repo is None:
             return None
         return compute(item, by_path, repo, worktrees_dir=worktrees, default_base=base_of(context))
+
+    def has_evidence(item_repo: ItemRepo | None, context: RepositoryContext | None) -> bool:
+        return item_repo is not None and (item_repo.path is None or context is not None)
+
+    def resolve(item: WorkItem, result: RouteResult) -> DispatchResolution:
+        state = state_for(items, item.path, hold=holds.get(item.path), stale_spec=stale.get(item.path, ()))
+        assert state is not None and result.dispatch is not None
+        return resolve_dispatch(dispatch_attributes(state, result.dispatch), rules=dispatch_rules)
+
+    routed = {item.path: result for item, result in candidates}
+
+    def live_finish_of(key: str, item: WorkItem) -> LiveFinish:
+        item_repo, context = evidence(item)
+        owner = enclosing_owner(item, by_path)
+        finish = finish_plans.get(item.path)
+        result = routed.get(item.path)
+        auto_merge = False
+        if (
+            result is not None
+            and _candidate_phase(item, result) == "finish"
+            and item.path not in repositories.refusals
+            and has_evidence(item_repo, context)
+            and finish is not None
+            and not finish.blockers
+        ):
+            try:
+                mode = resolve(item, result).profile.mode
+            except DispatchProfileError:
+                pass
+            else:
+                auto_merge = _auto_merge(
+                    phase="finish",
+                    mode=mode,
+                    supervise_merges=supervise_merges,
+                    owner=owner,
+                    path=item.path,
+                    root=root,
+                )
+        return LiveFinish(
+            key=key,
+            path=item.path,
+            merge_target=_merge_target(placement_of(item, item_repo, context), owner, base_of(context)),
+            auto_merge=auto_merge,
+            finish_targets=finish.targets if finish is not None else (),
+        )
 
     live_claims: list[Claim] = []
     # `(owner, member)` for a live item whose repository is unknown; a None
@@ -856,13 +943,11 @@ def plan(observation: Observation) -> OrchestratePlan:
             )
             continue
         item_repo, context = evidence(item)
-        if item_repo is None or (item_repo.path is not None and context is None):
+        if not has_evidence(item_repo, context):
             blocked.append(BlockedItem(item.path, "invalid", "repository evidence unavailable for this item"))
             continue
         # The stage decides which affects claims this candidate would hold.
-        assert result.dispatch is not None, "every candidate carries a dispatch (see _frontier)"
-        on_dispatch_phase = result.on_dispatch.phase if result.on_dispatch else None
-        phase = item.phase or on_dispatch_phase or result.dispatch.stage
+        phase = _candidate_phase(item, result)
         # No context here means `ItemRepo.path` is None: such items share the `<legacy>` identity.
         identity = context.identity if context is not None else "<legacy>"
         identities = [identity]
@@ -921,17 +1006,15 @@ def plan(observation: Observation) -> OrchestratePlan:
         # Keyed on `mode`, not on the `finish` stage -- a workspace may set
         # any stage to `relay`, and mode is the property that means "no human
         # is in the room but a decision is needed".
-        state = state_for(items, item.path, hold=holds.get(item.path), stale_spec=stale.get(item.path, ()))
-        assert state is not None
         try:
-            resolution = resolve_dispatch(dispatch_attributes(state, result.dispatch), rules=dispatch_rules)
+            resolution = resolve(item, result)
         except DispatchProfileError as exc:
             blocked.append(
                 BlockedItem(
                     path=item.path,
                     kind=exc.kind,
                     reason=(
-                        f"dispatch rules for stage {result.dispatch.stage!r}: {exc}; "
+                        f"dispatch rules for stage {cast(Dispatch, result.dispatch).stage!r}: {exc}; "
                         "check the shared/local dispatch file"
                     ),
                 )
@@ -994,24 +1077,18 @@ def plan(observation: Observation) -> OrchestratePlan:
         owner = enclosing_owner(item, by_path)
         if placement is not None:
             worktree = WorktreePlacement(str(placement.worktree), placement.branch, str(placement.parent_worktree))
-            merge_target = placement.parent_branch
         else:
             # No code placement (D-008): the workspace primary checkout, with no
-            # worktree claim. The owner's integration branch has the same
-            # deterministic name in every repository.
+            # worktree claim.
             worktree = WorktreePlacement(workspace, None, None)
-            merge_target = branch_name(owner.path, owner.type) if owner is not None else base_of(context)
-        has_integration_owner = owner is not None
-        # Verdict for the coordinator's finish-relay question: only a non-root
-        # item merging into its owner's integration branch (never the release
-        # base, never the root's own finish) is auto-answered, and only when
-        # merges are unsupervised.
-        auto_merge = (
-            phase == "finish"
-            and entry.mode == "relay"
-            and not supervise_merges
-            and has_integration_owner
-            and item.path != root
+        merge_target = _merge_target(placement, owner, base_of(context))
+        auto_merge = _auto_merge(
+            phase=phase,
+            mode=entry.mode,
+            supervise_merges=supervise_merges,
+            owner=owner,
+            path=item.path,
+            root=root,
         )
         own_claims = (Claim(WorktreeScope(str(placement.worktree)), "write", item.path),) if placement else ()
         claims = tuple(dict.fromkeys((*candidate_claims, *target_claims, *own_claims)))
@@ -1053,6 +1130,9 @@ def plan(observation: Observation) -> OrchestratePlan:
         human_checkpoints=MappingProxyType(human_checkpoints),
         max_attend=max_attend,
         attend_slots_free=attend_slots_free,
+        live_finishes=tuple(
+            live_finish_of(key, by_session[key]) for key in live if _live_phase(by_session[key], key) == "finish"
+        ),
     )
 
 
@@ -1117,6 +1197,10 @@ class OrchestrateResult:
     @property
     def live(self) -> tuple[str, ...]:
         return self.plan.live
+
+    @property
+    def live_finishes(self) -> tuple[LiveFinish, ...]:
+        return self.plan.live_finishes
 
     @property
     def dispatches(self) -> tuple[PlannedDispatch, ...]:
@@ -1244,6 +1328,7 @@ __all__ = [
     "BlockedItem",
     "HoldReport",
     "HumanCheckpoints",
+    "LiveFinish",
     "OrchestratePlan",
     "OrchestrateResult",
     "PlannedAdvance",

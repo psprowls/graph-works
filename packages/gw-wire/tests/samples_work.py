@@ -387,6 +387,26 @@ def orchestrate(*, busy: bool) -> object:
         attend_slots_free=1,
         supervise_merges=busy,
         live=("x",) if busy else (),
+        live_finishes=(
+            ns(
+                key="x",
+                path="work/f",
+                merge_target="epic/e-1a2b3c4d",
+                auto_merge=True,
+                finish_targets=(
+                    ns(
+                        repo=ns(name="ui", path=Path("/ui"), source="item"),
+                        worktree="/wt/f",
+                        source_branch="feature/f",
+                        target_branch="epic/e-1a2b3c4d",
+                        target_worktree="/wt/e",
+                        default_strategy="squash",
+                    ),
+                ),
+            ),
+        )
+        if busy
+        else (),
         dispatches=(dispatch,) if busy else (),
         plan=ns(
             finish_targets={},

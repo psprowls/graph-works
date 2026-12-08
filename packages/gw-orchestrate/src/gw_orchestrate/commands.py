@@ -14,8 +14,8 @@ owner's computed worktree or on the repository's default base -- in
 `WorktreePlacement(worktree, branch, parent_worktree)` on the dispatch. There
 is no action vocabulary, no adoption, no anchor preparation and no reader
 checkout: `gw work dispatch` makes the placement real through the gw-pipeline
-engine. An item with no code repository (workspace-only, or no repository
-resolved) has no placement and launches in the workspace primary checkout.
+engine. An item with no code repository (workspace-only with no landed
+descendant code, or no repository resolved) has no placement and launches in the workspace primary checkout.
 
 The frontier walk generalizes `hierarchy.descend()` from pick-one-leaf to
 collect-all, **reusing** its `child_gated` predicate, `PICK_ORDER` and
@@ -319,6 +319,7 @@ def _frontier(
     definition: PipelineDefinition,
     holds: Mapping[str, HoldFact] = MappingProxyType({}),
     stale: Mapping[str, tuple[str, ...]] = MappingProxyType({}),
+    landed: Mapping[str, tuple[str, ...]] = MappingProxyType({}),
 ) -> tuple[list[tuple[WorkItem, RouteResult]], list[PlannedAdvance], list[BlockedItem]]:
     """Every actionable node at or below *root*. Cycle-safe and depth-capped.
 
@@ -359,7 +360,9 @@ def _frontier(
             )
             continue
         children = snapshot.by_parent.get(path, ())
-        state = state_for(snapshot, path, hold=holds.get(path), stale_spec=stale.get(path, ()))
+        state = state_for(
+            snapshot, path, hold=holds.get(path), stale_spec=stale.get(path, ()), landed_code=bool(landed.get(path))
+        )
         if state is None:  # pragma: no cover -- `path` came out of `by_path`
             continue
         result = route(state, definition=definition)
@@ -626,7 +629,8 @@ def plan(observation: Observation) -> OrchestratePlan:
     with the repository's observed default base when its context is known.
     Placement is a pure function of those facts: nothing here stats a path,
     reads an inventory or chooses an action, so no placement-specific blocker
-    exists. An item with no code repository (workspace-only, or mapped in
+    exists. An item with no code repository (workspace-only with no landed
+    descendant code in its own repository, per `landed`, or mapped in
     `repositories.item_repos` to an `ItemRepo` with no path) has no placement
     entry and claims no worktree; its dispatch launches in `places.workspace`,
     the workspace primary checkout. A candidate absent from
@@ -683,6 +687,7 @@ def plan(observation: Observation) -> OrchestratePlan:
     item_repos, repo_contexts = repositories.item_repos, repositories.contexts
     finish_plans, checkpoints, stale = observation.finish_plans, observation.checkpoints, observation.stale
     holds = holds_by_path_in(observation.ledgers)
+    landed = observation.landed
     by_path = items.by_path
     worktrees = Path(places.worktrees_dir)
     # A session name carries a hash, so nothing recovers a path by parsing
@@ -714,7 +719,9 @@ def plan(observation: Observation) -> OrchestratePlan:
             attend_slots_free=0,
         )
 
-    candidates, advances, blocked = _frontier(items, root, definition=definition, holds=holds, stale=stale)
+    candidates, advances, blocked = _frontier(
+        items, root, definition=definition, holds=holds, stale=stale, landed=landed
+    )
     candidates = _sorted(candidates, dependent_counts(items, root))
 
     contexts_by_path = {
@@ -726,9 +733,12 @@ def plan(observation: Observation) -> OrchestratePlan:
         return item_repo, contexts_by_path.get(str(item_repo.path)) if item_repo and item_repo.path else None
 
     def code_repository(item: WorkItem, item_repo: ItemRepo | None) -> ItemRepo | None:
-        # A workspace-only item has no code placement wherever its affects resolve.
-        if item_repo is None or (touches_workspace(item.affects) and not code_affects(item.affects)):
+        # A workspace-only item has a code placement only where its descendants landed code in its own
+        # repository: the planner's form of `gw_pipeline.finish.code_item_repo`.
+        if item_repo is None:
             return None
+        if touches_workspace(item.affects) and not code_affects(item.affects):
+            return item_repo if item_repo.name in landed.get(item.path, ()) else None
         return item_repo
 
     def base_of(context: RepositoryContext | None) -> str:

@@ -104,7 +104,7 @@ from gw_pipeline.decision_owner import decision_mutation as _decision_mutation
 from gw_pipeline.decision_owner import planned_write as _planned_write
 from gw_pipeline.decision_owner import write_plan as _write_plan
 from gw_pipeline.execute_return import pending_return
-from gw_pipeline.finish import FinishTarget, resolve_finish_targets
+from gw_pipeline.finish import FinishTarget, descendant_receipt_repos, resolve_finish_targets
 from gw_pipeline.guidance.assembly import Guidance, assemble_guidance, write_guidance
 from gw_pipeline.landed import LandedMemo, stale_spec_for
 from gw_pipeline.mutate import Planned, Proposal, Round, apply_proposal, mutate
@@ -121,6 +121,7 @@ from okf_io.validate import Finding, Report
 from repositories_okf.repository import repository_rule
 from work_tracker_okf import decisions as _decisions
 from work_tracker_okf._selection import path_index
+from work_tracker_okf.affects import code_affects
 from work_tracker_okf.compose import (
     ArtifactBody,
     FilingCompositionPlan,
@@ -749,6 +750,11 @@ def _resolve_dispatch_with(
         return None, str(exc)
 
 
+def _landed_code(layout: WorkspaceLayout, item: WorkItem, by_path: Mapping[str, WorkItem]) -> bool:
+    """Whether descendants of a workspace-only *item* landed code; a code owner's route never depends on it."""
+    return not code_affects(item.affects) and bool(descendant_receipt_repos(layout, item, by_path))
+
+
 def _plan_route(
     layout: WorkspaceLayout,
     root: Path,
@@ -797,6 +803,7 @@ def _plan_route(
         selected_path,
         hold=hold_for(planned_items, root, selected_path),
         stale_spec=stale_spec_for(layout, planned_items, selected, memo=landed_memo),
+        landed_code=_landed_code(layout, selected, planned_items.by_path),
     )
     assert state is not None
     computed = route(state, definition=definition)
@@ -994,15 +1001,12 @@ def run_next(
     # Reload only when a repair was attempted (even a failed one may have touched disk); otherwise nothing was written.
     persisted_bundle = load_workspace_bundle(layout, ignore=IGNORE) if preview.normalizations else bundle
     persisted_items = load_items(persisted_bundle)
+    persisted_selected = persisted_items.by_path[preview.selected_path]
     persisted_state = state_for(
         persisted_items,
         preview.selected_path,
-        stale_spec=stale_spec_for(
-            layout,
-            persisted_items,
-            next(item for item in persisted_items if item.path == preview.selected_path),
-            memo=landed_memo,
-        ),
+        stale_spec=stale_spec_for(layout, persisted_items, persisted_selected, memo=landed_memo),
+        landed_code=_landed_code(layout, persisted_selected, persisted_items.by_path),
         hold=hold_for(
             persisted_items,
             persisted_bundle.root,
@@ -1109,7 +1113,9 @@ def run_work_queue(layout: WorkspaceLayout, *, session: ReadSession | None = Non
     Epics waiting on their children are included with that blocker, so no
     active item is silently dropped.
     The read session stays open for the whole pass: it supplies the snapshot and every artifact
-    body a title needs, so an unchanged primed index parses nothing (epic D-005, D-010).
+    body a title needs, so an unchanged primed index parses no work item or artifact body
+    (epic D-005, D-010). Finish receipts of resolved descendants are outside the session: they
+    are still read from disk and parsed for every routed owner without code `affects`.
     The routing overlay is built once at the first eligible item and never outlives the call.
     """
     config = _load_config(layout)

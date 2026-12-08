@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import MappingProxyType
 
 from gw_kernel.workspace.bundle import load_work_bundle
 from gw_kernel.workspace.dispatch import DispatchRule
@@ -23,9 +24,10 @@ from gw_kernel.workspace.provenance import default_base
 from gw_kernel.workspace.repos import ItemRepo, resolve_item_repo
 from gw_pipeline.decision_owner import LedgerReading, read_ledgers
 from gw_pipeline.execute_return import pending_return
-from gw_pipeline.finish import FinishPlan, resolve_finish_targets
+from gw_pipeline.finish import FinishPlan, descendant_receipt_repos, resolve_finish_targets
 from gw_pipeline.landed import stale_by_path
 from gw_pipeline.repo_context import RepositoryContext, observe_repository, repository_identity
+from work_tracker_okf.affects import code_affects
 from work_tracker_okf.items import WorkItem, load_items
 from work_tracker_okf.pipeline import PACKAGED_DEFINITION, PipelineDefinition
 from work_tracker_okf.snapshot import WorkSnapshot
@@ -93,6 +95,8 @@ class Observation:
     checkpoints: Mapping[str, HumanCheckpoints]
     stale: Mapping[str, tuple[str, ...]]
     ledgers: LedgerReading
+    #: Repositories each item without code `affects` has descendant code landed in; empty results are omitted.
+    landed: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
 def observe(
@@ -136,6 +140,7 @@ def observe(
         checkpoints=_checkpoints(bundle.root, items, subtree),
         stale=_stale(layout, items, subtree),
         ledgers=_ledgers(items, bundle.root),
+        landed=_landed(layout, items, subtree | live_finishes),
     )
 
 
@@ -302,6 +307,16 @@ def _checkpoints(bundle_root: Path, items: WorkSnapshot, subtree: Collection[str
 
 def _stale(layout: WorkspaceLayout, items: WorkSnapshot, subtree: Collection[str]) -> Mapping[str, tuple[str, ...]]:
     return stale_by_path(layout, items, {item.path for item in items if item.path in subtree and item.phase == "plan"})
+
+
+def _landed(layout: WorkspaceLayout, items: WorkSnapshot, members: Collection[str]) -> dict[str, tuple[str, ...]]:
+    # At every phase, so the planner and the dispatch engine (`code_item_repo`) always agree.
+    found = {
+        item.path: descendant_receipt_repos(layout, item, items.by_path)
+        for item in items
+        if item.path in members and not code_affects(item.affects)
+    }
+    return {path: repos for path, repos in found.items() if repos}
 
 
 def _ledgers(items: WorkSnapshot, bundle_root: Path) -> LedgerReading:

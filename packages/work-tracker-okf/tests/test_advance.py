@@ -908,3 +908,24 @@ def test_router_repair_and_advance_return_agree_for_a_reopened_epic():
     assert route.repair is not None
     assert route.repair == route.on_return
     assert plan.transition == route.on_return
+
+
+def test_advance_threads_landed_code() -> None:
+    child_path = "work/parent-int/children/bug-done"
+    parent = _stamped("Epic", affects=("gw:workspace",), child_paths=(child_path,))
+    child = make_item(
+        child_path,
+        type="Bug",
+        parent_path=parent.path,
+        ancestor_paths=(parent.path,),
+        work_status="resolved",
+        phase="done",
+    )
+
+    refused = advance((parent, child), parent.path, today=TODAY, landed_code=True)
+    assert refused.refusal == "resolved-in-required"
+    assert refused.changes == ()
+
+    plan = advance((parent, child), parent.path, today=TODAY, landed_code=True, resolved_in="abc1234")
+    assert plan.refusal is None
+    assert FieldChange("phase", "finish", "done") in plan.changes

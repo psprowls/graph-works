@@ -389,6 +389,7 @@ def advance_and_stamp(
     stale_spec: tuple[str, ...] = (),
     definition: PipelineDefinition = PACKAGED_DEFINITION,
     routing_items: Sequence[WorkItem] | None = None,
+    landed_code: bool = False,
 ) -> AdvanceOutcome:
     """Advance *path*, stamp its artifact, ensure its plan row -- in **one save**.
 
@@ -435,6 +436,7 @@ def advance_and_stamp(
         hold=hold,
         stale_spec=stale_spec,
         definition=definition,
+        landed_code=landed_code,
     )
     if plan.refusal is not None:
         return AdvanceOutcome(plan=plan, stamped=None, stamp_title=None, plan_row=False, written=False)

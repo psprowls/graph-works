@@ -663,3 +663,13 @@ def test_optional_plan_registers_only_an_existing_file(root: Path, present: bool
     assert bool(outcome.stamped) is present
     assert outcome.plan_row is present
     assert any(source.id == "plan" for source in load(page).fm.sources) is present
+
+
+def test_advance_and_stamp_threads_landed_code(root: Path) -> None:
+    epic = "work/epic-workspace"
+    write_item(root, epic, 'type: Epic\nwork_status: in-progress\nphase: finish\naffects: ["gw:workspace"]\n')
+    write_item(root, f"{epic}/children/bug-done", "type: Bug\nwork_status: resolved\nphase: done\n")
+
+    outcome = advance_and_stamp(load_bundle(root, ignore=IGNORE), epic, today=TODAY, landed_code=True)
+    assert outcome.plan.refusal == "resolved-in-required"
+    assert not outcome.written

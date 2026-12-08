@@ -49,7 +49,12 @@ from gw_pipeline.decision_owner import (
     locked_decision_owner,
 )
 from gw_pipeline.execute_return import return_dispatch_admission
-from gw_pipeline.finish import finish_read_guard, inspect_finish, resolve_finish_targets
+from gw_pipeline.finish import (
+    descendant_receipt_repos,
+    finish_read_guard,
+    inspect_finish,
+    resolve_finish_targets,
+)
 from gw_pipeline.landed import stale_spec_for
 from gw_pipeline.mutate import Proposal, apply_proposal
 from gw_pipeline.placement import Placement
@@ -489,6 +494,8 @@ def _route(s: _Snapshot, r: AdvanceRequest, resolved: _Resolved) -> _Routed | St
     resolved_repo, repo_note = resolved.repo, resolved.repo_note
     finish_blockers = resolved.finish_blockers
     stale = stale_spec_for(layout, items, item) if item is not None and not return_ else ()
+    by_path = {candidate.path: candidate for candidate in items}
+    landed = item is not None and not return_ and bool(descendant_receipt_repos(layout, item, by_path))
     outcome = advance_and_stamp(
         bundle,
         path,
@@ -501,6 +508,7 @@ def _route(s: _Snapshot, r: AdvanceRequest, resolved: _Resolved) -> _Routed | St
         return_=return_,
         hold=s.hold,
         stale_spec=stale,
+        landed_code=landed,
         definition=definition,
         routing_items=routing_items(bundle.root, items, definition=definition),
         dry_run=True,

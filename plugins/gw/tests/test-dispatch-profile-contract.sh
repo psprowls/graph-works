@@ -14,6 +14,33 @@ fail() {
   exit 1
 }
 
+# Chat coordinator contracts: Orca tells a worker to decide for itself when the chat that took its question has no running turn, so a chat coordinator is detected at bind and never waits in the background.
+RUN_BIND=$(awk '/^## 1\. Run bind/{f=1;next} /^## 2\. /{f=0} f' "$AUTO_DRIVE")
+for contract in \
+  '`coordinator_handle` from `orca orchestration run-list --json --full`' \
+  'Null means a **chat coordinator**' \
+  '`orca orchestration run-current --json --full` to return this Run' \
+  'this session is not bound' \
+  'on every resume'; do
+  printf '%s\n' "$RUN_BIND" | grep -F -- "$contract" >/dev/null || fail "auto-drive §1 chat coordinator check: $contract"
+done
+WAIT=$(awk '/^### 2\.7 Wait/{f=1;next} /^## 3\. /{f=0} f' "$AUTO_DRIVE")
+for contract in \
+  '**Chat coordinator (§1).**' \
+  'foreground call with `--timeout-s 480`' \
+  '600000 ms' \
+  '`--timeout-s 120`' \
+  'Never run the wait through a background task or a monitor' \
+  'Do not end the turn while a worker question is pending' \
+  'before using `AskUserQuestion`' \
+  'Orca will tell those workers to decide for themselves'; do
+  printf '%s\n' "$WAIT" | grep -F -- "$contract" >/dev/null || fail "auto-drive §2.7 chat coordinator rules: $contract"
+done
+for section in '^### 2\.5 ' '^### 4\.3 '; do
+  body=$(awk -v start="$section" '$0 ~ start {f=1;next} f && /^##/{f=0} f' "$AUTO_DRIVE")
+  printf '%s\n' "$body" | grep -F "§2.7's chat coordinator rules" >/dev/null || fail "auto-drive section $section points at the chat coordinator rules"
+done
+
 # Attend lifecycle prose contracts (Tasks 5/6): no remembered cards or unchecked receipts.
 grep -F '### 2.5.3 Attend cards' "$AUTO_DRIVE" >/dev/null || fail "auto-drive reconciles attend cards every cycle"
 grep -F 'attend-cards --tasks <task-list-json> --classification <classify-restart-json>' "$AUTO_DRIVE" >/dev/null || fail "attend cards come from the helper"

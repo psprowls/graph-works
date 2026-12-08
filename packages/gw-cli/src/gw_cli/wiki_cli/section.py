@@ -10,7 +10,7 @@ import typer
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_wiki.wiki_page import run_section_write
 from gw_wire.outcome import classify
-from gw_wire.wiki import section_write_payload
+from gw_wire.wiki import section_write_payload, section_write_refused_reason
 
 from gw_cli.errors import fail, fail_on
 from gw_cli.json_output import encode
@@ -39,14 +39,13 @@ def write(
     except OSError as exc:
         fail(str(exc), reason="io", json_mode=json_output, command=command, cause=exc)
     payload = section_write_payload(run)
-    # `unresolved` only renames classify's refusal for an unknown page; serve answers `refused` there.
     fail_on(
         classify(payload),
         payload,
         json_mode=json_output,
         command=command,
         refused=f"{run.refusal}: {page_id} ## {run.heading}",
-        refused_reason="unresolved" if run.refusal == "unknown-page" else "refused",
+        refused_reason=section_write_refused_reason(payload),
         incomplete_apply="section write was incomplete",
     )
     if json_output:

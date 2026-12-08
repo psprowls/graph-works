@@ -140,6 +140,7 @@ every apply 409 — fix the projection, never add a digest exclusion.
 | Successful apply | `200` |
 | `stale-plan` (changed digest, expired or future `as_of`) | `409` |
 | `refused` / `conflict` / `incomplete` on apply | `422` |
+| `unresolved` on a section apply whose plan refused `unknown-page` | `404` |
 | `incomplete-apply` | `500` |
 | Malformed body | `400` |
 | Non-JSON `Content-Type` | `415` |
@@ -163,6 +164,8 @@ Advance takes no placement parameters (`worktree`, `branch` are refused as unkno
 omitted or `null` paths mean sweep, while an empty paths list is `400`.
 Adding a mutation = one `MutationSpec` in `mutation_specs.py` +
 `mutation_routes()` in `ROUTES` + a golden regen.
+
+A spec's `refused_reason` names the envelope reason of a `refused` verdict and defaults to `refused`; section write uses `gw_wire.wiki.section_write_refused_reason`, the same helper `gw wiki section write` uses.
 
 A spec's `outcome` defaults to `gw_wire.outcome.classify`, which reads a closed set of payload keys; override it only for a fact the payload doesn't carry, and add the projection to the parity list in `packages/gw-wire/tests/test_outcome.py`.
 

@@ -24,6 +24,7 @@ from gw_wire.wiki import (
     repo_scan_outcome,
     repo_scan_payload,
     section_write_payload,
+    section_write_refused_reason,
 )
 from gw_wire.work import advance_payload, archive_payload, decision_payload
 from gw_work.archive.commands import ArchiveRun, run_archive
@@ -239,6 +240,7 @@ SECTION_WRITE = MutationSpec(
     ),
     run=_run_section,
     project=_project_section,
+    refused_reason=section_write_refused_reason,
 )
 
 

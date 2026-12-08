@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from doc_wiki_okf.ingest import DocumentBrief
 from gw_kernel.guidance.claims import ClaimRow, ClaimsRefresh
@@ -536,6 +536,14 @@ def section_write_payload(run: SectionWriteRun) -> dict[str, object]:
         "failures": list(run.failures),
         "commit": commit_payload(run.commit),
     }
+
+
+def section_write_refused_reason(payload: Mapping[str, Any]) -> Literal["unresolved", "refused"]:
+    """The envelope reason for a section write whose verdict is `refused`, for the CLI and serve alike.
+
+    A page id naming nothing is `unresolved`. It never decides whether the write fails.
+    """
+    return "unresolved" if payload["refusal"] == "unknown-page" else "refused"
 
 
 def proposal_file_payload(run: ProposalFileRun) -> dict[str, object]:

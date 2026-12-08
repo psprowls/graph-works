@@ -6,9 +6,11 @@ The inventory closure is the single place to widen when an equivalence test dive
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Sequence
+from pathlib import Path
 
 from okf_io import Bundle
 
+from work_tracker_okf.filing import archived_name
 from work_tracker_okf.hierarchy import declared_repo
 from work_tracker_okf.items import WorkItem, item_index
 from work_tracker_okf.mutation import MutationRefusal, WorkMutationPlan, _plan_path_mutation, _subtree_items
@@ -61,7 +63,24 @@ def plan_reparent(
     return plan_reparent_many(bundle, items, (source_path,), parent_path)
 
 
+def _name_archived_refusals(root: Path, source: WorkItem) -> list[MutationRefusal]:
+    """Refuse a promotion to a top-level name an archived item holds.
+
+    This asks the filesystem, not the snapshot: a partial load carries no
+    archived items, and an archived owned directory may have no page.
+    """
+    taken = archived_name(root, source.type, source.basename)
+    if taken is None:
+        return []
+    detail = (
+        f"{taken.held}: an archived item holds this name; "
+        f"rename the item to a free name such as {taken.free_basename} and retry"
+    )
+    return [MutationRefusal(source.path, "name-archived", detail)]
+
+
 def _source_refusals_and_mapping(
+    root: Path,
     items: Sequence[WorkItem],
     source: WorkItem | None,
     source_path: str,
@@ -86,6 +105,8 @@ def _source_refusals_and_mapping(
             refusals.append(MutationRefusal(item.path, "nested-release", "Release items remain root-only"))
     if parent_path is None:
         refusals.extend(_repo_lost_refusals(items, subtree, source_path))
+        if source.parent_path is not None and not source.archived:
+            refusals.extend(_name_archived_refusals(root, source))
 
     destination = f"work/{source.basename}" if parent_path is None else f"{child_lane(parent_path)}/{source.basename}"
     return refusals, _subtree_mapping(items, source_path, destination)
@@ -136,6 +157,7 @@ def plan_reparent_many(
     mapping: dict[str, str] = {}
     for source_path in source_paths:
         source_refusals, source_mapping = _source_refusals_and_mapping(
+            bundle.root,
             items,
             by_path.get(source_path),
             source_path,

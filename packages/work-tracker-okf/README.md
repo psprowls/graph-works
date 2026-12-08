@@ -108,6 +108,8 @@ if plan.refusal is None:
     apply(plan)
 ```
 
+A top-level name stays taken after its item is archived, because archiving does not change an item's identity. `plan_filing` and a reparent to the top level refuse `name-archived` when `work/_archive/<name>.md` or `work/_archive/<name>/` exists, and suggest the first free suffixed name; neither renames on its own. Child names may repeat, since a child's path includes its parent's.
+
 Archive, reparent, and Release-adoption planners map the complete owned subtree,
 including nested attachments and every descendant. The workspace transaction
 executor applies those plans atomically and reconciles every affected index.

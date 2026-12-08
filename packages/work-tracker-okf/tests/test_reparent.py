@@ -752,3 +752,35 @@ def test_dependency_closure_tolerates_unknown_targets() -> None:
 
     graph = {"a": ["missing"]}
     assert dependency_closure(["a"], lambda p: graph.get(p, ())) == {"a", "missing"}
+
+
+@pytest.mark.parametrize("held_by", ["page", "directory"])
+def test_promotion_to_a_name_held_by_an_archived_item_is_refused(held_by: str, tmp_path: Path) -> None:
+    _release, _epic, feature = _tree(tmp_path)
+    if held_by == "page":
+        write_item(tmp_path, "work/_archive/feature-import", "type: Feature\nwork_status: resolved\n")
+        held = "work/_archive/feature-import.md"
+    else:
+        (tmp_path / "work" / "_archive" / "feature-import").mkdir(parents=True)
+        held = "work/_archive/feature-import/"
+    bundle = load_bundle(tmp_path)
+
+    plan = plan_reparent(bundle, load_items(bundle), feature, None)
+
+    assert [(refusal.path, refusal.kind) for refusal in plan.refusals] == [(feature, "name-archived")]
+    assert held in plan.refusals[0].detail
+    assert "feature-import-2" in plan.refusals[0].detail
+    assert not plan.ok
+
+
+def test_an_archived_top_level_name_does_not_block_a_nested_move_or_other_refusals(tmp_path: Path) -> None:
+    _release, _epic, feature = _tree(tmp_path)
+    other = "work/epic-other"
+    write_item(tmp_path, other, "type: Epic\nwork_status: open\n")
+    write_item(tmp_path, "work/_archive/feature-import", "type: Feature\nwork_status: resolved\n")
+    bundle = load_bundle(tmp_path)
+    items = load_items(bundle)
+
+    assert plan_reparent(bundle, items, feature, other).ok
+    archived = plan_reparent(bundle, items, "work/_archive/feature-import", None)
+    assert "name-archived" not in {refusal.kind for refusal in archived.refusals}

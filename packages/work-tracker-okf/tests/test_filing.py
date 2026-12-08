@@ -314,3 +314,49 @@ def test_no_hint_when(vault: Path, section_set, parent_type, type_, affects, nes
     plan = plan_filing(vault, items, seed(parent_path=parent_path, type=type_, affects=affects), section_set)
     assert plan.refusal is None
     assert AFFECTS_HINT not in plan.warnings
+
+
+def _archive_page(vault: Path, basename: str) -> None:
+    archive = vault / "work" / "_archive"
+    archive.mkdir(parents=True, exist_ok=True)
+    (archive / f"{basename}.md").write_text("archived", encoding="utf-8")
+
+
+@pytest.mark.parametrize("held_by", ["page", "directory"])
+def test_a_top_level_name_held_by_an_archived_item_is_refused(held_by: str, vault: Path, section_set) -> None:
+    if held_by == "page":
+        _archive_page(vault, "feature-child")
+        held = "work/_archive/feature-child.md"
+    else:
+        (vault / "work" / "_archive" / "feature-child").mkdir(parents=True)
+        held = "work/_archive/feature-child/"
+    plan = plan_filing(vault, (), seed(), section_set)
+    assert plan.refusal == "name-archived"
+    assert held in plan.detail
+    assert "--name child-2" in plan.detail
+
+
+def test_the_suggested_name_is_free_in_both_lanes(vault: Path, section_set) -> None:
+    _archive_page(vault, "feature-child")
+    (vault / "work" / "feature-child-2.md").write_text("live", encoding="utf-8")
+    (vault / "work" / "feature-child-3").mkdir()
+    _archive_page(vault, "feature-child-4")
+    (vault / "work" / "_archive" / "feature-child-5").mkdir()
+    assert "--name child-6" in plan_filing(vault, (), seed(), section_set).detail
+
+
+def test_the_suggested_name_survives_the_word_cap(vault: Path, section_set) -> None:
+    _archive_page(vault, "tech-debt-one-two-three-four-five-six")
+    refused = plan_filing(vault, (), seed(type="TechDebt", name="one two three four five six seven"), section_set)
+    assert "--name one-two-three-four-five-2" in refused.detail
+    retried = plan_filing(vault, (), seed(type="TechDebt", name="one-two-three-four-five-2"), section_set)
+    assert retried.refusal is None
+    assert retried.path == "work/tech-debt-one-two-three-four-five-2"
+
+
+def test_a_child_may_reuse_an_archived_top_level_name(vault: Path, section_set) -> None:
+    _archive_page(vault, "feature-child")
+    parent = make_item("work/epic-parent", type="Epic")
+    plan = plan_filing(vault, (parent,), seed(parent_path=parent.path), section_set)
+    assert plan.refusal is None
+    assert plan.path == "work/epic-parent/children/feature-child"

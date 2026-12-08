@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from itertools import count
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal
@@ -32,6 +33,7 @@ from work_tracker_okf.vocabulary import (
 FilingRefusal = Literal[
     "page-exists",
     "directory-exists",
+    "name-archived",
     "unknown-type",
     "unknown-parent",
     "invalid-parent-type",
@@ -142,6 +144,45 @@ def compose_basename(type: str, name: str) -> tuple[str, tuple[str, ...]]:
     elif len(tokens) > _MAX_WORDS_CLEAN:
         warnings.append(f"name words: {len(tokens)} words kept (recommended 1-{_MAX_WORDS_CLEAN})")
     return f"{prefix}-{'-'.join(tokens)}", tuple(warnings)
+
+
+@dataclass(frozen=True, slots=True)
+class ArchivedName:
+    """A top-level basename an archived item holds, and the first free replacement."""
+
+    held: str
+    """The bundle-relative archived page, or owned directory with a trailing slash."""
+    free_name: str
+    """The replacement as a `--name` value, without the type prefix."""
+    free_basename: str
+
+
+def _is_taken(root: Path, path: str) -> bool:
+    return item_page(path).path(root).exists() or owned_dir(path).path(root).exists()
+
+
+def archived_name(root: Path, type: str, basename: str) -> ArchivedName | None:
+    """Report an archived top-level item holding *basename*, or None when none does.
+
+    An item keeps its identity when it is archived, so reusing its name would
+    give two items one identity (and one archive destination).
+    """
+    archived = f"work/_archive/{basename}"
+    if item_page(archived).path(root).exists():
+        held = item_page(archived).rel
+    elif owned_dir(archived).path(root).exists():
+        held = f"{owned_dir(archived).rel}/"
+    else:
+        return None
+    prefix = SLUG_PREFIXES.get(type)
+    stem = f"{prefix}-" if prefix is not None and basename.startswith(f"{prefix}-") else ""
+    # One word short of the cap, so the suffix is never truncated away.
+    words = basename.removeprefix(stem).split("-")[: _MAX_WORDS_HARD_CAP - 1]
+    for number in count(2):
+        name = "-".join((*words, str(number)))
+        if not any(_is_taken(root, f"{lane}/{stem}{name}") for lane in ("work", "work/_archive")):
+            break
+    return ArchivedName(held=held, free_name=name, free_basename=f"{stem}{name}")
 
 
 def _freeze_yaml(value: object) -> object:
@@ -345,6 +386,15 @@ def plan_filing(root: Path, items: Sequence[WorkItem], seed: FilingSeed, section
             "directory-exists",
             f"{owner}: an owned directory already exists here",
         )
+    if parent is None and (taken := archived_name(root, seed.type, basename)) is not None:
+        return _refused(
+            seed,
+            path,
+            target,
+            owner,
+            "name-archived",
+            f"{taken.held}: an archived item holds this name; pass --name {taken.free_name}",
+        )
 
     required_directories = [references_dir(path).rel]
     required_indexes: list[str] = []
@@ -406,10 +456,12 @@ def apply(plan: FilingPlan) -> Path:
 
 
 __all__ = [
+    "ArchivedName",
     "FilingPlan",
     "FilingRefusal",
     "FilingSeed",
     "apply",
+    "archived_name",
     "compose_basename",
     "plan_filing",
     "slugify",

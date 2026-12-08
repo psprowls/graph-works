@@ -57,6 +57,8 @@ FAILURE_REASONS: frozenset[str] = frozenset(
         "reason-missing",
     }
 )
+# The Task statuses a worker report produces.
+_SETTLED_STATUSES = ("completed", "failed")
 PROBE_OUTCOMES = ("submitted-heartbeat", "submitted-transcript", "nudged", "inconclusive", "no-terminal", "skipped")
 DELIVERY_READ_LIMIT = 200
 DELIVERY_READS = 3
@@ -422,6 +424,8 @@ def _validate_persisted(a: dr.Attempt, key: str) -> None:
             optional = {"receipt": _valid_receipt}
         elif name == "probe":
             optional = {"delivery": lambda v: v in delivery.DELIVERY_OUTCOMES}
+        elif name == "task-update":
+            optional = {"task_status": lambda v: v in _SETTLED_STATUSES}
         _shape(state.result, f"{name}.result", schema, optional)
         if state.state == "done":
             if name == "create" and a.task_id is None:
@@ -1077,8 +1081,27 @@ def _profile(c: _Dispatch) -> tuple[str, str | None, str | None]:
 
 def _task_update(c: _Dispatch) -> None:
     assert c.result.task_id is not None
-    c.port.task_update(c.result.run_id, c.result.task_id, "dispatched")
+    try:
+        c.port.task_update(c.result.run_id, c.result.task_id, "dispatched")
+    except BackendError as exc:
+        # A worker that reports before this call leaves no active Dispatch, so
+        # Orca refuses (mutating nothing). A settled Task proves the stage ran.
+        status = _settled_status(c) if getattr(exc, "code", None) == "task_not_startable" else None
+        if status is None:
+            raise
+        c.mark("done", result={"task_status": status})
+        return
     c.mark("done")
+
+
+def _settled_status(c: _Dispatch) -> str | None:
+    """The Task's status when a worker report settled it; `None` when unsettled, missing or unreadable."""
+    try:
+        tasks = c.port.task_list(c.result.run_id)
+    except BackendError:
+        return None
+    status = next((task["status"] for task in tasks if task["id"] == c.result.task_id), None)
+    return status if status in _SETTLED_STATUSES else None
 
 
 def _begin(c: _Dispatch) -> bool:

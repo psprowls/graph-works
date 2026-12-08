@@ -5,6 +5,10 @@ A unit is what the gate checks as one thing. `okf-io` and `okf-ext` share the
 root `testpaths` and one bare `uv run`, so they are one unit named `okf-io`;
 `okf-ext` is an alias for it.
 
+The gate manifest adds two units that are not packages: `plugin`, and `guards`,
+the tests under `tests/guards/` that read trees outside any one package's
+dependency closure. `guards` hashes `GUARDS_INPUTS` and nothing depends on it.
+
     package_units.py names            one unit name per line
     package_units.py env <name>       shell assignments for `check-pkg` to eval
     package_units.py mypy-jobs        "<arm>/<unit> <command...>" per line, every unit x arm
@@ -92,6 +96,14 @@ SHARED_INPUTS: tuple[str, ...] = (
     "scripts/affected_packages.py",
 )
 
+GUARDS_INPUTS: tuple[str, ...] = (
+    "packages/**",
+    "plugins/**",
+    "docs/**",
+    "scripts/**",
+    "tests/guards/**",
+)
+
 
 def gate_manifest(root: Path, *, cpu_count: int, jobs: int) -> dict[str, object]:
     """Describe the gate using the package-unit and dependency tables."""
@@ -120,6 +132,15 @@ def gate_manifest(root: Path, *, cpu_count: int, jobs: int) -> dict[str, object]
             "depends_on": ["gw-cli"],
             "command": "just test-plugin",
             "env": {},
+        }
+    )
+    units.append(
+        {
+            "name": "guards",
+            "inputs": list(GUARDS_INPUTS),
+            "depends_on": [],
+            "command": "just test-guards",
+            "env": {"PYTEST_XDIST_AUTO_NUM_WORKERS": workers},
         }
     )
     return {

@@ -10,11 +10,8 @@ loops still iterate, but nothing exercises them at length > 1 any more."""
 from __future__ import annotations
 
 import json
-import os
 import re
-import subprocess
 import sys
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -47,8 +44,7 @@ def _seed_settings(repo_root: Path, data: object) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
-def test_hook_internal_type_and_default_script_helpers_cover_runtime_variants(tmp_path: Path) -> None:
-    assert hooks._default_scripts_dir().is_dir()
+def test_hook_internal_type_helpers_cover_runtime_variants(tmp_path: Path) -> None:
     assert [hooks._json_type(value) for value in (True, "s", 1.5, object())] == [
         "boolean",
         "string",
@@ -56,13 +52,6 @@ def test_hook_internal_type_and_default_script_helpers_cover_runtime_variants(tm
         "object",
     ]
     assert hooks._validate_settings(tmp_path / "settings.json", {"hooks": {"Stop": [{}]}}) == {"hooks": {"Stop": [{}]}}
-
-
-def test_enable_uses_packaged_default_script_directory(tmp_path: Path) -> None:
-    repo_root = tmp_path / "repo"
-    repo_root.mkdir()
-    result = apply("enable", "transcript", repo_root)
-    assert result.added == ("session-end-transcript-capture.py",)
 
 
 def test_settings_read_oserror_is_wrapped(tmp_path: Path, monkeypatch) -> None:
@@ -370,16 +359,6 @@ def test_for_feature_raises_hookserror_on_unknown_feature():
         HookWiring.for_feature("bogus")  # type: ignore[arg-type]
 
 
-def test_default_scripts_dir_resolves_every_wiring_script():
-    from gw_kernel.hooks import _default_scripts_dir
-
-    default_dir = _default_scripts_dir()
-    # A source checkout resolves to the plugin tree, not the packaged copy.
-    assert default_dir.as_posix().endswith("/plugins/gw/hooks/examples")
-    for wiring in HookWiring.for_feature("transcript"):
-        assert (default_dir / wiring.script).is_file()
-
-
 def test_enable_over_a_legacy_sh_registration_replaces_it(tmp_path):
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
@@ -554,145 +533,3 @@ def test_hook_command_binds_the_running_interpreter_and_quotes_for_this_platform
     command = hooks._hook_command(script)
 
     assert command == hooks._quote_command([sys.executable, str(script)])
-
-
-def _assert_wheel_enables_every_hook(wheel: Path, tmp_path: Path) -> None:
-    site_packages = tmp_path / "site-packages"
-    with zipfile.ZipFile(wheel) as archive:
-        script = "gw_kernel/_hook_scripts/session-end-transcript-capture.py"
-        assert script in archive.namelist()
-        assert b"from gw_" + b"pipeline.transcript_capture import" in archive.read(script)
-        metadata = archive.read("gw_kernel-0.7.0.dist-info/METADATA").decode("utf-8")
-        assert "Name: gw-kernel\n" in metadata
-        assert "Version: 0.7.0\n" in metadata
-        archive.extractall(site_packages)
-
-    repo_root = tmp_path / "repo"
-    repo_root.mkdir()
-    smoke = """
-import json
-import os
-import shlex
-import subprocess
-import sys
-from datetime import date
-from pathlib import Path, PurePath
-
-import gw_kernel
-from gw_kernel import apply_init, plan_init
-from gw_kernel.hooks import apply
-
-assert Path(gw_kernel.__file__).resolve().is_relative_to(Path(sys.argv[2]).resolve())
-repo_root = Path(sys.argv[1])
-transcript = apply("enable", "transcript", repo_root)
-settings = json.loads(transcript.settings_path.read_text(encoding="utf-8"))
-commands = [
-    hook["command"]
-    for entries in settings["hooks"].values()
-    for entry in entries
-    for hook in entry["hooks"]
-]
-assert transcript.added == ("session-end-transcript-capture.py",)
-assert len(commands) == 1
-command = commands[0]
-if sys.platform == "win32":
-    tokens = [t.strip('"') for t in shlex.split(command, posix=False)]
-else:
-    tokens = shlex.split(command)
-assert tokens[0] == sys.executable
-assert PurePath(tokens[-1]).parts[-2:] == ("_hook_scripts", "session-end-transcript-capture.py")
-
-layout = apply_init(plan_init(repo_root / ".works", today=date(2026, 8, 23), topic="Hook test")).layout
-work_path = "work/feature-installed-hook"
-page = layout.bundle_dir / f"{work_path}.md"
-page.parent.mkdir(parents=True, exist_ok=True)
-page.write_text("---\\ntype: Feature\\n---\\n", encoding="utf-8")
-layout.cache_dir.mkdir(parents=True, exist_ok=True)
-(layout.cache_dir / "active-work.json").write_text(
-    json.dumps({"path": work_path, "phase": "execute"}) + "\\n",
-    encoding="utf-8",
-)
-source = repo_root / "session.jsonl"
-source.write_text('{"event":"installed"}\\n', encoding="utf-8")
-environment = os.environ.copy()
-environment["GRAPH_WORKS_DIR"] = str(layout.root)
-environment["GRAPH_WORKS_TRANSCRIPT_CAPTURE_TRACE_LOG"] = str(repo_root / "trace.log")
-completed = subprocess.run(
-    commands[0],
-    shell=True,
-    cwd=repo_root,
-    env=environment,
-    input=json.dumps({"session_id": "installed-wheel", "transcript_path": str(source)}),
-    capture_output=True,
-    text=True,
-)
-assert completed.returncode == 0, completed.stderr
-destination = layout.bundle_dir / work_path / "references" / "03-execute-transcript.jsonl"
-assert destination.read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
-"""
-    environ = os.environ.copy()
-    environ["PYTHONPATH"] = str(site_packages)
-    completed = subprocess.run(
-        [sys.executable, "-c", smoke, str(repo_root), str(site_packages)],
-        cwd=tmp_path,
-        env=environ,
-        capture_output=True,
-        text=True,
-    )
-    assert completed.returncode == 0, completed.stderr
-
-
-def test_built_wheel_enables_every_hook_from_packaged_scripts(tmp_path):
-    """A wheel install must not depend on the monorepo's plugin checkout."""
-    workspace_root = Path(__file__).resolve().parents[3]
-    dist_dir = tmp_path / "dist"
-    subprocess.run(
-        [
-            "uv",
-            "build",
-            "--wheel",
-            "packages/gw-kernel",
-            "--out-dir",
-            str(dist_dir),
-        ],
-        cwd=workspace_root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    wheel = next(dist_dir.glob("gw_kernel-0.7.0-*.whl"))
-
-    _assert_wheel_enables_every_hook(wheel, tmp_path)
-
-
-def test_sdist_builds_a_wheel_with_every_packaged_hook(tmp_path):
-    """The source distribution must carry everything needed for its wheel."""
-    workspace_root = Path(__file__).resolve().parents[3]
-    sdist_dir = tmp_path / "sdist"
-    subprocess.run(
-        [
-            "uv",
-            "build",
-            "--package",
-            "gw-kernel",
-            "--sdist",
-            "--out-dir",
-            str(sdist_dir),
-        ],
-        cwd=workspace_root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    sdist = next(sdist_dir.glob("gw_kernel-0.7.0.tar.gz"))
-    wheel_dir = tmp_path / "wheel-from-sdist"
-    completed = subprocess.run(
-        ["uv", "build", str(sdist), "--wheel", "--out-dir", str(wheel_dir)],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-    )
-    assert completed.returncode == 0, completed.stderr
-    wheel = next(wheel_dir.glob("gw_kernel-0.7.0-*.whl"))
-
-    _assert_wheel_enables_every_hook(wheel, tmp_path / "smoke")

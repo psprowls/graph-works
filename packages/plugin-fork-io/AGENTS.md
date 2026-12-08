@@ -208,7 +208,7 @@ and envelope; blocked text output includes candidate location.
 
 `test_cli_lifecycle.py` runs the installed console script in an external temporary
 Git client and verifies CLI operations never stage or commit. Ordinary client
-commits remain independent of acceptance. `test_companion_contracts.py` enforces
+commits remain independent of acceptance. `tests/guards/plugin-fork-io/test_companion_contracts.py` enforces
 metadata and command examples for optional skills in `plugins/plugin-fork`; these
 are not runtime dependencies or part of GW plugin registration/packaging.
 

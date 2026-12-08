@@ -18,7 +18,7 @@ package below this one (`okf-io`, `okf-ext`, `code-wiki-okf`,
 `models-io`, `subagents-io`) receives resolved paths as plain arguments —
 none of them has a `graph_dir(workspace)`-shaped function, and none of them
 imports `gw_kernel`. An import-linter `layers` contract in the root
-`pyproject.toml` enforces the direction; `tests/test_kernel_boundaries.py`
+`pyproject.toml` enforces the direction; `tests/guards/gw-kernel/test_kernel_boundaries.py`
 covers the half import-linter's `grimp` cannot see (a module inside this
 package importing its own top-level `gw_kernel`, which would let one
 vertical pull in every other vertical through the front door).
@@ -188,7 +188,7 @@ because `discovery.resolve` calls `read(path)` before a layout exists.
 
 `config-io`'s write path is read-mutate-write, so a write never goes through
 `PlainYamlStore` construction inside the seam itself: only `manifest_store`
-and `set_value` construct it, and `tests/test_workspace_store_boundary.py`
+and `set_value` construct it, and `tests/guards/gw-kernel/test_workspace_store_boundary.py`
 pins the permitted construction sites at exactly those two.
 `gw config set`/`unset` re-resolve the key through
 `manifest.resolve_checked_key`, then write through

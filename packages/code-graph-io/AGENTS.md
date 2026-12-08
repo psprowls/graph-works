@@ -152,7 +152,7 @@ run SQL against it. Every other package reaches the graph through a
 `open_writer(graph_dir=…)`. The conn-level modules — `queries`, `upsert`,
 `resolve`, `store`, `schema` — are code-graph-io-internal; callers use the
 handle API, the record dataclasses, and the error classes re-exported from
-the `code_graph_io` top level instead. `tests/test_db_boundary.py` walks
+the `code_graph_io` top level instead. `tests/guards/code-graph-io/test_db_boundary.py` walks
 every other package's `src/` and fails on a `"code.db"` literal or an import
 of those five internal modules — this is a live gate, not just a convention
 in prose.

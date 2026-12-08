@@ -102,6 +102,8 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "ANN", "PTH"]
 "packages/workflow-local/tests/**" = ["ANN"]
 "packages/workflow-orca/tests/**" = ["ANN"]
 "packages/gw-cli/tests/**" = ["ANN"]
+# Guards moved out of the package suites above keep the same exemption.
+"tests/guards/*/**" = ["ANN"]
 "packages/gw-wiki/src/gw_wiki/prompts/_fragments/*.py" = ["E501"]
 "packages/gw-wiki/src/gw_wiki/query/prompts/code_reader.py" = ["E501"]
 "packages/gw-wiki/src/gw_wiki/query/prompts/synthesizer.py" = ["E501"]

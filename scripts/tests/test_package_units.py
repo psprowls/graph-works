@@ -9,6 +9,7 @@ import json
 import shlex
 import subprocess
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -18,21 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from package_units import ALIASES, ARMS, UNITS, gate_manifest, main, mypy_command, resolve
 
 REPO = Path(__file__).resolve().parents[2]
-
-
-def test_units_cover_every_package_dir_once() -> None:
-    dirs = {p.parent.name for p in (REPO / "packages").glob("*/pyproject.toml")}
-    covered = {u.name for u in UNITS} | set(ALIASES)
-    assert covered == dirs
-    assert len({u.name for u in UNITS}) == len(UNITS) == 20
-
-
-def test_every_unit_path_exists() -> None:
-    for unit in UNITS:
-        for rel in (*unit.src, *unit.lint):
-            assert (REPO / rel).is_dir(), (unit.name, rel)
-        if unit.testpath:
-            assert (REPO / unit.testpath).is_dir(), (unit.name, unit.testpath)
 
 
 def test_okf_ext_is_an_alias_and_its_paths_ride_with_okf_io() -> None:
@@ -143,11 +129,11 @@ def test_gate_manifest_units_and_dependencies_match_the_tables() -> None:
     from affected_packages import dependency_graph
 
     data = gate_manifest(REPO, cpu_count=12, jobs=3)
-    assert [unit["name"] for unit in data["units"]] == [*(unit.name for unit in UNITS), "plugin"]
+    assert [unit["name"] for unit in data["units"]] == [*(unit.name for unit in UNITS), "plugin", "guards"]
     graph = dependency_graph(REPO)
-    for unit in data["units"][:-1]:
+    for unit in data["units"][:-2]:
         assert set(unit["depends_on"]) == graph[unit["name"]], unit["name"]
-    assert data["units"][-1] == {
+    assert data["units"][-2] == {
         "name": "plugin",
         "inputs": ["plugins/**"],
         "depends_on": ["gw-cli"],
@@ -170,25 +156,7 @@ def test_gate_manifest_shape() -> None:
 
 def test_gate_manifest_worker_count_has_a_floor_of_one() -> None:
     data = gate_manifest(REPO, cpu_count=1, jobs=3)
-    assert all(unit["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "1"} for unit in data["units"][:-1])
-
-
-def test_every_unit_input_matches_a_tracked_file() -> None:
-    tracked = subprocess.run(
-        ["git", "ls-files"],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout.splitlines()
-    data = gate_manifest(REPO, cpu_count=12, jobs=3)
-    for unit in data["units"]:
-        for pattern in unit["inputs"]:
-            prefix = pattern.removesuffix("/**")
-            assert any(path.startswith(prefix + "/") for path in tracked), (unit["name"], pattern)
-    # Shared patterns may match nothing until a future addition must invalidate all units.
-    assert "conftest.py" in data["shared_inputs"]
+    assert all(unit["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "1"} for unit in data["units"] if unit["name"] != "plugin")
 
 
 def test_gate_json_stdout_is_pure_json(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -218,7 +186,7 @@ def test_root_conftest_addition_and_deletion_invalidate_every_manifest_unit() ->
     added = gate_units.unit_hashes(manifest, present, ())
     deleted = gate_units.unit_hashes(manifest, absent, ())
     assert set(before) == {unit["name"] for unit in data["units"]}
-    assert len(before) == 21
+    assert len(before) == 22
     assert all(before[name] != added[name] for name in before)
     assert all(added[name] != deleted[name] for name in before)
     assert deleted == before
@@ -259,3 +227,41 @@ def test_interface_units_are_renamed() -> None:
         assert unit.cov == (f"--cov={module}",)
         assert sum(u.name == name for u in UNITS) == 1
     assert not any(u.name.startswith("graph-works-") for u in UNITS)
+
+
+def _manifest() -> dict:
+    return gate_manifest(REPO, cpu_count=6, jobs=3)
+
+
+def test_guards_unit_shape() -> None:
+    units = {u["name"]: u for u in _manifest()["units"]}
+    guards = units["guards"]
+    assert guards["inputs"] == ["packages/**", "plugins/**", "docs/**", "scripts/**", "tests/guards/**"]
+    assert guards["depends_on"] == []
+    assert guards["command"] == "just test-guards"
+    assert guards["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "2"}
+    assert not any("guards" in u["depends_on"] for u in units.values())
+
+
+def _closure_globs(units: dict, name: str) -> list[str]:
+    seen, frontier = {name}, [name]
+    while frontier:
+        for dep in units[frontier.pop()]["depends_on"]:
+            if dep not in seen:
+                seen.add(dep)
+                frontier.append(dep)
+    return [g for n in seen for g in units[n]["inputs"]]
+
+
+def test_d33fa363_change_reaches_guards_but_not_kernel_hash() -> None:
+    units = {u["name"]: u for u in _manifest()["units"]}
+    path = "packages/gw-pipeline/src/gw_pipeline/decision_owner.py"
+    assert any(fnmatchcase(path, g) for g in units["guards"]["inputs"])
+    assert not any(fnmatchcase(path, g) for g in _closure_globs(units, "gw-kernel"))
+
+
+def test_guards_only_change_touches_no_package_unit_hash() -> None:
+    units = {u["name"]: u for u in _manifest()["units"]}
+    path = "tests/guards/gw-kernel/test_bundle_walk_guard.py"
+    hit = {n for n in units if any(fnmatchcase(path, g) for g in _closure_globs(units, n))}
+    assert hit == {"guards"}

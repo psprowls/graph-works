@@ -47,6 +47,5 @@ conftest. Scratch fixture authorship through kernel init APIs, injected test roo
 and authored manifests is allowed; it grants no production discovery exemption.
 
 `test_pipeline_boundaries.py` scans source and tests, grouped/ancestor/aliased
-imports, discovery and direct manifest reads. Kernel's shared source-path guards
-also scan this root. Run `just check-pkg gw-pipeline` for both mypy arms and the
+imports, discovery and direct manifest reads. Its all-package walks live in `tests/guards/gw-pipeline/test_pipeline_boundaries.py`, and kernel's shared source-path guards (`tests/guards/gw-kernel/`) also scan this root; `just test-guards` runs both. Run `just check-pkg gw-pipeline` for both mypy arms and the
 unchanged 95% branch floor. Version is static 0.1.0; Python >=3.12.

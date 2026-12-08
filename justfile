@@ -131,6 +131,8 @@ test:
     export PYTEST_XDIST_AUTO_NUM_WORKERS="$workers"
     pkgs=(_test-okf _test-code-graph-io _test-code-wiki-okf _test-work-tracker-okf _test-config-io _test-plugin-fork-io _test-models-io _test-subagents-io _test-doc-wiki-okf _test-repositories-okf _test-gw-kernel _test-gw-pipeline _test-gw-work _test-gw-orchestrate _test-gw-wiki _test-workflow-local _test-workflow-orca _test-gw-wire _test-gw-cli _test-gw-serve)
     printf '%s\n' "${pkgs[@]}" | xargs -P "$jobs" -I{} just {}
+    # The cross-tree tests, alone: they sync every package, and get every core.
+    PYTEST_XDIST_AUTO_NUM_WORKERS="$ncpu" just test-guards
 
 _test-okf:
     uv run pytest -n auto
@@ -321,11 +323,12 @@ _gate-unit UNIT:
 #
 # `scripts/affected_packages.py` maps `git diff <base>` plus untracked files to
 # package units and their reverse-dependency closure; BASE defaults to
-# `git merge-base HEAD main`. A path outside `packages/`, `plugins/` and
-# non-package `*.md` (justfile, scripts/, root pyproject, uv.lock, ...) runs
-# the full `just check`. Otherwise: the cheap repo-wide checks always,
-# `test-plugin` when `plugins/` changed, and `check-pkg` for each selected unit
-# (`GW_COV_JOBS` at once, CPUs split as in `cov`).
+# `git merge-base HEAD main`. A path outside `packages/`, `plugins/`,
+# `tests/guards/` and non-package `*.md` (justfile, scripts/, root pyproject,
+# uv.lock, ...) runs the full `just check`. Otherwise: the cheap repo-wide
+# checks always, `test-plugin` when `plugins/` changed, `test-guards` when a
+# guards input changed, and `check-pkg` for each selected unit (`GW_COV_JOBS` at
+# once, CPUs split as in `cov`).
 #
 # Use this while iterating. The stage-boundary gate is still `gw work gate`
 # running the full `just check`.
@@ -337,13 +340,15 @@ check-affected BASE="": preflight
     printf '%s\n' "$sel"
     mode=$(printf '%s\n' "$sel" | sed -n 's/^mode: //p')
     plugin=$(printf '%s\n' "$sel" | sed -n 's/^plugin: //p')
+    guards=$(printf '%s\n' "$sel" | sed -n 's/^guards: //p')
     units=$(printf '%s\n' "$sel" | sed -n 's/^unit: //p')
     case "$mode" in
       none) echo "nothing changed"; exit 0 ;;
       full) exec just check ;;
     esac
-    just sync normalization text-io line-endings platform-declared contracts
+    just sync lint normalization text-io line-endings platform-declared contracts
     if [ "$plugin" = yes ]; then just test-plugin; fi
+    if [ "$guards" = yes ]; then just test-guards; fi
     if [ -n "$units" ]; then
       jobs="${GW_COV_JOBS:-3}"
       ncpu=$(uv run python -c "import os; print(os.cpu_count() or 1)")
@@ -361,7 +366,20 @@ check-affected BASE="": preflight
 # happens to pull `sync` in today. Without it the gate's result depends on the
 # order of this list: `types` before `cov` fails from a clean checkout, `cov`
 # before `types` passes, on identical code.
-check: preflight sync normalization text-io line-endings platform-declared lint types contracts cov test-plugin
+check: preflight sync normalization text-io line-endings platform-declared lint types contracts cov test-guards test-plugin
+
+# Tests that read trees outside their own package -- the `guards` gate unit.
+#
+# A package unit's hash covers its own inputs and dependency closure only, so a
+# test there that reads another tree can be reused as green after that tree
+# changed. Such tests live under `tests/guards/`, in a unit hashed over
+# everything they may read (`GUARDS_INPUTS` in scripts/package_units.py).
+#
+# `--all-packages`: the guards import from any member. `--import-mode=importlib`:
+# the subdirectories may repeat test basenames. `pythonpath` is overridden so
+# the root's okf test directories stay off it.
+test-guards:
+    uv run --all-packages pytest tests/guards --import-mode=importlib -o "pythonpath=tests/guards scripts" -n auto
 
 # Orca's coordinator->worker reply path -- P1 static (offline), P2 live round trip.
 #

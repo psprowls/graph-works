@@ -13,6 +13,6 @@ files does not register or install them. No plugin manifest, hook, existing skil
 replacement, or GW runtime integration is required. Use them locally as requested;
 installation into an agent is a separate user choice.
 
-Their metadata and CLI examples are checked by the package's pytest gate in
-`test_companion_contracts.py`. Behavioral scenarios and outcomes are recorded in
+Their metadata and CLI examples are checked by the guards gate unit in
+`tests/guards/plugin-fork-io/test_companion_contracts.py`. Behavioral scenarios and outcomes are recorded in
 `.superpowers/sdd/02-plan/task-9-behavioral-evidence.md` during development.

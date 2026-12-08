@@ -17,7 +17,6 @@ import pytest
 from gw_kernel.workspace import anchors
 from gw_kernel.workspace.layout import layout_for
 from gw_wiki.util.platform import (
-    LOCK_SITES,
     NO_VERSION_REPORTED,
     POSIX_ONLY_MODULES,
     PROBE_VERSION_DETAIL_MAX_CHARS,
@@ -300,18 +299,6 @@ def test_the_file_lock_is_available_on_win32_via_msvcrt_and_names_its_sites() ->
     assert capability.value == "msvcrt.locking"
     assert "work_tracker_okf" in capability.detail
     assert "10s" in capability.detail
-
-
-def test_every_named_lock_site_still_imports_the_portable_lock_helper() -> None:
-    """The detail names three files. If one stops importing `okf_ext.locking`
-    this report is stale and must be updated with it."""
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[4]
-    for site in LOCK_SITES:
-        matches = list(root.glob(f"packages/*/src/{site}"))
-        assert matches, site
-        assert "okf_ext.locking" in matches[0].read_text(encoding="utf-8")
 
 
 def test_the_file_lock_probe_takes_and_releases_a_real_lock(tmp_path) -> None:

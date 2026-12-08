@@ -6,6 +6,7 @@ Changed paths are `git diff --name-only --no-renames <base>` (committed since
 
     packages/<dir>/**           the unit owning <dir> (okf-ext -> okf-io)
     plugins/**                  `test-plugin`
+    tests/guards/**             repo-wide checks only (and `test-guards`, below)
     *.md elsewhere              repo-wide checks only
     anything else               the full `just check`
 
@@ -13,6 +14,9 @@ and the selected units are widened to everything that depends on them,
 transitively, from each package's declared requirements: `[project] dependencies`,
 `[project.optional-dependencies]` and every `[dependency-groups]` list (tests import
 dev-only dependencies too).
+
+Independently of that classification, a path matching any of
+`package_units.GUARDS_INPUTS` also selects `test-guards`.
 
 Run from the repository root:  affected_packages.py [--base <ref>]
 """
@@ -25,11 +29,12 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from package_units import ALIASES, UNITS, force_lf_stdout  # noqa: E402
+from package_units import ALIASES, GUARDS_INPUTS, UNITS, force_lf_stdout  # noqa: E402
 
 _NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 _RANK = {"none": 0, "repo-only": 1, "packages": 2, "full": 3}
@@ -43,6 +48,7 @@ class GitError(Exception):
 class Selection:
     mode: str
     plugin: bool
+    guards: bool
     units: tuple[str, ...]
     reasons: tuple[str, ...]
 
@@ -94,6 +100,7 @@ def reverse_closure(graph: dict[str, set[str]], seeds: set[str]) -> set[str]:
 def select(paths: list[str], graph: dict[str, set[str]], package_dirs: set[str]) -> Selection:
     mode = "none"
     plugin = False
+    guards = False
     seeds: set[str] = set()
     reasons: list[str] = []
 
@@ -104,6 +111,7 @@ def select(paths: list[str], graph: dict[str, set[str]], package_dirs: set[str])
 
     for path in sorted(set(paths)):
         parts = path.split("/")
+        guards = guards or any(fnmatchcase(path, pattern) for pattern in GUARDS_INPUTS)
         if parts[0] == "packages" and len(parts) > 2 and parts[1] in package_dirs:
             unit = _unit(parts[1])
             seeds.add(unit)
@@ -113,6 +121,9 @@ def select(paths: list[str], graph: dict[str, set[str]], package_dirs: set[str])
             plugin = True
             bump("repo-only")
             reasons.append(f"{path} -> test-plugin")
+        elif parts[:2] == ["tests", "guards"] and len(parts) > 2:
+            bump("repo-only")
+            reasons.append(f"{path} -> guards")
         elif path.endswith(".md") and parts[0] != "packages":
             bump("repo-only")
             reasons.append(f"{path} -> repo-wide checks")
@@ -120,7 +131,7 @@ def select(paths: list[str], graph: dict[str, set[str]], package_dirs: set[str])
             bump("full")
             reasons.append(f"{path} -> full check")
     units = tuple(sorted(reverse_closure(graph, seeds))) if mode == "packages" else ()
-    return Selection(mode=mode, plugin=plugin, units=units, reasons=tuple(reasons))
+    return Selection(mode=mode, plugin=plugin, guards=guards, units=units, reasons=tuple(reasons))
 
 
 def _git(root: Path, *args: str) -> str:
@@ -142,7 +153,7 @@ def changed_paths(root: Path, base: str | None) -> list[str]:
 
 
 def render(sel: Selection) -> str:
-    lines = [f"mode: {sel.mode}", f"plugin: {'yes' if sel.plugin else 'no'}"]
+    lines = [f"mode: {sel.mode}", f"plugin: {'yes' if sel.plugin else 'no'}", f"guards: {'yes' if sel.guards else 'no'}"]
     lines += [f"unit: {u}" for u in sel.units]
     lines += [f"reason: {r}" for r in sel.reasons]
     return "\n".join(lines) + "\n"

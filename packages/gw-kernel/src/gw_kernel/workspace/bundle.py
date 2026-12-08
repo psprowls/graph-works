@@ -2,13 +2,13 @@
 
 Every load appends the repositories lane's clone glob and prunes the clone directory,
 so the walk never lists inside a materialized clone (okf-io `prune=`).
-`tests/test_bundle_load_guard.py` fails if any module in gw-kernel, gw-cli or
+`tests/guards/gw-kernel/test_bundle_load_guard.py` fails if any module in gw-kernel, gw-cli or
 gw-serve imports `okf_io.load_bundle` instead of calling these.
 
 `work_scope` defines the work partition. Projection readers use `load_work_bundle`
 to prune every other top-level directory without listing it; lint uses
 `BundleScope.as_ignore` to retain exact-case, NFC-insensitive member identity.
-`tests/test_work_scope_allowlist.py` pins which functions may use the scope.
+`tests/guards/gw-kernel/test_work_scope_allowlist.py` pins which functions may use the scope.
 `wiki_scope` retains mirrored code pages beneath `references/`, while keeping
 work artifacts and raw source reference copies opaque.
 """

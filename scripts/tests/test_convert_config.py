@@ -473,10 +473,9 @@ import subprocess
 GW_AVAILABLE = subprocess.run(shlex.split(DEFAULT_GW) + ["--help"], capture_output=True, text=True).returncode == 0
 needs_gw = pytest.mark.skipif(not GW_AVAILABLE, reason="the graph-works CLI is not runnable here")
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-HOOK = REPO_ROOT / "plugins" / "gw" / "hooks" / "skill-doc-routing"
 # The hook's own extractor, verbatim from skill-doc-routing:138. Asserted, not just
-# claimed -- see test_hook_extractor_constant_is_still_verbatim_in_the_hook_source.
+# claimed -- see tests/guards/scripts/test_convert_config.py, which pins it to the hook
+# and to this copy.
 HOOK_EXTRACTOR = r's/.*"bundle_dir"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 
 
@@ -491,12 +490,6 @@ def test_projection_is_written_and_fresh(tmp_path: Path) -> None:
 
     expected = hashlib.sha256(layout.manifest_path.read_bytes()).hexdigest()
     assert payload["_meta"]["source_sha256"] == expected
-
-
-def test_hook_extractor_constant_is_still_verbatim_in_the_hook_source() -> None:
-    if not HOOK.exists():
-        pytest.skip("plugins/gw/hooks/skill-doc-routing is not present in this checkout")
-    assert HOOK_EXTRACTOR in HOOK.read_text(encoding="utf-8")
 
 
 @needs_gw

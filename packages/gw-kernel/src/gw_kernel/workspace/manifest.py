@@ -471,7 +471,7 @@ def manifest_store(path: str | Path) -> LayeredYamlStore:
     built, rather than constructing its own. `config_io.set_key` is
     read-mutate-write and this layered store is deliberately read-only, which
     is why a write must name a layer at all.
-    `tests/test_workspace_store_boundary.py` is what makes that a rule rather
+    `tests/guards/gw-kernel/test_workspace_store_boundary.py` is what makes that a rule rather
     than a convention; the type system cannot express it, since every
     `config-io` entry point takes `ConfigStore` and `ConfigStore` declares
     `write`.

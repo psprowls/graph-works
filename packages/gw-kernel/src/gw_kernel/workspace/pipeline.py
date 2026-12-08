@@ -94,7 +94,7 @@ ASK_LINE = (
 #: it with `--notify`, end the turn, and resume from the line the runner types into
 #: the terminal when the gate finishes. Vendor-neutral; `WAIT_LINE` is the fallback
 #: when registration fails. Mirrored verbatim, immediately before `WAIT_LINE`, in
-#: every place `WAIT_LINE` is mirrored; `test_wait_line_mirrors.py` pins each copy.
+#: every place `WAIT_LINE` is mirrored; `tests/guards/gw-kernel/test_wait_line_mirrors.py` pins each copy.
 NOTIFY_LINE = (
     "Add `--notify` to the `gw work gate run {path}` command you start the gate with, "
     "keeping any `--worktree` or `--scope` flags it already has. If it reports `satisfied`, continue. "
@@ -113,7 +113,8 @@ NOTIFY_LINE = (
 #: as `<work-path>`, in the workflow skill's subagent-driven-development,
 #: test-driven-development and finishing-a-development-branch riders
 #: (`references/brief-riders.md`) and in finishing-relay's R1 and R4 gate
-#: instructions; `test_wait_line_mirrors.py` pins every copy. `NOTIFY_LINE` precedes it in every copy.
+#: instructions; `tests/guards/gw-kernel/test_wait_line_mirrors.py` pins every copy.
+#: `NOTIFY_LINE` precedes it in every copy.
 WAIT_LINE = (
     "Wait on the gate with `gw work gate wait {path}` as one blocking call at its default timeout; "
     "never pass a smaller `--timeout`. Give your shell tool its maximum call timeout "

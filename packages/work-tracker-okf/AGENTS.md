@@ -14,7 +14,7 @@ belongs.
 
 The canonical identity is the complete extensionless bundle-relative path.
 Never add basename lookup, date-prefixed aliases, hierarchy frontmatter, or a
-fallback from a path to another item — `tests/test_legacy_boundary.py`
+fallback from a path to another item — `tests/guards/work-tracker-okf/test_legacy_boundary.py`
 mechanically scans every package's source (AST, not text) for the retired
 dialect's markers (`DATE_PREFIX`, `workflow_status`, date-prefixed basenames,
 any `work_tracker_okf.migration` import) and fails the build if found. That

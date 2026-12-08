@@ -501,23 +501,3 @@ def test_migration_dependency_conversion_accepts_string_and_mapping_edges() -> N
         DependencyEdge("work/feature-child", "execute", "resolved"),
         DependencyEdge("work/feature-child", "finish", "execute"),
     )
-
-
-def test_harvested_copy_still_matches_the_package_module() -> None:
-    """While both exist, a divergence is a bug. C7 deletes the package half."""
-    package_module = (
-        Path(__file__).resolve().parents[2]
-        / "packages"
-        / "work-tracker-okf"
-        / "src"
-        / "work_tracker_okf"
-        / "migration.py"
-    )
-    if not package_module.exists():  # pragma: no cover -- post-C7
-        pytest.skip("package module already removed by C7")
-    harvested = (Path(__file__).resolve().parents[1] / "migrate_vault_work.py").read_text(encoding="utf-8")
-    original = package_module.read_text(encoding="utf-8")
-    # The harvest adds a provenance paragraph to the module docstring and
-    # changes nothing else, so everything from the first import onwards is equal.
-    marker = "from __future__ import annotations"
-    assert harvested[harvested.index(marker) :] == original[original.index(marker) :]

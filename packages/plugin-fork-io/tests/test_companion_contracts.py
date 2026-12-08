@@ -1,29 +1,12 @@
-import shlex
+"""Accept reports a review state the package README documents; the skill is checked in `tests/guards/`."""
+
 from pathlib import Path
 
 import pytest
 from plugin_fork_io.cli import app
-from plugin_fork_io.validation import parse_skill_metadata
 from typer.testing import CliRunner
 
-ROOT = Path(__file__).resolve().parents[3]
-
-
-@pytest.mark.parametrize("name", ["fork-skills", "review-fork-update"])
-def test_companion_metadata_and_cli_examples(name):
-    path = ROOT / "plugins/plugin-fork/skills" / name / "SKILL.md"
-    metadata, findings = parse_skill_metadata(path.read_bytes(), path=str(path))
-    assert metadata and metadata.name == name and not findings
-    examples = [line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("plugin-fork ")]
-    assert examples
-    for example in examples:
-        argv = shlex.split(example)
-        command = argv[1]
-        help_result = CliRunner().invoke(app, [command, "--help"], color=False, terminal_width=160)
-        assert help_result.exit_code == 0
-        for token in argv[2:]:
-            if token.startswith("--"):
-                assert token in help_result.stdout, example
+PACKAGE = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize("review_kind", ["none", "clean", "findings"])
@@ -64,8 +47,7 @@ def test_documented_review_states_match_cli_acceptance(tmp_path, review_kind):
     response = runner.invoke(app, args)
     assert response.exit_code == 0, response.stdout
     state = json.loads(response.stdout)["data"]["review_state"]
-    for relative in ("plugins/plugin-fork/skills/review-fork-update/SKILL.md", "packages/plugin-fork-io/README.md"):
-        documented = set(
-            re.findall(r"`(not_requested|completed_[a-z_]+)`", (ROOT / relative).read_text(encoding="utf-8"))
-        )
-        assert state in documented
+    documented = set(
+        re.findall(r"`(not_requested|completed_[a-z_]+)`", (PACKAGE / "README.md").read_text(encoding="utf-8"))
+    )
+    assert state in documented

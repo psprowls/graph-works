@@ -25,9 +25,10 @@ from work_tracker_okf.decisions import HoldFact
 from work_tracker_okf.hierarchy import decision_owner
 from work_tracker_okf.items import IGNORE, WorkItem, load_items
 from work_tracker_okf.mutation import DirectoryPrecondition, PlannedWrite, WorkMutationPlan
-from work_tracker_okf.paths import item_page
+from work_tracker_okf.paths import item_page, parse_item_path
 from work_tracker_okf.snapshot import WorkSnapshot
 from work_tracker_okf.sources import upsert
+from work_tracker_okf.vocabulary import PARENT_TYPES
 
 #: A real reparent settles within one retry; a third consecutive owner change
 #: is concurrent reparenting a human should look at.
@@ -197,6 +198,68 @@ def decision_context(layout: WorkspaceLayout, path: str) -> DecisionContext:
     return DecisionContext(DecisionOwner(owner_path, None if path == owner_path else path, ledger), bundle, items)
 
 
+def _page_type(root: Path, path: str) -> str | None:
+    """The `type` of *path*'s page; `None` when the bundle would not hold it as a concept.
+
+    Every segment must be spelled as the directory lists it, so a
+    case-insensitive filesystem cannot admit a path the bundle's
+    case-sensitive index would not.
+    """
+    current = root
+    for segment in item_page(path).rel.split("/"):
+        try:
+            if all(entry.name != segment for entry in current.iterdir()):
+                return None
+        except OSError:
+            return None
+        current /= segment
+    try:
+        text = current.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    kind = parse(text, path=current).fm_data(dates="iso").get("type")
+    return kind if isinstance(kind, str) else ""
+
+
+def resolve_owner_path(layout: WorkspaceLayout, path: str) -> str:
+    """`decision_context(layout, path).owner.owner_path`, read from *path*'s own chain alone.
+
+    The owner depends only on the path grammar and the `type` of the item's
+    page and its ancestors' pages, so this reads at most one page per level
+    instead of the bundle. A missing or unreadable ancestor ends the walk the
+    way `nearest_parent` does: the item then owns its own ledger.
+    """
+    location = parse_item_path(path)
+    if location is None:
+        raise ValueError(f"unknown work item {path!r}")
+    for current in (path, *reversed(location.ancestor_paths)):
+        kind = _page_type(layout.bundle_dir, current)
+        if kind is None:
+            if current == path:
+                raise ValueError(f"unknown work item {path!r}")
+            return path
+        if kind in PARENT_TYPES:
+            return current
+    return path
+
+
+@contextmanager
+def locked_owner_path(layout: WorkspaceLayout, path: str) -> Iterator[str]:
+    """Take *path*'s decision-owner lock and yield the owner path, loading no bundle.
+
+    The same lock file and retry bound as `locked_decision_owner`, for a
+    caller that needs the exclusion but not the projection.
+    """
+    for _attempt in range(MAX_OWNER_ATTEMPTS):
+        candidate = resolve_owner_path(layout, path)
+        with _locked_file(decision_lock_path(layout, candidate)):
+            if resolve_owner_path(layout, path) != candidate:
+                continue
+            yield candidate
+            return
+    raise ValueError(f"decision owner of {path} changed during locking; re-run")
+
+
 @contextmanager
 def locked_decision_owner(layout: WorkspaceLayout, path: str) -> Iterator[DecisionContext]:
     """Take *path*'s decision-owner lock and yield a projection read inside it.
@@ -204,12 +267,13 @@ def locked_decision_owner(layout: WorkspaceLayout, path: str) -> Iterator[Decisi
     The one lock hold filing and stage advance share, before bundle/executor
     locks. Return/dispatch admission and dispatch-key ownership, where used,
     are acquired outside this lock. A caller applies its writes before leaving
-    the block. The owner is
-    re-resolved under the lock; a change (a reparent) retries, at most
+    the block. The lock to take is resolved from the item's own chain
+    (`resolve_owner_path`); the bundle is loaded once, under the lock, and its
+    owner is compared to that candidate. A change (a reparent) retries, at most
     `MAX_OWNER_ATTEMPTS` times, and nothing is written when the bound is hit.
     """
     for _attempt in range(MAX_OWNER_ATTEMPTS):
-        candidate = decision_context(layout, path).owner.owner_path
+        candidate = resolve_owner_path(layout, path)
         with _locked_file(decision_lock_path(layout, candidate)):
             current = decision_context(layout, path)
             if current.owner.owner_path != candidate:
@@ -298,9 +362,11 @@ __all__ = [
     "holds_by_path",
     "holds_by_path_in",
     "locked_decision_owner",
+    "locked_owner_path",
     "open_holds",
     "open_holds_in",
     "planned_write",
     "read_ledgers",
+    "resolve_owner_path",
     "write_plan",
 ]

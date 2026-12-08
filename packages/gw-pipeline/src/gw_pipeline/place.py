@@ -25,7 +25,7 @@ from work_tracker_okf.paths import MANAGED_ARTIFACTS, artifact_ref, item_page
 from work_tracker_okf.placement import BaselinePlan, apply_baseline, plan_baseline
 from work_tracker_okf.vocabulary import TERMINAL_STATUSES
 
-from gw_pipeline.decision_owner import locked_decision_owner
+from gw_pipeline.decision_owner import locked_decision_owner, locked_owner_path
 from gw_pipeline.finish import read_finish_receipt
 from gw_pipeline.mutate import Proposal, apply_proposal
 from gw_pipeline.placement import Placement, PlacementEvent, PlacementNotifier
@@ -732,7 +732,7 @@ def _ensure(
                             steps.append(PlaceStep(member, "skipped", None, None))
                             continue
                         try:
-                            with locked_decision_owner(ctx.layout, member.path):
+                            with locked_owner_path(ctx.layout, member.path):
                                 step, refusal = _ensure_step(ctx, member, observed, tips, verify_only=not refresh)
                                 if refusal is None and refresh and step.action != "created":
                                     refreshed = (

@@ -21,7 +21,7 @@ from pathlib import Path
 
 from gw_kernel.workspace.bundle import load_work_bundle
 from gw_kernel.workspace.layout import WorkspaceLayout
-from gw_pipeline.decision_owner import locked_decision_owner
+from gw_pipeline.decision_owner import locked_decision_owner, locked_owner_path
 from work_tracker_okf import asks as _asks
 from work_tracker_okf.items import WorkItem, load_items
 
@@ -229,7 +229,7 @@ def run_ask_answer(
     if dry_run or updated is None:
         return outcome
     try:
-        lock = locked_decision_owner(layout, item_path)
+        lock = locked_owner_path(layout, item_path)
         with lock:
             # Re-decide under the lock: another answer may have landed since.
             if not target.is_file() or target.resolve() != target:

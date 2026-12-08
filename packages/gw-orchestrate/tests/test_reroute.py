@@ -189,7 +189,7 @@ def test_contender_during_task_update_cannot_repeat_effect(env, monkeypatch):
     port = env[2]
     task_update = port.task_update
     contender = []
-    lock = dr.locked_decision_owner
+    lock = dr.locked_owner_path
     held = False
 
     @contextmanager
@@ -208,7 +208,7 @@ def test_contender_during_task_update_cannot_repeat_effect(env, monkeypatch):
         contender.append(run(env, reason="contender", agent="claude"))
         task_update(*args)
 
-    monkeypatch.setattr(dr, "locked_decision_owner", tracked_lock)
+    monkeypatch.setattr(dr, "locked_owner_path", tracked_lock)
     monkeypatch.setattr(port, "task_update", overlap)
     winner = run(env, reason="winner", agent="codex")
     assert winner.ok

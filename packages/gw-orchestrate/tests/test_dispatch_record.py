@@ -14,6 +14,7 @@ from gw_kernel import apply_init, plan_init
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_orchestrate import dispatch_record as dr
 from gw_orchestrate.orca_port import OrcaPort
+from gw_pipeline import decision_owner as owners
 
 
 def base() -> dr.DispatchRecord:
@@ -285,7 +286,7 @@ def test_compare_and_swap_detects_removed_record(workspace_layout):
 
 
 def test_compare_and_swap_reads_and_writes_with_one_owner_lock(workspace_layout, monkeypatch):
-    lock = dr.locked_decision_owner
+    lock = dr.locked_owner_path
     load = dr.load_record
     write = dr.write_json_atomic
     held = False
@@ -312,7 +313,7 @@ def test_compare_and_swap_reads_and_writes_with_one_owner_lock(workspace_layout,
         operations.append("write")
         write(path, payload)
 
-    monkeypatch.setattr(dr, "locked_decision_owner", tracked_lock)
+    monkeypatch.setattr(dr, "locked_owner_path", tracked_lock)
     monkeypatch.setattr(dr, "load_record", checked_load)
     monkeypatch.setattr(dr, "write_json_atomic", checked_write)
     path = dr.compare_and_swap_record(workspace_layout, base(), expected=None)
@@ -344,3 +345,33 @@ def test_failed_reroute_keeps_a_completed_dispatch_attempt_incomplete():
     steps["reroute"] = dr.StepState("failed", reason="task_not_startable")
     attempt = dr.Attempt("task_1", "ctx_1", "d", {}, None, steps)
     assert not attempt.complete
+
+
+def _owner_lock_loads(monkeypatch) -> list[int]:
+    """Bundle loads made by the decision-owner module, i.e. by taking its lock."""
+    loads: list[int] = []
+    load = owners.load_workspace_bundle
+
+    def counting(*args, **kwargs):
+        loads.append(1)
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(owners, "load_workspace_bundle", counting)
+    return loads
+
+
+def test_journal_writes_take_the_owner_lock_without_loading_the_bundle(workspace_layout, monkeypatch):
+    loads = _owner_lock_loads(monkeypatch)
+    original = base()
+    path = dr.compare_and_swap_record(workspace_layout, original, expected=None)
+    changed = replace(original, run_id="run_2")
+    dr.compare_and_swap_record(workspace_layout, changed, expected=original)
+    dr.save_record(workspace_layout, original)
+    assert dr.load_record(path) == original
+    assert loads == []
+
+
+def test_a_journal_write_for_an_unknown_item_is_refused(workspace_layout):
+    with pytest.raises(ValueError, match="unknown work item"):
+        dr.save_record(workspace_layout, replace(base(), work_path="work/missing"))
+    assert not (workspace_layout.bundle_dir / "work/missing").exists()

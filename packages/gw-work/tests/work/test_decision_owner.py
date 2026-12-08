@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 from datetime import date
 from pathlib import Path
 
@@ -45,15 +44,8 @@ def test_decision_add_refuses_after_repeated_owner_changes(tmp_path: Path, monke
     layout = _layout(tmp_path)
     _page(layout, EPIC, "Epic")
     _page(layout, CHILD, "Bug")
-    calls = itertools.cycle([EPIC, CHILD])
-    seen: list[str] = []
-
-    def flapping(items, path):
-        owner = next(calls)
-        seen.append(owner)
-        return owner
-
-    monkeypatch.setattr(owners, "decision_owner", flapping)
+    # The lock is chosen from the pages (the Epic); the projection read under it disagrees every time.
+    monkeypatch.setattr(owners, "decision_owner", lambda items, path: CHILD)
     with pytest.raises(ValueError, match="changed during locking"):
         work.run_decision_add(
             layout,

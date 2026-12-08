@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from gw_kernel import apply_init, plan_init
 from gw_orchestrate import asks as core_asks
+from gw_pipeline import decision_owner as owners
 from work_tracker_okf import asks as pure_asks
 
 TODAY = date(2026, 9, 27)
@@ -316,3 +317,26 @@ def test_payload_item_must_match_its_location(tmp_path: Path) -> None:
     data["item"] = "work/other"
     asked.payload_path.write_text(json.dumps(data), encoding="utf-8", newline="")
     assert _answer(layout, asked.resource).refusals == ("payload-invalid",)
+
+
+def _owner_lock_loads(monkeypatch) -> list[int]:
+    """Bundle loads made by the decision-owner module, i.e. by taking its lock."""
+    loads: list[int] = []
+    load = owners.load_workspace_bundle
+
+    def counting(*args, **kwargs):
+        loads.append(1)
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(owners, "load_workspace_bundle", counting)
+    return loads
+
+
+def test_recording_an_answer_takes_the_owner_lock_without_loading_the_bundle(tmp_path: Path, monkeypatch) -> None:
+    layout = _layout(tmp_path)
+    asked = _ask(layout)
+    assert asked.resource is not None
+    loads = _owner_lock_loads(monkeypatch)
+    result = _answer(layout, asked.resource, by="policy:auto-merge")
+    assert result.ok and result.applied
+    assert loads == []

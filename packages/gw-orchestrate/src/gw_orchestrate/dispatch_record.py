@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from gw_kernel.workspace.layout import WorkspaceLayout
-from gw_pipeline.decision_owner import locked_decision_owner
+from gw_pipeline.decision_owner import locked_owner_path
 from okf_ext.locking import locked
 from work_tracker_okf.paths import references_dir
 
@@ -425,7 +425,7 @@ def _save_record(
         raise DispatchRecordError("dispatch record would store a secret (dispatch capability); refused")
     path = record_file(layout, record.work_path, record.key)
     _parse_record(payload, str(path))
-    with locked_decision_owner(layout, record.work_path):
+    with locked_owner_path(layout, record.work_path):
         owner = layout.bundle_dir / record.work_path
         bundle_root = layout.bundle_dir.resolve()
         owner_root = owner.resolve()

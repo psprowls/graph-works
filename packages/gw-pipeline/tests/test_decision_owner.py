@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import itertools
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -11,6 +10,7 @@ from pathlib import Path
 import pytest
 from gw_kernel.workspace.init import apply_init, plan_init
 from gw_pipeline import decision_owner as owners
+from okf_ext.locking import locked
 from okf_io import load_bundle
 from work_tracker_okf.items import IGNORE, load_items
 
@@ -87,31 +87,31 @@ def test_owner_changes_are_retried_at_most_three_times_then_refused(tmp_path: Pa
     layout = _layout(tmp_path)
     _page(layout, EPIC, "Epic")
     _page(layout, CHILD, "Bug")
-    calls = itertools.cycle([EPIC, CHILD])
     seen: list[str] = []
 
-    def flapping(items, path):
-        owner = next(calls)
-        seen.append(owner)
-        return owner
+    def in_lock(items, path):
+        seen.append(CHILD)
+        return CHILD
 
-    monkeypatch.setattr(owners, "decision_owner", flapping)
+    # Before the lock the owner reads as the Epic; inside it, as the child.
+    monkeypatch.setattr(owners, "decision_owner", in_lock)
     with (
         pytest.raises(ValueError, match=f"decision owner of {CHILD} changed during locking; re-run"),
         owners.locked_decision_owner(layout, CHILD),
     ):
         raise AssertionError("must never yield")
-    assert len(seen) == 2 * owners.MAX_OWNER_ATTEMPTS == 6
+    assert len(seen) == owners.MAX_OWNER_ATTEMPTS == 3
 
 
 def test_a_single_reparent_settles_within_one_retry(tmp_path: Path, monkeypatch) -> None:
     layout = _layout(tmp_path)
     _page(layout, EPIC, "Epic")
     _page(layout, CHILD, "Bug")
-    answers = iter([CHILD, EPIC, EPIC, EPIC])
-    monkeypatch.setattr(owners, "decision_owner", lambda items, path: next(answers))
+    candidates = iter([CHILD, EPIC])
+    monkeypatch.setattr(owners, "resolve_owner_path", lambda layout, path: next(candidates))
     with owners.locked_decision_owner(layout, CHILD) as context:
         assert context.owner.owner_path == EPIC
+    assert next(candidates, None) is None
 
 
 def test_unknown_paths_are_caller_errors(tmp_path: Path) -> None:
@@ -174,3 +174,170 @@ def test_pure_holds_match_the_bundle_root_forms(tmp_path: Path) -> None:
     assert reports == owners.open_holds(items, bundle.root, paths)
     assert [(report.path, report.owner_path, report.decision.id) for report in reports] == [(CHILD, EPIC, "D-001")]
     assert reports[0].ledger_path == str(bundle.root / f"{EPIC}/references/00-decisions.md")
+
+
+FEATURE = f"{EPIC}/children/feature-a"
+GRANDCHILD = f"{FEATURE}/children/bug-deep"
+SPIKE = f"{EPIC}/children/spike-a"
+UNDER_SPIKE = f"{SPIKE}/children/bug-under-spike"
+ARCHIVED = "work/_archive/epic-old"
+ARCHIVED_CHILD = f"{ARCHIVED}/children/bug-old"
+ORPHAN = f"{EPIC}/children/feature-gone/children/bug-orphan"
+
+
+def _tree(layout) -> None:
+    _page(layout, EPIC, "Epic")
+    _page(layout, CHILD, "Bug")
+    _page(layout, FEATURE, "Feature")
+    _page(layout, GRANDCHILD, "Bug")
+    _page(layout, SPIKE, "Spike")
+    _page(layout, UNDER_SPIKE, "Bug")
+    _page(layout, ARCHIVED, "Epic")
+    _page(layout, ARCHIVED_CHILD, "Bug")
+    _page(layout, LONE, "Bug")
+    _page(layout, ORPHAN, "Bug")
+
+
+@pytest.mark.parametrize(
+    ("path", "owner"),
+    [
+        (LONE, LONE),
+        (EPIC, EPIC),
+        (CHILD, EPIC),
+        (FEATURE, FEATURE),
+        (GRANDCHILD, FEATURE),
+        (UNDER_SPIKE, EPIC),
+        (ARCHIVED, ARCHIVED),
+        (ARCHIVED_CHILD, ARCHIVED),
+        (ORPHAN, ORPHAN),
+    ],
+)
+def test_the_owner_resolves_from_the_ancestor_pages_alone(tmp_path: Path, path: str, owner: str) -> None:
+    layout = _layout(tmp_path)
+    _tree(layout)
+    assert owners.resolve_owner_path(layout, path) == owner
+    assert owners.decision_context(layout, path).owner.owner_path == owner
+
+
+@pytest.mark.parametrize("path", ["work/nope", "sources/not-an-item", f"{EPIC}/references/bug-a", "work/EPIC-A"])
+def test_the_path_only_resolver_refuses_unknown_items(tmp_path: Path, path: str) -> None:
+    layout = _layout(tmp_path)
+    _page(layout, EPIC, "Epic")
+    with pytest.raises(ValueError, match="unknown work item"):
+        owners.resolve_owner_path(layout, path)
+
+
+def test_a_page_that_is_not_utf8_is_an_unknown_item_and_a_broken_link(tmp_path: Path) -> None:
+    layout = _layout(tmp_path)
+    _page(layout, EPIC, "Epic")
+    _page(layout, FEATURE, "Feature")
+    _page(layout, GRANDCHILD, "Bug")
+    (layout.bundle_dir / f"{FEATURE}.md").write_bytes(b"---\ntype: Feature\n---\n\xff\xfe\n")
+    with pytest.raises(ValueError, match="unknown work item"):
+        owners.resolve_owner_path(layout, FEATURE)
+    assert owners.resolve_owner_path(layout, GRANDCHILD) == GRANDCHILD
+    assert owners.decision_context(layout, GRANDCHILD).owner.owner_path == GRANDCHILD
+
+
+def test_a_page_without_a_readable_type_owns_nothing(tmp_path: Path) -> None:
+    layout = _layout(tmp_path)
+    _page(layout, EPIC, "Epic")
+    _page(layout, FEATURE, "Feature")
+    _page(layout, GRANDCHILD, "Bug")
+    (layout.bundle_dir / f"{FEATURE}.md").write_text("---\ntype: [Feature\n---\n", encoding="utf-8", newline="")
+    assert owners.resolve_owner_path(layout, GRANDCHILD) == EPIC
+    assert owners.decision_context(layout, GRANDCHILD).owner.owner_path == EPIC
+
+
+def _count_bundle_loads(monkeypatch) -> list[int]:
+    loads: list[int] = []
+    load = owners.load_workspace_bundle
+
+    def counting(*args, **kwargs):
+        loads.append(1)
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(owners, "load_workspace_bundle", counting)
+    return loads
+
+
+def _record_locks(monkeypatch) -> list[Path]:
+    taken: list[Path] = []
+    lock = owners._locked_file
+
+    def recording(path: Path):
+        taken.append(path)
+        return lock(path)
+
+    monkeypatch.setattr(owners, "_locked_file", recording)
+    return taken
+
+
+def test_the_owner_only_lock_loads_no_bundle(tmp_path: Path, monkeypatch) -> None:
+    layout = _layout(tmp_path)
+    _page(layout, EPIC, "Epic")
+    _page(layout, CHILD, "Bug")
+    loads = _count_bundle_loads(monkeypatch)
+    with owners.locked_owner_path(layout, CHILD) as owner:
+        assert owner == EPIC
+    assert loads == []
+
+
+def test_the_context_lock_loads_the_bundle_once(tmp_path: Path, monkeypatch) -> None:
+    layout = _layout(tmp_path)
+    _page(layout, EPIC, "Epic")
+    _page(layout, CHILD, "Bug")
+    loads = _count_bundle_loads(monkeypatch)
+    with owners.locked_decision_owner(layout, CHILD) as context:
+        assert context.owner.owner_path == EPIC
+    assert loads == [1]
+
+
+def test_both_locks_hold_the_owner_lock_file(tmp_path: Path, monkeypatch) -> None:
+    layout = _layout(tmp_path)
+    _page(layout, EPIC, "Epic")
+    _page(layout, CHILD, "Bug")
+    taken = _record_locks(monkeypatch)
+    with (
+        owners.locked_owner_path(layout, CHILD),
+        pytest.raises(OSError),
+        locked(owners.decision_lock_path(layout, EPIC), blocking=False),
+    ):
+        raise AssertionError("the owner lock must be held")
+    with owners.locked_decision_owner(layout, CHILD):
+        pass
+    assert taken == [owners.decision_lock_path(layout, EPIC)] * 2
+
+
+def test_the_owner_only_lock_retries_a_reparent_then_refuses(tmp_path: Path, monkeypatch) -> None:
+    layout = _layout(tmp_path)
+    _page(layout, EPIC, "Epic")
+    _page(layout, CHILD, "Bug")
+    settled = iter([CHILD, EPIC, EPIC, EPIC])
+    monkeypatch.setattr(owners, "resolve_owner_path", lambda layout, path: next(settled))
+    with owners.locked_owner_path(layout, CHILD) as owner:
+        assert owner == EPIC
+    assert next(settled, None) is None
+
+    seen: list[str] = []
+    flapping = iter([EPIC, CHILD] * owners.MAX_OWNER_ATTEMPTS)
+
+    def resolve(layout, path):
+        seen.append(next(flapping))
+        return seen[-1]
+
+    monkeypatch.setattr(owners, "resolve_owner_path", resolve)
+    with (
+        pytest.raises(ValueError, match=f"decision owner of {CHILD} changed during locking; re-run"),
+        owners.locked_owner_path(layout, CHILD),
+    ):
+        raise AssertionError("must never yield")
+    assert len(seen) == 2 * owners.MAX_OWNER_ATTEMPTS == 6
+
+
+def test_the_owner_only_lock_refuses_an_unknown_item_without_locking(tmp_path: Path, monkeypatch) -> None:
+    layout = _layout(tmp_path)
+    taken = _record_locks(monkeypatch)
+    with pytest.raises(ValueError, match="unknown work item"), owners.locked_owner_path(layout, "work/nope"):
+        raise AssertionError("must never yield")
+    assert taken == []

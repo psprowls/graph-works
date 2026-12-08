@@ -7,6 +7,7 @@ from threading import Barrier
 import pytest
 from gw_kernel.workspace import provenance
 from gw_kernel.workspace.commits import CommitOutcome
+from gw_pipeline import decision_owner as owners
 from gw_pipeline import place
 from gw_pipeline.placement import PlacementEvent
 
@@ -379,3 +380,24 @@ def test_dry_run_predicts_chain_without_creating_worktrees(place_env):
     assert [step.action for step in result.chain] == ["created", "created"]
     assert not any(member.worktree.exists() for member in chain)
     assert notifier.events == []
+
+
+def _owner_lock_loads(monkeypatch) -> list[int]:
+    """Bundle loads made by the decision-owner module, i.e. by taking its lock."""
+    loads: list[int] = []
+    load = owners.load_workspace_bundle
+
+    def counting(*args, **kwargs):
+        loads.append(1)
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(owners, "load_workspace_bundle", counting)
+    return loads
+
+
+def test_ensure_takes_each_owner_lock_without_loading_the_bundle(place_env, monkeypatch):
+    chain = _family(place_env)
+    loads = _owner_lock_loads(monkeypatch)
+    result = place.ensure(place_env.ctx(), chain)
+    assert result.ok and [step.action for step in result.chain] == ["created", "created"]
+    assert loads == []

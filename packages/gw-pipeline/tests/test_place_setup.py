@@ -113,8 +113,8 @@ def _reference(store, path="vendor/lib"):
     return f"git submodule update --init --reference {shlex.quote(str(store))} --dissociate -- {path}"
 
 
-def _assert_dissociated(env, worktree):
-    sub_git_dir = Path(env.git("rev-parse", "--absolute-git-dir", cwd=worktree / "vendor/lib"))
+def _assert_dissociated(env, worktree, path="vendor/lib"):
+    sub_git_dir = Path(env.git("rev-parse", "--absolute-git-dir", cwd=worktree / path))
     assert not (sub_git_dir / "objects/info/alternates").exists()
 
 
@@ -160,6 +160,17 @@ def test_initialized_submodule_reuses_the_main_checkouts_module_store(place_env,
     assert calls == [_reference(store), RECURSIVE, "true"]
     assert (chain[0].worktree / "vendor/lib/lib.txt").read_text() == "lib\n"
     _assert_dissociated(place_env, chain[0].worktree)
+
+
+def test_a_submodule_name_containing_a_space_keeps_its_reference(place_env, tmp_path, file_protocol, monkeypatch):
+    store = _add_submodule(place_env, tmp_path, name="vendor/my lib")
+    chain = place_env.chain_for(place_env.file())
+    calls = _spy(monkeypatch)
+    result = place.ensure(place_env.ctx(), chain)
+    assert result.ok, result.refusal
+    assert calls == [_reference(store, shlex.quote("vendor/my lib")), RECURSIVE]
+    assert (chain[0].worktree / "vendor/my lib/lib.txt").read_text() == "lib\n"
+    _assert_dissociated(place_env, chain[0].worktree, "vendor/my lib")
 
 
 def test_uninitialized_submodule_gets_no_reference_and_still_checks_out(

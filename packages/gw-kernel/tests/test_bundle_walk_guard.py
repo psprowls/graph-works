@@ -47,6 +47,11 @@ ALLOWLIST = {
         "_check_submodules",
         "iterdir",
     ): "Emptiness check of one uninitialized submodule directory",
+    (
+        "packages/gw-pipeline/src/gw_pipeline/decision_owner.py",
+        "_page_type",
+        "iterdir",
+    ): "Exact on-disk spelling of one item's page path, one shallow listing per segment",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "live_pending", "glob"): "Gate cache records",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "prune", "glob"): "Gate cache records",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "_choose_record", "glob"): "Gate cache records",

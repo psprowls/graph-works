@@ -226,3 +226,15 @@ def test_reconcile_prefers_the_spec_baseline_commit(tmp_path: Path) -> None:
     context = reconcile.run_reconcile_context(layout, SUBJECT, repo=repo)
     assert context.spec_anchor_commit == sha
     assert context.anchor_source == "spec-baseline"
+
+
+def test_reconcile_reports_one_row_per_cited_decision_number(tmp_path: Path) -> None:
+    layout = _workspace(tmp_path)
+    spec = layout.bundle_dir / f"{SUBJECT}/references/01-design.md"
+    spec.write_text("# Design\n\nCites D-001 and D-1, then D-9 and D-009.\n", encoding="utf-8")
+    context = reconcile.run_reconcile_context(layout, SUBJECT, repo=None)
+    assert [(decision.id, decision.status) for decision in context.cited_decisions] == [
+        ("D-001", "superseded"),
+        ("D-9", "missing"),
+    ]
+    assert [decision.id for decision in context.contradictions] == ["D-001"]

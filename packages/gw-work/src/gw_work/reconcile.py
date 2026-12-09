@@ -193,8 +193,13 @@ def run_reconcile_context(
 
     by_number = {entry.number: entry for entry in entries}
     cited: list[CitedDecision] = []
+    seen: set[int] = set()
     for raw in _decisions.extract_cited_decisions(spec_text):
-        entry = by_number.get(_decisions.id_number(raw))
+        number = _decisions.id_number(raw)
+        if number in seen:
+            continue
+        seen.add(number)
+        entry = by_number.get(number)
         cited.append(
             CitedDecision(
                 id=entry.id if entry else raw,

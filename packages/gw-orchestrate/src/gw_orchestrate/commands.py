@@ -1279,6 +1279,18 @@ def _resolve_decisions(reading: LedgerReading, path: str) -> _Decisions:
     )
 
 
+def _subtree_ledger_warnings(reading: LedgerReading, path: str, subtree: Iterable[str]) -> tuple[str, ...]:
+    """Parse warnings of the subtree's other decision owners, each naming its owner.
+
+    *path*'s own owner is `_resolve_decisions`' to report, bare.
+    """
+    owners = {reading.owner_of[member] for member in subtree if member in reading.owner_of}
+    owners.discard(reading.owner_of.get(path, ""))
+    return tuple(
+        f"decision ledger {owner}: {warning}" for owner in sorted(owners) for warning in reading.ledgers[owner].warnings
+    )
+
+
 def run_orchestrate(
     layout: WorkspaceLayout,
     path: str,
@@ -1312,6 +1324,7 @@ def run_orchestrate(
 
     decisions = _resolve_decisions(observation.ledgers, path)
     subtree = {path, *(item.path for item in _descendants(items, path))}
+    ledger_warnings = decisions.warnings + _subtree_ledger_warnings(observation.ledgers, path, subtree)
     return OrchestrateResult(
         plan=computed,
         decisions_owner_path=decisions.owner_path,
@@ -1319,7 +1332,7 @@ def run_orchestrate(
         open_decisions=decisions.open_,
         assumed_decisions=decisions.assumed,
         decision_counts=decisions.counts,
-        warnings=computed.warnings + decisions.warnings + repositories.notes,
+        warnings=computed.warnings + ledger_warnings + repositories.notes,
         holds=open_holds_in(observation.ledgers, subtree),
         code_repo=repositories.code_repo,
         code_repo_name=repositories.code_repo_name,

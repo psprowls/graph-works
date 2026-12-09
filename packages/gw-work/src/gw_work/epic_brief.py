@@ -150,7 +150,11 @@ def epic_brief(
 
     decisions: list[JsonValue] = []
     missing = 0
-    for decision in _decisions.load(ledger.path(root)).entries:
+    parsed = _decisions.load(ledger.path(root))
+    warnings.extend(f"epic_brief: epic ledger: {warning}" for warning in parsed.warnings)
+    if parsed.damage is not None:
+        flags.append("epic ledger is not valid UTF-8; its decisions may be missing or garbled")
+    for decision in parsed.entries:
         if decision.status != "answered" or not _applies(decision, item):
             continue
         answer = prose_block(decision, "Answer")

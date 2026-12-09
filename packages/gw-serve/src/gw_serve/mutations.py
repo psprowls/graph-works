@@ -48,6 +48,11 @@ ErrorMap = tuple[tuple[type[BaseException] | tuple[type[BaseException], ...], st
 DEFAULT_ERRORS: ErrorMap = ((WorkspaceError, "workspace"), (ValueError, "unresolved"), (OSError, "io"))
 
 
+def busy() -> bool:
+    """Whether an apply holds the mutation lock right now."""
+    return _LOCK.locked()
+
+
 def now() -> datetime:
     """The module's only clock read. Tests replace it; core never sees it."""
     return datetime.now(UTC)

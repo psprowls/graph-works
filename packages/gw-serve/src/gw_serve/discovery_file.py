@@ -57,6 +57,8 @@ class InstanceClaim:
 
     acquired: bool
     running: ServeRecord | None
+    descriptor: int | None = None
+    """The held lock descriptor when ``acquired``, for handing to a successor."""
 
 
 def record_path(cache_dir: Path) -> Path:
@@ -89,6 +91,7 @@ def claim_instance(
     *,
     alive: Callable[[int], bool] | None = None,
     healthy: Callable[[ServeRecord], bool] | None = None,
+    adopt: int | None = None,
 ) -> Iterator[InstanceClaim]:
     """Hold the nonblocking lifetime claim for *path* while a sidecar runs.
 
@@ -96,6 +99,10 @@ def claim_instance(
     available.  ``serve.json`` remains a replaceable discovery record, while
     this lock is the authority that prevents a simultaneous launcher from
     replacing a first sidecar's pre-readiness record.
+
+    *adopt* is an already-locked descriptor inherited across exec: the claim is
+    this process's own, so it is neither reacquired nor health-checked, and it
+    is released on exit like any other.
     """
     if sys.platform == "win32":
         msg = "serve.json locking requires POSIX or WSL"
@@ -104,6 +111,12 @@ def claim_instance(
         alive = pid_alive
     if healthy is None:
         healthy = health_ok
+    if adopt is not None:
+        try:
+            yield InstanceClaim(acquired=True, running=None, descriptor=adopt)
+        finally:
+            _release(adopt, locked=True)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_name(f".{path.name}.instance.lock")
     descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -117,13 +130,19 @@ def claim_instance(
             return
         locked = True
         running = live_instance(path, alive=alive, healthy=healthy)
-        yield InstanceClaim(acquired=running is None, running=running)
+        acquired = running is None
+        yield InstanceClaim(acquired=acquired, running=running, descriptor=descriptor if acquired else None)
     finally:
-        try:
-            if locked:
-                flock(descriptor, LOCK_UN)
-        finally:
-            os.close(descriptor)
+        _release(descriptor, locked=locked)
+
+
+def _release(descriptor: int, *, locked: bool) -> None:
+    """Unlock a claim's descriptor if it holds the lock, and close it regardless."""
+    try:
+        if locked:
+            flock(descriptor, LOCK_UN)
+    finally:
+        os.close(descriptor)
 
 
 def write_record(path: Path, record: ServeRecord) -> None:

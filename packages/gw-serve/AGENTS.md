@@ -18,6 +18,9 @@ The loopback HTTP sidecar. Band: interface (above `gw-kernel`, beside
 | `catalog` | route description payload. |
 | `app` | `build_app()`; the sole Starlette import. |
 | `discovery_file` | sidecar record lifecycle and liveness checks. |
+| `fingerprint` | which source trees this process loaded, and one hash over their files. |
+| `restart` | the source watch: poll, settle and preflight, deciding when to restart. |
+| `handoff` | passes the listening socket and instance lock across `execv` to the successor. |
 | `main` | `gw-serve` argparse/uvicorn entry point; the sole uvicorn import. |
 
 ## Gotchas
@@ -200,7 +203,8 @@ lock. Refused and incomplete applies return before it. Every routed JSON GET
 carries `X-GW-Generation`; successful applies carry their write-through generation.
 Allowed origins expose it through `Access-Control-Expose-Headers`. Memo reads
 report their snapshot generation; other reads report the generation when the
-request began, a lower bound. Generations restart at 1 when the process restarts.
+request began, a lower bound. Generations restart at 1 when the process restarts,
+including an in-place source restart.
 
 A display read is served from the memo by
 `with context.read_state.session(layout) as (generation, session): result = run_x(layout, …, session=session)`
@@ -212,3 +216,15 @@ and returns `Reply(200, payload, generation)`. Mutation plan/apply, `next`,
 (`tests/test_memo_routes.py`). A memo read sees an on-disk edit only after the
 watcher reconciles it or a write-through bumps the generation; it never
 reconciles on its own.
+
+## Source restart
+
+A running sidecar whose source changes on disk replaces itself in place with the new code. The watched roots are the directories of the top-level packages already imported at startup whose `__init__.py` lies outside `sys.prefix` and `sys.base_prefix`, so a checkout or editable install is watched and a copy installed under the interpreter prefix is not. With no roots, or on win32, nothing is watched. The fingerprint covers the path, size and mtime of every file under the roots except `__pycache__`, dot-prefixed names, `.pyc` and `~` backups. A dependency or entry-point change is outside what this picks up: run `uv tool install` again and restart the running sidecar.
+
+The watch polls every 5 s and acts only after two consecutive polls see the same changed fingerprint. A file or directory that vanishes mid-walk (a checkout rewriting the tree) is left out of that fingerprint, and the two-poll settle covers it; any other `OSError` from reading a file skips the tick. While an apply holds the mutation lock it waits for a later tick. It then runs the preflight, `[sys.executable, "-P", "-c", "import gw_serve.main"]`, with a 60 s timeout. If that fails, the sidecar keeps serving the old code, logs the failure once per fingerprint, and retries the same fingerprint at most once every 60 s. A tree that changes during the preflight has to settle again.
+
+A restart is a graceful uvicorn shutdown followed by `os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])`. The drain waits for in-flight requests, including mutation applies, without a time limit; event streams are closed first so they do not hold it open. A SIGTERM or Ctrl+C received on the way exits instead of restarting. If `execv` itself fails, the process removes `serve.json` and exits 1.
+
+The successor learns what it inherited from `GW_SERVE_HANDOFF=<pid>:<socket fd>:<lock fd>`. This format is frozen: the successor may be newer code than the process that wrote the value, and the preflight only checks that the new code imports. The variable is removed as soon as it is read. A malformed value, another pid's value or a lock descriptor that is not open is ignored. A value with a matching pid but an unusable socket releases the inherited lock (only a regular file above stderr that is not the socket descriptor is closed) and starts normally.
+
+Survives a restart: the pid, port, token, `started_at`, `serve.json` (rewritten with the same identity) and the instance lock. Does not survive: the read generation and the SSE streams, whose clients reconnect on `retry: 2000` and refetch on `ready`. The restart does not itself invalidate a plan made before it, but if the new code projects it differently the apply answers `409 stale-plan` with a fresh plan.

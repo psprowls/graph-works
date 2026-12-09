@@ -171,6 +171,62 @@ def test_instance_claim_reclaims_record_with_unrepresentable_pid(tmp_path: Path)
         assert claim.running is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX fcntl locking")
+def test_claim_exposes_its_descriptor(tmp_path: Path) -> None:
+    """Only the holder of the claim learns the descriptor that carries it."""
+    path = df.record_path(tmp_path)
+    with df.claim_instance(path) as first:
+        assert first.descriptor is not None
+        os.fstat(first.descriptor)
+        with df.claim_instance(path) as second:
+            assert second.descriptor is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX fcntl locking")
+def test_claim_refused_by_a_live_record_exposes_no_descriptor(tmp_path: Path) -> None:
+    """A launcher that defers to a running sidecar has nothing to hand on."""
+    path = df.record_path(tmp_path)
+    df.write_record(path, REC)
+    with df.claim_instance(path, alive=lambda _: True, healthy=lambda _: True) as claim:
+        assert claim == df.InstanceClaim(acquired=False, running=REC, descriptor=None)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX fcntl locking")
+def test_adopted_claim_skips_lock_and_health(tmp_path: Path) -> None:
+    """The successor owns the inherited lock without probing its own record."""
+    path = df.record_path(tmp_path)
+    inherited = os.open(path.with_name(f".{path.name}.instance.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    df.flock(inherited, df.LOCK_EX | df.LOCK_NB)
+    df.write_record(path, REC)
+
+    def never(_: df.ServeRecord) -> bool:
+        raise AssertionError("an adopted claim must not health-check")
+
+    with df.claim_instance(path, alive=lambda _: True, healthy=never, adopt=inherited) as claim:
+        assert claim == df.InstanceClaim(acquired=True, running=None, descriptor=inherited)
+        with df.claim_instance(path, alive=lambda _: True, healthy=lambda _: True) as second:
+            assert second.acquired is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX fcntl locking")
+def test_adopted_claim_releases_on_exit(tmp_path: Path) -> None:
+    """Leaving an adopted claim unlocks and closes the descriptor, even on failure."""
+    path = df.record_path(tmp_path)
+    inherited = os.open(path.with_name(f".{path.name}.instance.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    df.flock(inherited, df.LOCK_EX | df.LOCK_NB)
+    duplicate = os.dup(inherited)
+    try:
+        with pytest.raises(RuntimeError, match="boom"), df.claim_instance(path, adopt=inherited):
+            raise RuntimeError("boom")
+        with pytest.raises(OSError):
+            os.fstat(inherited)
+        # `duplicate` shares the lock, so only an explicit unlock lets this succeed.
+        with df.claim_instance(path) as retry:
+            assert retry.acquired is True
+    finally:
+        os.close(duplicate)
+
+
 def test_remove_only_when_owned(tmp_path: Path) -> None:
     """A process can remove only the discovery file naming its own PID."""
     path = df.record_path(tmp_path)

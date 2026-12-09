@@ -315,25 +315,22 @@ class BoardRow:
 def board_rows(layout: WorkspaceLayout, items: Sequence[WorkItem]) -> tuple[BoardRow, ...]:
     """Attach each item's effective placement. Never writes; spawns no subprocess.
 
-    The repository map is read once per call. A malformed manifest leaves every placement `None`.
+    The repository map is read once per call.
+    A malformed manifest raises `WorkspaceError`; an item naming an undeclared repository gets a `None` placement.
     """
     by_path = {item.path: item for item in items}
-    try:
-        repositories: dict[str, Path] | None = declared_repositories(layout)
-    except WorkspaceError:
-        repositories = None
+    repositories = declared_repositories(layout)
     rows: list[BoardRow] = []
     for item in items:
         placement: EffectivePlacement | None = None
-        if repositories is not None:
-            try:
-                repo = resolve_item_repo(layout, item, by_path, repositories=repositories)
-            except WorkspaceError:
-                repo = None
-            if repo is not None and repo.name is not None and repo.path is not None:
-                placement = effective_placement(
-                    item, repo=repo, own_repo_name=repo.name, worktrees_dir=layout.worktrees_dir
-                )
+        try:
+            repo = resolve_item_repo(layout, item, by_path, repositories=repositories)
+        except WorkspaceError:
+            repo = None
+        if repo is not None and repo.name is not None and repo.path is not None:
+            placement = effective_placement(
+                item, repo=repo, own_repo_name=repo.name, worktrees_dir=layout.worktrees_dir
+            )
         rows.append(BoardRow(item, placement))
     return tuple(rows)
 

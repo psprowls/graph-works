@@ -52,6 +52,11 @@ ALLOWLIST = {
         "_page_type",
         "iterdir",
     ): "Exact on-disk spelling of one item's page path, one shallow listing per segment",
+    (
+        "packages/gw-serve/src/gw_serve/fingerprint.py",
+        "fingerprint",
+        "walk",
+    ): "Stat walk of the loaded first-party source packages, never the bundle",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "live_pending", "glob"): "Gate cache records",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "prune", "glob"): "Gate cache records",
     ("packages/gw-orchestrate/src/gw_orchestrate/gate.py", "_choose_record", "glob"): "Gate cache records",

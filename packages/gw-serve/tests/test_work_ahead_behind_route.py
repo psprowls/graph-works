@@ -6,9 +6,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import write_item
+from conftest import PORT, TOKEN, write_item
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_pipeline.placement import branch_name
+from gw_serve.app import build_app
+from gw_serve.context import ServeContext
 from gw_wire import work as wire_work
 from gw_work import commands as work
 from gw_work.ahead_behind import run_work_ahead_behind
@@ -23,6 +25,16 @@ def _commit(root: Path, name: str) -> None:
     (root / f"{name}.txt").write_text(name, encoding="utf-8")
     _git(root, "add", ".")
     _git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", name)
+
+
+@pytest.fixture
+def client(context: ServeContext) -> TestClient:
+    """No lifespan, so no watcher: a late event for `code_repo`'s workspace writes cannot move the generation."""
+    return TestClient(
+        build_app(context, token=TOKEN),
+        base_url=f"http://127.0.0.1:{PORT}",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
 
 
 @pytest.fixture

@@ -2093,3 +2093,92 @@ def test_a_phase_null_design_entry_dispatch_is_untouched(env, monkeypatch):
     run(env)
     assert item_text(env) == before
     assert [(c["phase"], c["verify_only"]) for c in calls] == [("design", False)]
+
+
+class Refusal(BackendError):
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
+REFUSED = "task_not_startable: Task task_1 cannot move to dispatched without an active Dispatch"
+
+
+def refuse_task_update(env, *, status, code="task_not_startable", unreadable=False):
+    """Settle the Task as the worker would, then refuse the update as Orca does."""
+    port = env[2]
+
+    def task_update(run_id, task_id, _status):
+        port._record("task_update", run_id, task_id, _status)
+        for task in port.tasks:
+            if task["id"] == task_id:
+                task["status"] = status
+        if unreadable:
+            port.fail["task_list"] = BackendError("task list unavailable")
+        raise Refusal(REFUSED, code)
+
+    port.task_update = task_update
+
+
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_task_settled_before_task_update_is_a_successful_dispatch(env, status):
+    refuse_task_update(env, status=status)
+
+    result = run(env)
+
+    assert result.ok, result.failure
+    assert (result.status, result.task_id, result.dispatch_id) == ("dispatched", "task_1", "ctx_1")
+    step = record(env).attempts[-1].steps["task-update"]
+    assert (step.state, step.result) == ("done", {"task_status": status})
+    assert record(env).attempts[-1].complete
+    again = run(env)
+    assert again.ok and again.status == "existing", again.failure
+
+
+@pytest.mark.parametrize(
+    "status,code",
+    [
+        ("ready", "task_not_startable"),
+        ("blocked", "task_not_startable"),
+        ("pending", "task_not_startable"),
+        ("dispatched", "task_not_startable"),
+        ("completed", "task_not_found"),
+        ("completed", None),
+    ],
+)
+def test_task_update_refusal_that_proves_nothing_stays_a_failure(env, status, code):
+    refuse_task_update(env, status=status, code=code)
+
+    result = run(env)
+
+    failure(result, "task-update", "task-update-failed", "task_1", "ctx_1")
+    assert result.failure.detail == REFUSED
+    assert record(env).attempts[-1].steps["task-update"].state == "attempted"
+
+
+def test_task_update_refusal_for_a_missing_task_stays_a_failure(env):
+    refuse_task_update(env, status="completed")
+    refuse = env[2].task_update
+
+    def vanish(*args):
+        try:
+            refuse(*args)
+        finally:
+            env[2].tasks.clear()
+
+    env[2].task_update = vanish
+
+    result = run(env)
+
+    failure(result, "task-update", "task-update-failed", "task_1", "ctx_1")
+    assert result.failure.detail == REFUSED
+
+
+def test_unreadable_task_after_refusal_reports_the_original_refusal(env):
+    refuse_task_update(env, status="completed", unreadable=True)
+
+    result = run(env)
+
+    failure(result, "task-update", "task-update-failed", "task_1", "ctx_1")
+    assert result.failure.detail == REFUSED
+    assert record(env).attempts[-1].steps["task-update"].state == "attempted"

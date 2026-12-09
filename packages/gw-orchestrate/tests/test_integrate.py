@@ -238,27 +238,121 @@ def test_not_at_finish_and_unknown_path_refuse(tmp_path):
     assert run_integrate(layout, "work/nope", repo_name="code", strategy="merge", today=TODAY).refusal == "unknown-path"
 
 
+def install_hook(tmp_path, name, script):
+    """A POSIX hook in the directory `code_repo` points `core.hooksPath` at."""
+    hooks = tmp_path / "no-hooks"
+    hooks.mkdir(exist_ok=True)
+    hook = hooks / name
+    hook.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8", newline="\n")
+    hook.chmod(hook.stat().st_mode | stat.S_IEXEC)
+
+
+def diverged(tmp_path):
+    repo, source = code_repo(tmp_path)
+    before = commit_file(repo, "c.txt", "main\n", "main moves")
+    return repo, source, before
+
+
+REFUSE = "echo hook-marker >&2\nexit 1"
+COMMIT_HOOK = {"merge": "pre-merge-commit", "squash": "pre-commit"}
+
+
 @pytest.mark.parametrize("strategy", ["merge", "squash"])
 @pytest.mark.skipif(os.name == "nt", reason="POSIX hook script")
 def test_rejecting_hook_restores_the_target(tmp_path, strategy):
-    repo, source = code_repo(tmp_path)
-    before = commit_file(repo, "c.txt", "main\n", "main moves")
-    hooks = tmp_path / "no-hooks"
-    hooks.mkdir(exist_ok=True)
-    for name in ("pre-commit", "pre-merge-commit"):
-        hook = hooks / name
-        hook.write_text("#!/bin/sh\necho hook-marker >&2\nexit 1\n", encoding="utf-8", newline="\n")
-        hook.chmod(hook.stat().st_mode | stat.S_IEXEC)
+    repo, source, before = diverged(tmp_path)
+    install_hook(tmp_path, COMMIT_HOOK[strategy], REFUSE)
 
     result = run(workspace(tmp_path, repo, source), strategy)
 
-    assert "refused" in result.detail
-    if strategy == "squash":
-        assert result.refusal == "commit-refused"
-        assert "hook-marker" in result.detail and "commit hooks" in result.detail
-    else:
-        assert result.refusal == "git-unavailable"
+    assert result.refusal == "commit-refused"
+    assert "hook-marker" in result.detail and "commit hooks" in result.detail
     pristine(repo, before)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX hook script")
+def test_commit_msg_hook_rejecting_the_merge_commit_is_commit_refused(tmp_path):
+    repo, source, before = diverged(tmp_path)
+    install_hook(tmp_path, "commit-msg", REFUSE)
+
+    result = run(workspace(tmp_path, repo, source), "merge")
+
+    assert result.refusal == "commit-refused" and "hook-marker" in result.detail
+    pristine(repo, before)
+
+
+@pytest.mark.parametrize("strategy", ["merge", "squash"])
+@pytest.mark.parametrize("rewritten", ["b.txt", "a.txt"])  # staged by the integration, and untouched by it
+@pytest.mark.skipif(os.name == "nt", reason="POSIX hook script")
+def test_a_hook_that_rewrites_a_tracked_file_and_fails_is_restored(tmp_path, strategy, rewritten):
+    repo, source, before = diverged(tmp_path)
+    install_hook(tmp_path, COMMIT_HOOK[strategy], f"echo rewritten > {rewritten}\n{REFUSE}")
+
+    result = run(workspace(tmp_path, repo, source), strategy)
+
+    assert result.refusal == "commit-refused"
+    assert "restoring the target failed" not in result.detail
+    pristine(repo, before)
+
+
+@pytest.mark.parametrize("strategy", ["merge", "squash"])
+@pytest.mark.skipif(os.name == "nt", reason="POSIX hook script")
+def test_an_untracked_file_a_hook_leaves_survives_and_is_named(tmp_path, strategy):
+    repo, source, before = diverged(tmp_path)
+    install_hook(tmp_path, COMMIT_HOOK[strategy], f"echo junk > junk.txt\n{REFUSE}")
+
+    result = run(workspace(tmp_path, repo, source), strategy)
+
+    assert result.refusal == "commit-refused"
+    assert "restoring the target failed" in result.detail and "?? junk.txt" in result.detail
+    assert (repo / "junk.txt").read_text(encoding="utf-8") == "junk\n"
+    assert git(repo, "rev-parse", "HEAD") == before
+
+
+@pytest.mark.parametrize("strategy", ["merge", "squash"])
+@pytest.mark.skipif(os.name == "nt", reason="POSIX hook script")
+def test_leftovers_named_in_the_detail_are_capped(tmp_path, strategy):
+    repo, source, _before = diverged(tmp_path)
+    install_hook(tmp_path, COMMIT_HOOK[strategy], f"touch j1 j2 j3 j4 j5 j6 j7\n{REFUSE}")
+
+    result = run(workspace(tmp_path, repo, source), strategy)
+
+    assert "?? j5" in result.detail and "?? j6" not in result.detail and "2 more" in result.detail
+
+
+@pytest.mark.parametrize("strategy", ["merge", "squash"])
+@pytest.mark.skipif(os.name == "nt", reason="POSIX hook script")
+def test_a_commit_a_failing_hook_made_is_never_reset_away(tmp_path, strategy):
+    repo, source, before = diverged(tmp_path)
+    moved = "git update-ref HEAD \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m hooked)\""
+    install_hook(tmp_path, COMMIT_HOOK[strategy], f"echo rewritten > b.txt\n{moved}\n{REFUSE}")
+
+    result = run(workspace(tmp_path, repo, source), strategy)
+
+    head = git(repo, "rev-parse", "HEAD")
+    assert git(repo, "log", "-1", "--format=%s") == "hooked" and parents(repo) == [before]
+    assert "restoring the target failed" in result.detail and head in result.detail and before in result.detail
+
+
+@pytest.mark.parametrize("strategy", ["merge", "squash"])
+def test_an_edit_git_refused_to_overwrite_is_never_reset_away(tmp_path, monkeypatch, strategy):
+    """No MERGE_HEAD or SQUASH_MSG: git never started, so the dirt is not gw's to discard."""
+    repo, source = code_repo(tmp_path)
+    commit_file(source, "a.txt", "source side\n", "source edits a")
+    commit_file(repo, "c.txt", "main\n", "main moves")
+    real = integrate_module.finish_git
+
+    def edit_after_the_clean_check(cwd, *args, **kwargs):
+        if args[0] == "merge" and args[1] in ("--no-ff", "--squash"):
+            (repo / "a.txt").write_text("someone's edit\n", encoding="utf-8", newline="\n")
+        return real(cwd, *args, **kwargs)
+
+    monkeypatch.setattr(integrate_module, "finish_git", edit_after_the_clean_check)
+
+    result = run(workspace(tmp_path, repo, source), strategy)
+
+    assert result.refusal == "git-unavailable" and "restoring the target failed" in result.detail
+    assert (repo / "a.txt").read_text(encoding="utf-8") == "someone's edit\n"
 
 
 def test_receipt_failure_after_merge_reports_the_landed_commit(tmp_path, monkeypatch):

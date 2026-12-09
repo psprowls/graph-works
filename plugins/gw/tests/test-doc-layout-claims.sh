@@ -248,6 +248,20 @@ assert_contains "skills/auto-drive/references/grace-period-protocol.md" "gw work
 assert_contains "skills/auto-drive/references/grace-period-protocol.md" "orca orchestration ask --resume" \
     "grace-period-protocol.md must document the --resume re-arm call"
 
+# A worker's new ask returns at once; only --wait and --resume block. No
+# relayed-ask instruction may claim otherwise, and each wait names the message id.
+for reader in skills/finishing-relay/SKILL.md skills/reconciling-spec/SKILL.md; do
+    if tr '\n' ' ' < "$PLUGIN_ROOT/$reader" | grep -Eq '`ask` blocks +until|blocks +until +a +human +replies'; then
+        fail "$reader no longer claims a bare ask blocks for the reply"
+    else
+        pass "$reader no longer claims a bare ask blocks for the reply"
+    fi
+done
+assert_contains "skills/finishing-relay/SKILL.md" '--resume <messageId>' \
+    "finishing-relay waits on the ask by its message id"
+assert_contains "skills/auto-drive/references/grace-period-protocol.md" 'messageId' \
+    "grace-period-protocol.md records and resumes the ask's message id"
+
 # Repository selection is owned by item metadata and the planner. Keep the
 # prerequisite behavior visible to auto-drive readers.
 assert_contains "skills/auto-drive/SKILL.md" 'repo: graph-works' \

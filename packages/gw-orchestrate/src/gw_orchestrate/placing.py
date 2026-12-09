@@ -18,12 +18,12 @@ from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.provenance import GitExecutable, GitFailure, gate_git
 from gw_kernel.workspace.provenance import default_base as _default_base
-from gw_kernel.workspace.repos import ItemRepo, resolve_item_repo
+from gw_kernel.workspace.repos import ItemRepo
 from gw_pipeline import place as engine
+from gw_pipeline.finish import code_item_repo
 from gw_pipeline.gate_config import worktree_setup
 from gw_pipeline.place import PlaceContext, PlaceRefusal, PlaceResult
 from gw_pipeline.placement import Placement, PlacementNotifier, placement_chain, placement_for
-from work_tracker_okf.affects import code_affects, touches_workspace
 from work_tracker_okf.items import WorkItem, load_items
 
 REFUSAL_KINDS: frozenset[str] = frozenset(typing.get_args(engine.RefusalKind))
@@ -97,9 +97,8 @@ def compute_chain(
 def _repository(
     layout: WorkspaceLayout, item: WorkItem, items: Mapping[str, WorkItem], repo_name: str | None
 ) -> ItemRepo:
-    if touches_workspace(item.affects) and not code_affects(item.affects):
-        return ItemRepo(None, None, "sole", f"{item.path} affects only the workspace")
-    return resolve_item_repo(layout, item, items, repo_name=repo_name)
+    own = code_item_repo(layout, item, items, repo_name=repo_name)
+    return own if own is not None else ItemRepo(None, None, "sole", f"{item.path} affects only the workspace")
 
 
 @dataclass(frozen=True, slots=True)

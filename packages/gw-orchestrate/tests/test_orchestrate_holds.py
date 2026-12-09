@@ -165,3 +165,57 @@ def test_lone_root_reports_questions_but_excludes_holds_outside_its_subtree(tmp_
     assert result.open_decisions == (result.holds[0].decision,)
     assert result.assumed_decisions == ()
     assert orchestrate.OrchestrateResult(plan=result.plan).holds == ()
+
+
+def _nested_ledger_fixture(tmp_path: Path):
+    layout = _workspace(tmp_path)
+    _write(layout, EPIC, type="Epic", phase="execute", work_status="in-progress")
+    _anchor(layout)
+    for path in (PARKED, f"{EPIC}/children/feature-garbled"):
+        _write(layout, path, phase="plan")
+    _write(layout, f"{PARKED}/children/bug-under", type="Bug", phase="plan")
+    _ledger(layout, PARKED, "## D-003 — lost hold?\nstatus: opne\n")
+    return layout
+
+
+def test_nested_owner_ledger_warnings_are_prefixed_and_reported_once(tmp_path: Path) -> None:
+    layout = _nested_ledger_fixture(tmp_path)
+    garbled = f"{EPIC}/children/feature-garbled"
+    _ledger(layout, EPIC, "## D-001 — mine?\nstatus: bogus\n")
+    (layout.bundle_dir / garbled / "references").mkdir(parents=True, exist_ok=True)
+    (layout.bundle_dir / garbled / "references/00-decisions.md").write_bytes(b"## D-001 \xff\nstatus: open\n")
+
+    warnings = orchestrate.run_orchestrate(layout, EPIC).warnings
+
+    own = [w for w in warnings if w.startswith("D-001: ")]
+    parked = [w for w in warnings if w.startswith(f"decision ledger {PARKED}: D-003: ")]
+    damage = [w for w in warnings if w.startswith(f"decision ledger {garbled}: ") and "not valid UTF-8" in w]
+    assert (len(own), len(parked), len(damage)) == (1, 1, 1)
+    assert sum("D-003: " in w for w in warnings) == 1
+    # requested owner first and bare, then the other owners in owner-path order
+    assert warnings.index(own[0]) < warnings.index(damage[0]) < warnings.index(parked[0])
+
+
+def test_a_requested_nested_owner_reports_its_own_warnings_bare(tmp_path: Path) -> None:
+    layout = _nested_ledger_fixture(tmp_path)
+
+    warnings = orchestrate.run_orchestrate(layout, PARKED).warnings
+
+    found = [w for w in warnings if "D-003: " in w]
+    assert len(found) == 1 and found[0].startswith("D-003: ")
+    assert not any(w.startswith("decision ledger work/") for w in warnings)
+
+
+def test_a_single_owner_subtree_adds_nothing_to_the_warnings(tmp_path: Path) -> None:
+    layout = _workspace(tmp_path)
+    root = "work/bug-lone"
+    _write(layout, root, type="Bug", phase="design")
+    _ledger(layout, root, "## D-001 — typo?\nstatus: opne\n")
+
+    result = orchestrate.run_orchestrate(layout, root)
+
+    own = decision_owner._decisions.load(layout.bundle_dir / f"{root}/references/00-decisions.md").warnings
+    assert own
+    *reported, repository_note = result.warnings
+    assert tuple(reported) == result.plan.warnings + tuple(own)
+    assert "declares no repositories" in repository_note

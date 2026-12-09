@@ -189,9 +189,12 @@ as `brainstorming`. Do not invoke it here.
 
 If you judge a wrong assumption expensive enough that guessing is worse than
 waiting, escalate instead of recording an `assumed` decision: send one
-`orca orchestration ask` (this session's own `--from`/`--dispatch-capability`,
-per the dispatch preamble) with the concrete question. `ask` blocks until a
-human replies — treat the reply as the answer you would otherwise have
+`orca orchestration ask` (this session's own `--from`, plus
+`--dispatch-capability` only when the dispatch preamble prints one) with the
+concrete question. Send the ask with `--json`, then wait for the reply with
+`ask --resume <messageId>` as
+`../auto-drive/references/grace-period-protocol.md` describes — treat the
+reply as the answer you would otherwise have
 guessed, fold it into the `## Reconciled` section, and continue with 4a as
 normal: you are replacing the guess, not skipping any step, and 4a still ends
 without calling `gw work advance` itself — the workflow skill's Step 5

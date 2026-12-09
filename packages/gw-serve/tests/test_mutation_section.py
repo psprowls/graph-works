@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from gw_cli.cli import app
 from gw_cli.wiki_cli import section as section_cli
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_serve import mutations
+from gw_serve.mutation_specs import SECTION_WRITE
 from mutation_helpers import frozen_datetime, make_client, serve_workspace, snapshot
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
@@ -110,6 +112,42 @@ def test_generated_section_plan_is_200_and_apply_422(env: Env) -> None:
     assert response.status_code == 422
     assert response.json()["error"]["reason"] == "refused"
     assert snapshot(layout) == before
+
+
+def test_unknown_page_plan_is_200_and_apply_404_unresolved(env: Env) -> None:
+    layout, client, headers = env
+    params = {"id": "docs/explanations/nothing", "heading": "Context", "body": "mine"}
+    planned = client.post(PLAN, json=params, headers=headers)
+    assert planned.status_code == 200, planned.text
+    assert planned.json()["plan"]["refusal"] == "unknown-page"
+    before = snapshot(layout)
+    response = client.post(
+        APPLY, json={**params, "as_of": planned.json()["as_of"], "digest": planned.json()["digest"]}, headers=headers
+    )
+    assert response.status_code == 404
+    error = response.json()["error"]
+    assert error["reason"] == "unresolved"
+    assert error["exit_code"] == 7
+    assert error["payload"]["refusal"] == "unknown-page"
+    assert snapshot(layout) == before
+
+
+def test_unknown_page_refused_by_the_live_write_is_also_unresolved(env: Env) -> None:
+    layout, client, headers = env
+    params = {"id": PAGE, "heading": "Context", "body": "mine"}
+    planned = client.post(PLAN, json=params, headers=headers).json()
+
+    def project(result: object, spec_params: mutations.Params, dry_run: bool) -> dict[str, object]:
+        payload = SECTION_WRITE.project(result, spec_params, dry_run)
+        # A page that disappears after the candidate matched is refused only by the live write.
+        return payload if dry_run else {**payload, "applied": False, "refusal": "unknown-page"}
+
+    body = {**params, "as_of": planned["as_of"], "digest": planned["digest"]}
+    outcome = mutations.apply(
+        replace(SECTION_WRITE, project=project), layout, json.dumps(body).encode("utf-8"), "application/json"
+    )
+    assert outcome.status == 404
+    assert outcome.body["error"]["reason"] == "unresolved"
 
 
 def test_missing_body_is_400(env: Env) -> None:

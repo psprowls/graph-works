@@ -79,6 +79,11 @@ re-derives the Run this way; there is no separate `--resume` flag.
 Every command in the rest of this skill passes `--run <run_id>` explicitly —
 don't rely on implicit terminal binding once other dispatches may exist.
 
+**Which kind of coordinator is this?** After the bind, and again on every resume, read the bound Run's `coordinator_handle` from `orca orchestration run-list --json --full`, matching `id` to `<run_id>` and following `nextCursor` until the entry is found.
+
+- A handle means a **terminal coordinator**. Nothing in this skill changes.
+- Null means a **chat coordinator** (this session is an Orca chat, not a terminal pane), which Orca binds by session id. Because a null handle also describes a Run nobody is bound to, require `orca orchestration run-current --json --full` to return this Run in `result.run`. If it does not, this session is not bound to the Run: stop and say so. If it does, tell the user once that every wait will run in the foreground, because Orca tells a worker to decide for itself when the chat that took its question has no running turn, and then follow §2.7's chat coordinator rules.
+
 ## 2. The cycle
 
 Loop until Wrap-up (§5) or the user says stop. Each iteration is
@@ -357,6 +362,8 @@ restart the cycle at §2.1 (skip §2.5–2.7 this iteration; don't act on a plan
 you know is out of date).
 
 ### 2.5 Blockers
+
+A chat coordinator (§1) follows §2.7's chat coordinator rules before any `AskUserQuestion` in this section: pending worker questions come first.
 
 - **`effort-required`**: ask the user — via `AskUserQuestion`, this is the
   coordinator's own human, not a worker relay — to size the item
@@ -840,6 +847,14 @@ timeout preserves the entire probe delivery unacked, including heartbeats.
 - Raw reply-proof `inbox --terminal` reads can still return `count: 0` under
   a fence (stablyai/orca#21226). An empty raw read is "unknown", not "none"; retain the
   positive-evidence safeguards above before ack.
+
+**Chat coordinator (§1).** Orca counts a chat as running only while its lead turn is running. A wait that outlives the turn takes a worker's question with nobody running, and Orca at once tells that worker to decide for itself, including on a finish decision. So:
+
+- Run every `gw work wait` as a foreground call with `--timeout-s 480` and the shell tool's maximum call timeout (600000 ms), so the harness does not move it to the background. While a mirrored question is pending, use `--timeout-s 120` instead, so a typed answer queued behind the call is picked up soon. The zero-timeout probe is unchanged, and runs in the foreground too.
+- Never run the wait through a background task or a monitor.
+- Do not end the turn while a worker question is pending. After mirroring it, call the next wait.
+- A chat that is asking its person a question does not count as running either, so deliver an answer to every pending worker question (§4.3) before using `AskUserQuestion`. While one still waits on the human, do not call it: print your own question as text and keep waiting.
+- If the turn must end with questions pending (the user says stop, or a verb failure stops the loop), list them and say that Orca will tell those workers to decide for themselves.
 
 ## 3. Dispatch mechanics
 
@@ -1440,6 +1455,8 @@ Identical to the `outcome: failed` branch above — run the failure question.
 Triggered from §2.1's live-derivation or §2.7's wait-timeout `worker-show`.
 
 ### 4.3 `question`
+
+A chat coordinator (§1) also follows §2.7's chat coordinator rules while a question is pending: foreground waits, no turn end, and no question dialog of its own.
 
 Any non-attend worker sends this through its own `orca orchestration ask`
 when it needs a human decision. A current worker sends a **typed** ask,

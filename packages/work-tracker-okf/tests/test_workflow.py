@@ -833,3 +833,59 @@ def test_has_branch_follows_code_affects(tmp_path):
     state_b = state_for(items, by_path["work/epic-b"].path)
     assert state_a is not None and state_a.has_branch is True
     assert state_b is not None and state_b.has_branch is False
+
+
+# --- landed descendant code gives a workspace owner a branch ----------------
+
+
+def _owner_with_children(type_: str, affects: tuple[str, ...], *, open_child: bool = False):
+    from work_helpers import make_item
+
+    path = "work/owner"
+    statuses = {f"{path}/children/bug-done": ("resolved", "done")}
+    if open_child:
+        statuses[f"{path}/children/bug-late"] = ("open", "execute")
+    owner = make_item(
+        path, type=type_, phase="finish", work_status="in-progress", affects=affects, child_paths=tuple(statuses)
+    )
+    children = [
+        make_item(child, type="Bug", parent_path=path, ancestor_paths=(path,), work_status=status, phase=phase)
+        for child, (status, phase) in statuses.items()
+    ]
+    return [owner, *children], path
+
+
+def _assert_landed_code_decides_the_branch(items, path: str) -> None:
+    from work_tracker_okf.workflow import state_for
+
+    landed = state_for(items, path, landed_code=True)
+    assert landed is not None and landed.has_branch is True
+    result = route(landed)
+    assert result.dispatch is not None and result.dispatch.stage == "finish"
+    assert result.on_complete is not None and "resolved_in" in result.on_complete.requires
+
+    unlanded = state_for(items, path, landed_code=False)
+    assert unlanded is not None and unlanded.has_branch is False
+    result = route(unlanded)
+    assert result.dispatch is None
+    assert result.on_complete is not None and result.on_complete.phase == "done"
+
+
+@pytest.mark.parametrize("type_", ["Epic", "Release"])
+def test_state_for_landed_code_gives_a_workspace_owner_a_branch(type_: str) -> None:
+    _assert_landed_code_decides_the_branch(*_owner_with_children(type_, ("gw:workspace",)))
+
+
+def test_state_for_landed_code_with_empty_affects() -> None:
+    _assert_landed_code_decides_the_branch(*_owner_with_children("Epic", ()))
+
+
+def test_landed_code_does_not_override_open_descendants() -> None:
+    from work_tracker_okf.workflow import state_for
+
+    items, path = _owner_with_children("Epic", ("gw:workspace",), open_child=True)
+    state = state_for(items, path, landed_code=True)
+    assert state is not None
+    result = route(state)
+    assert [blocker.kind for blocker in result.blockers] == ["waiting-on-children"]
+    assert result.dispatch is None

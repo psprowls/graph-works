@@ -2,10 +2,13 @@
 
 import pytest
 from gw_kernel.workspace.provenance import default_base
+from gw_kernel.workspace.repos import resolve_item_repo
 from gw_pipeline import finish as finish_module
 from gw_pipeline import place
 from gw_pipeline.finish import (
     VerifiedIntegration,
+    code_item_repo,
+    descendant_receipt_repos,
     finish_strategies,
     inspect_finish,
     receipt_entry_data,
@@ -15,6 +18,7 @@ from gw_pipeline.placement import placement_chain
 from gw_pipeline.test_support.finish_repos import git as run_git
 from okf_io import load_bundle, parse
 from work_tracker_okf.items import load_items
+from work_tracker_okf.paths import MANAGED_ARTIFACTS, artifact_ref
 
 
 def _page(env, path):
@@ -148,6 +152,98 @@ def test_workspace_only_leaf_has_no_targets(place_env, tmp_path):
     assert plan.targets == () and plan.blockers == ()
     verification = inspect_finish(env.layout, leaf)
     assert verification.complete is True and verification.resolved_in is None
+
+
+def _by_path(env):
+    return {item.path: item for item in _items(env)}
+
+
+def _landed_child(env, owner, name, repo_name, *, work_status="resolved"):
+    child = env.file(name, parent=owner)
+    _edit(env, child, work_status=work_status, phase="done" if work_status != "open" else "finish")
+    if repo_name is not None:
+        _write_receipt(env, child, repo_name)
+    return child
+
+
+def test_descendant_receipt_repos_counts_resolved_descendants_only(place_env):
+    env = place_env
+    epic = env.file("epic-e", kind="Epic")
+    _landed_child(env, epic, "done", "code")
+    _landed_child(env, epic, "skipped", "other", work_status="wontfix")
+    _landed_child(env, epic, "open", "third", work_status="open")
+    _landed_child(env, epic, "bare", None)
+    items = _by_path(env)
+    assert descendant_receipt_repos(env.layout, items[epic], items) == ("code",)
+
+
+def test_descendant_receipt_repos_ignores_a_leaf(place_env):
+    env = place_env
+    leaf = env.file("lone", kind="Feature")
+    _edit(env, leaf, work_status="resolved", phase="done")
+    _write_receipt(env, leaf, "code")
+    feature = env.file("parent", kind="Feature")
+    _landed_child(env, feature, "done", "code")
+    items = _by_path(env)
+    assert descendant_receipt_repos(env.layout, items[leaf], items) == ()
+    assert descendant_receipt_repos(env.layout, items[feature], items) == ("code",)
+
+
+@pytest.mark.parametrize("owner", [["work/a"], {"path": "work/a"}], ids=["list", "mapping"])
+def test_finish_receipt_with_a_non_string_owner_is_malformed(place_env, owner):
+    env = place_env
+    epic = env.file("epic-e", kind="Epic")
+    child = _landed_child(env, epic, "done", "code")
+    receipt = artifact_ref(child, MANAGED_ARTIFACTS["finish-receipt"]).path(env.layout.bundle_dir)
+    document = parse(receipt.read_text(encoding="utf-8"), path=receipt)
+    document.set("owner", owner)
+    receipt.write_text(document.serialize(), encoding="utf-8", newline="\n")
+
+    assert finish_module.read_finish_receipt(env.layout, child) == (None, (), "malformed finish receipt")
+    items = _by_path(env)
+    assert descendant_receipt_repos(env.layout, items[epic], items) == ()
+
+
+def test_code_item_repo_workspace_only_without_landed_code_is_none(place_env, monkeypatch):
+    env = place_env
+    epic = env.file("epic-e", kind="Epic")
+    _edit(env, epic, affects=["gw:workspace"])
+    items = _by_path(env)
+
+    def _refuse(*args, **kwargs):
+        raise AssertionError("resolve_item_repo must not be called")
+
+    monkeypatch.setattr(finish_module, "resolve_item_repo", _refuse)
+    assert code_item_repo(env.layout, items[epic], items) is None
+
+
+def test_code_item_repo_workspace_only_with_landed_code_resolves(place_env):
+    env = place_env
+    epic = env.file("epic-e", kind="Epic")
+    _edit(env, epic, affects=["gw:workspace"], repo="code")
+    _landed_child(env, epic, "done", "code")
+    items = _by_path(env)
+    result = code_item_repo(env.layout, items[epic], items)
+    assert result is not None and result.name == "code"
+
+
+def test_code_item_repo_workspace_only_landed_elsewhere_is_none(place_env, tmp_path):
+    env = place_env
+    _declare(env, tmp_path, ["other"])
+    epic = env.file("epic-e", kind="Epic")
+    _edit(env, epic, affects=["gw:workspace"], repo="code")
+    _landed_child(env, epic, "done", "other")
+    items = _by_path(env)
+    assert code_item_repo(env.layout, items[epic], items) is None
+
+
+def test_code_item_repo_code_item_resolves_as_before(place_env):
+    env = place_env
+    path = env.file()
+    _edit(env, path, affects=["src/a.py"])
+    items = _by_path(env)
+    expected = resolve_item_repo(env.layout, items[path], items)
+    assert code_item_repo(env.layout, items[path], items) == expected
 
 
 def test_unrelated_malformed_strategy_does_not_block(place_env, tmp_path):

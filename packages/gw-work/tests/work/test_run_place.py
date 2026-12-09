@@ -101,6 +101,30 @@ def test_workspace_only_item_is_a_note_with_declared_code(tmp_path, mode):
     assert not (layout.worktrees_dir / "code").exists()
 
 
+@pytest.mark.parametrize("mode", ["ensure", "remove"])
+def test_workspace_epic_with_landed_code_is_placed(tmp_path, mode):
+    layout = _workspace(tmp_path)
+    _item(layout, EPIC, repo=None, affects=("gw:workspace",), phase="finish")
+    _item(layout)
+    placed = _run(layout)
+    assert placed.ok
+    owner, child = (step.placement for step in placed.chain)
+    _item(layout, phase="done", resolved=True)
+    _receipt(layout, child)
+    if mode == "ensure":
+        git(owner.repo_root, "worktree", "remove", str(owner.worktree))
+    else:
+        # Removal follows the epic's own finish, which writes its receipt.
+        _receipt(layout, owner)
+
+    result = _run(layout, EPIC, mode=mode)
+
+    assert result.ok and result.placement is not None
+    assert result.placement.worktree == owner.worktree
+    assert not any(warning.startswith("no-repo: ") for warning in result.warnings)
+    assert owner.worktree.is_dir() is (mode == "ensure")
+
+
 def test_no_declared_repository_is_a_note(tmp_path):
     layout = _workspace(tmp_path, ())
     _item(layout, repo=None)

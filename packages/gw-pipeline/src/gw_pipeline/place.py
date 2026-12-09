@@ -525,13 +525,19 @@ def _submodule_commands(ctx: PlaceContext, placement: Placement, source: Path) -
     References are an optimisation: any read failure degrades to the recursive
     update alone, and a missing store is never passed to git.
     """
-    entries = strict_git(source, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", git=ctx.git)
+    # `-z` because a submodule name may hold spaces: each entry is `key\nvalue\0`.
+    entries = strict_git(
+        source,
+        *("config", "-f", ".gitmodules", "-z", "--get-regexp", r"^submodule\..*\.path$"),
+        git=ctx.git,
+        preserve_output=True,
+    )
     common = strict_git(placement.repo_root, "rev-parse", "--path-format=absolute", "--git-common-dir", git=ctx.git)
     if isinstance(entries, GitFailure) or isinstance(common, GitFailure):
         return (SUBMODULE_SETUP,)
     references: list[str] = []
-    for line in entries.splitlines():
-        key, _, path = line.partition(" ")
+    for entry in entries.split("\0"):
+        key, _, path = entry.partition("\n")
         name = key.removeprefix("submodule.").removesuffix(".path")
         if not path:
             continue

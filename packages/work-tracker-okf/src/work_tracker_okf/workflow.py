@@ -70,9 +70,11 @@ class RouteState:
     `stale_spec` names siblings landed since the spec baseline whose `affects` overlap;
     resolved by the caller from git, like `hold`.
 
-    `has_branch` is branch *ownership* only, derived from the item's code `affects`: an Epic or
-    Release that touches code owns the integration branch its descendants merged into, so it
-    finishes like any other branch (D-002). Never a name, never a Git read."""
+    `has_branch` is branch *ownership* only, derived from the item's code `affects`, or supplied
+    by the caller as `landed_code` when resolved descendants' finish receipts name a repository
+    (an owner whose `affects` is `gw:workspace` or empty still owns the branch its children
+    merged into). An owning Epic or Release finishes like any other branch (D-002). Never a
+    name, never a Git read."""
 
     type: str
     work_status: str
@@ -147,6 +149,7 @@ def state_for(
     effort: str | None = None,
     hold: HoldFact | None = None,
     stale_spec: tuple[str, ...] = (),
+    landed_code: bool = False,
 ) -> RouteState | None:
     """The `RouteState` for *path*, or `None` when no item has that path.
 
@@ -166,6 +169,10 @@ def state_for(
 
     `stale_spec=` is resolved by the caller from git. Default `()` is correct
     for callers that have no git context.
+
+    `landed_code=` is resolved by the caller from resolved descendants' finish
+    receipts. It can only add a branch, never remove one. Default `False` is
+    correct for callers that have no workspace.
 
     `hold=` is resolved by the caller, never by this module: a decisions ledger
     read is IO, and this function stays pure. Default `None` is correct for
@@ -203,7 +210,7 @@ def state_for(
         dependency_issues=(*item.dependency_issues, *structural_issues),
         child_rollup=rollup,
         open_descendants=open_descendants,
-        has_branch=bool(code_affects(item.affects)),
+        has_branch=bool(code_affects(item.affects)) or landed_code,
     )
 
 

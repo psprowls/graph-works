@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from gw_kernel.workspace import provenance
 from gw_kernel.workspace import repos as repos_module
+from gw_kernel.workspace.errors import WorkspaceError
 from gw_pipeline.placement import branch_name
 from gw_work import commands as work
 from gw_work.affecting import run_work_affecting
@@ -64,15 +66,13 @@ def test_board_never_probes_default_base_and_reads_map_once(tmp_path: Path, monk
     assert len(reads) == 1
 
 
-def test_board_malformed_manifest_nulls_every_row(tmp_path: Path) -> None:
+def test_board_malformed_manifest_raises(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
-    for name in ("feature-a", "feature-b"):
-        _write(layout, f"work/{name}")
+    _write(layout, "work/feature-a")
     items = work.run_work_list(layout)
     layout.manifest_path.write_text("repositories: [unclosed\n", encoding="utf-8", newline="\n")
-    rows = work.board_rows(layout, items)
-    assert len(rows) == 2
-    assert all(row.placement is None for row in rows)
+    with pytest.raises(WorkspaceError):
+        work.board_rows(layout, items)
 
 
 def test_board_undeclared_repo_nulls_only_its_row(tmp_path: Path) -> None:

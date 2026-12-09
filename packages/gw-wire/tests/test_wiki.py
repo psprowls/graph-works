@@ -743,3 +743,11 @@ def test_repo_scan_payload_carries_a_pin_drift_refusal() -> None:
     payload = wiki.repo_scan_payload(run)
     assert payload["refusal"] == "pin-drift"
     assert payload["detail"] == "repository 'lane': run gw repo restore lane"
+
+
+@pytest.mark.parametrize(
+    ("refusal", "reason"),
+    [("unknown-page", "unresolved"), ("missing-section", "refused"), ("generated-section", "refused")],
+)
+def test_section_write_refused_reason_names_only_an_unknown_page_unresolved(refusal: str, reason: str) -> None:
+    assert wiki.section_write_refused_reason({"refusal": refusal}) == reason

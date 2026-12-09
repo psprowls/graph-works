@@ -25,9 +25,11 @@ prompt and routed here instead of `finishing-a-development-branch`. Nothing
 in this skill re-checks that condition.
 
 Every `orca orchestration` command below uses **this session's own**
-`--from`, `--dispatch-capability`, `--task-id`, and `--dispatch-id` — the
-values printed in the dispatch preamble that launched this session — never
-the example values shown in this skill or in any other document.
+`--from`, `--task-id`, and `--dispatch-id` — the values printed in the
+dispatch preamble that launched this session — never the example values shown
+in this skill or in any other document. Pass `--dispatch-capability` only when
+that preamble prints a value for it; otherwise leave it off every command in
+this skill.
 
 An empty `finish_targets` list is missing evidence, never proof of integration.
 Enter the Escalation path and hold the finish stage until targets are verified.
@@ -138,34 +140,39 @@ gw work ask <work-path> --kind choice \
 ```
 
 The three integration tokens are listed first, and the targets' default strategy is listed first among them: the `default_strategy` of the first `finish_targets` entry that has a non-null one, or `squash` when none does. The other two follow in the order `squash`, `merge`, `ff`; then `pr`, `hold`, `discard`. The example above shows default `squash`; reorder the first three lines for another default. The question file states each code target's `default_strategy`. One answer applies to every code target. Drop `squash`, `merge` and `ff` when any target is detached or unverified. Then send
-one `orca orchestration ask` with this session's own `--from` /
-`--dispatch-capability` from its dispatch preamble, passing `orca.question`
-and `orca.options` from that JSON **unchanged**. Never hand-write `--options`:
+one `orca orchestration ask` with this session's own `--from`, passing
+`orca.question` and `orca.options` from that JSON **unchanged**. Never
+hand-write `--options`. Send, then wait, as two steps:
 
 ```
 orca orchestration ask --from <this session's --from> \
-  --dispatch-capability <this session's --dispatch-capability> \
   --question "<orca.question>" \
   --options "<orca.options>" \
-  --timeout-ms 600000
+  --json
+# read result.messageId; result.pending is true
+orca orchestration ask --from <this session's --from> \
+  --resume <messageId> \
+  --timeout-ms <min(remaining grace budget in ms, 600000)>
 ```
 
-`ask` blocks until the coordinator replies and prints the reply body — there
-is no separate poll/fetch step. If the call times out or disconnects, check
-`orca orchestration ask --help` for the resume syntax before sending a
-second, duplicate question — never re-send blind.
+The send returns at once with `pending: true`. **Do not end your turn**, even
+though the Orca preamble's ask guidance says to. Wait with `--resume`, which
+prints the reply body when the answer arrives. Every later wait resumes that
+same `messageId`; never send the question a second time. Orca may also deliver
+the same answer later as mail: read it with `check`, and do nothing further
+for a question you have already acted on.
 
-**If it times out:** follow
-`../auto-drive/references/grace-period-protocol.md`'s loop — re-arm with
-`ask --resume` for the remaining grace-period budget, and if the budget
-is exhausted, checkpoint and park exactly as that doc describes rather than
-giving up. Do not call `worker_done` while this question is unanswered: the
+**If a `--resume` wait returns without an answer:** follow
+`../auto-drive/references/grace-period-protocol.md`'s loop — resume again for
+the remaining grace-period budget, and if the budget is exhausted, checkpoint
+and park exactly as that doc describes rather than giving up. Do not call
+`worker_done` while this question is unanswered: the
 finish stage has already verified tests and detected merge state by the time
 R3 sends its ask (R1/R2), so a park's `## Completed work` section is "tests
 verified, merge target `<target>`, ready to settle" and its `## Remaining
-actions` section is "re-send R3's ask (reusing its payload — never call
-`gw work ask` twice for one question), or resume from the recorded answer,
-and execute R4/R5." Reuse the prepared payload on a resume of any typed
+actions` section is "resume R3's ask by its message id (recorded in the
+checkpoint) — never call `gw work ask` twice for one question — or resume from
+the recorded answer, and execute R4/R5." Reuse the prepared payload on a resume of any typed
 ask in R3, R4 or R5; never prepare a second payload for the same question.
 
 The reply body is JSON: read `choice` from the JSON reply (`squash`, `merge`, `ff`, `pr`,
@@ -190,7 +197,7 @@ what already integrated. Cross-repository atomicity is not promised.
 
       gw work integrate <work-path> --repo <this target's repository> --strategy <choice> --apply --json
 
-  Never run `git merge` for a code repository: gw chooses the flags for the strategy, merges in the target worktree and records the receipt in the same locked step. `outcome: already-integrated` continues. Any refusal enters the **Escalation path** with its `reason` and `detail`, and holds the entire finish. `conflict` lists the paths in `conflicts` (never auto-resolve them — parent-epic policy). `not-fast-forward` means `ff` cannot apply. `commit-refused` means git refused the squash commit, usually because of a commit hook in the target repository: `detail` carries git's output, the target was restored unless `detail` says otherwise, and the worker never bypasses the hook or commits by hand. `nothing-to-integrate` means the target already carries these changes another way, and a human decides whether to record that with `gw work accept-integration`. `receipt-refused` means the integration landed at `result_commit` and only its receipt is missing: the body must say so, and the retry is `finish-receipt.py record --repo <name>`.
+  Never run `git merge` for a code repository: gw chooses the flags for the strategy, merges in the target worktree and records the receipt in the same locked step. `outcome: already-integrated` continues. Any refusal enters the **Escalation path** with its `reason` and `detail`, and holds the entire finish. `conflict` lists the paths in `conflicts` (never auto-resolve them — parent-epic policy). `not-fast-forward` means `ff` cannot apply. `commit-refused` means git refused the squash or merge commit, usually because of a commit hook in the target repository: `detail` carries git's output, the target was restored unless `detail` says otherwise, and the worker never bypasses the hook or commits by hand. `nothing-to-integrate` means the target already carries these changes another way, and a human decides whether to record that with `gw work accept-integration`. `receipt-refused` means the integration landed at `result_commit` and only its receipt is missing: the body must say so, and the retry is `finish-receipt.py record --repo <name>`.
   **On a successful integrate:** run `gw work gate check <work-path>`. A fast-forward, or a squash onto an unmoved target, reproduces the gated tree and is `satisfied`, so nothing re-runs. Any other merged tree is also `satisfied` when every unit's current hash already has green evidence; otherwise `gate run` executes only the stale units and the repo-wide step, never the whole suite, whether the target is an epic anchor or `main`. Otherwise run `gw work gate run <work-path>` and `gw work gate wait <work-path>`; the receipt is recorded under this item. A non-null `refusal` on `gate check`, `gate run` or `gate wait` takes precedence over `status`, never triggers a `gate run` retry, and enters the Escalation path with `refusal.reason` and `refusal.detail` in the body; a `finished` exit 0 with `tree_changed: true` is escalated like a red gate. Add `--notify` to the `gw work gate run <work-path>` command you start the gate with, keeping any `--worktree` or `--scope` flags it already has. If it reports `satisfied`, continue. If it reports `notify.registered: true`, end your turn now, with no `gate wait` and no polling: when the gate finishes, a line starting `Gate run` is typed into this terminal as your next prompt. Then run the `gw work gate wait <work-path> --run <id>` it names, once, and act on the result. If `notify.registered` is false, or the run is `current` and `notify` is null, wait as below. Wait on the gate with `gw work gate wait <work-path>` as one blocking call at its default timeout; never pass a smaller `--timeout`. Give your shell tool its maximum call timeout (600000 ms where it takes milliseconds). If the tool hands control back before the command ends, keep waiting on that same process with the longest yield your tool allows, at least 60 s; never use short yields and never start a second wait beside it. When it reports `running`, call it again at once, without a sleep. Wait on subagents with your tool's subagent-wait call at a 300000 ms timeout where it takes one; it returns as soon as a subagent finishes, so never use a shorter timeout and never loop on short checks. After each wake, do any heartbeat, coordinator check or progress update that is due in one call, then wait again. **A red gate post-merge:** enter the
   Escalation path — the merge already happened, so the escalation body must
   say so explicitly (don't let the coordinator think it's still pending).
@@ -229,14 +236,16 @@ gw work ask <work-path> --kind free \
 ```
 
 Then `orca orchestration ask` with its `orca.question` and **no `--options`**
-(a `free` ask prints `orca.options: null`), same `--from` /
-`--dispatch-capability` / `--timeout-ms 600000` as R3:
+(a `free` ask prints `orca.options: null`), using the same send-then-resume
+steps as R3:
 
 ```
 orca orchestration ask --from <this session's --from> \
-  --dispatch-capability <this session's --dispatch-capability> \
   --question "<orca.question>" \
-  --timeout-ms 600000
+  --json
+orca orchestration ask --from <this session's --from> \
+  --resume <messageId> \
+  --timeout-ms <min(remaining grace budget in ms, 600000)>
 ```
 
 - The reply JSON's `notes` is exactly `discard` → confirmed. **Discard is
@@ -264,7 +273,8 @@ integration into the merge target; PR, hold and discard do not.
   missing, prepare a typed ask —
   `gw work ask <work-path> --kind free --summary "Release date for <work-path> (YYYY-MM-DD)?" --question "<the merge that happened, and that a YYYY-MM-DD release date is needed to resolve>" --json`
   — and send its `orca.question` through one `orca orchestration ask` (this
-  session's own `--from` / `--dispatch-capability`, no `--options`). Read the
+  session's own `--from`, no `--options`), using the same send-then-resume
+  steps as R3. Read the
   date from the reply JSON's `notes`, and add `--released-at <date>` to the
   advance. Never invent a release date, and never retry an advance that
   refused `released_at required`; a missing or malformed
@@ -329,7 +339,6 @@ release date or phase-mismatch):
    conflict file list) in the body:
    ```
    orca orchestration send --from <this session's --from> \
-     --dispatch-capability <this session's --dispatch-capability> \
      --type escalation --subject "Blocked: <one-line reason>" \
      --body "<failure output>" --task-id <this session's --task-id>
    ```

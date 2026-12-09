@@ -48,6 +48,11 @@ ErrorMap = tuple[tuple[type[BaseException] | tuple[type[BaseException], ...], st
 DEFAULT_ERRORS: ErrorMap = ((WorkspaceError, "workspace"), (ValueError, "unresolved"), (OSError, "io"))
 
 
+def busy() -> bool:
+    """Whether an apply holds the mutation lock right now."""
+    return _LOCK.locked()
+
+
 def now() -> datetime:
     """The module's only clock read. Tests replace it; core never sees it."""
     return datetime.now(UTC)
@@ -83,6 +88,10 @@ def _classify(payload: Mapping[str, Any], _params: Params) -> wire_outcome.Outco
     return wire_outcome.classify(payload)
 
 
+def _refused(_payload: Mapping[str, Any]) -> str:
+    return "refused"
+
+
 @dataclass(frozen=True)
 class MutationSpec:
     route: str
@@ -94,6 +103,8 @@ class MutationSpec:
     outcome: Callable[[Mapping[str, Any], Params], wire_outcome.Outcome] = _classify
     validate: Callable[[Params], None] = _accept
     errors: ErrorMap = DEFAULT_ERRORS
+    # Names the envelope reason of a `refused` verdict; it never decides whether the apply fails.
+    refused_reason: Callable[[Mapping[str, Any]], str] = _refused
 
 
 # Public name retained for mutation route adapters.
@@ -108,6 +119,10 @@ class _Refusal(Exception):
 
 def _error(spec: MutationSpec, reason: str, message: str, payload: object, *, status: int | None = None) -> Outcome:
     return refusal(spec.command, reason, message, payload=payload, status=status)
+
+
+def _reason(spec: MutationSpec, verdict: str, payload: Mapping[str, Any]) -> str:
+    return spec.refused_reason(payload) if verdict == "refused" else verdict
 
 
 def _is_json(content_type: str | None) -> bool:
@@ -205,7 +220,8 @@ def _apply(
             return _error(spec, "stale-plan", "the plan changed since it was shown; review the fresh plan", fresh)
         verdict = spec.outcome(fresh["plan"], params).verdict
         if verdict is not None:
-            return _error(spec, verdict, f"{spec.command}: plan is {verdict}; nothing was applied", fresh["plan"])
+            message = f"{spec.command}: plan is {verdict}; nothing was applied"
+            return _error(spec, _reason(spec, verdict, fresh["plan"]), message, fresh["plan"])
 
         def check_candidate(candidate: object) -> None:
             # This is core's actual candidate, not another independent dry run.
@@ -224,6 +240,7 @@ def _apply(
         if verdict == "incomplete-apply":
             return _error(spec, verdict, f"{spec.command}: apply was incomplete", result)
         if verdict is not None:
-            return _error(spec, verdict, f"{spec.command}: apply was {verdict}; nothing was applied", result)
+            message = f"{spec.command}: apply was {verdict}; nothing was applied"
+            return _error(spec, _reason(spec, verdict, result), message, result)
         generation = write_through(layout) if write_through is not None else None
         return Outcome(200, {"as_of": fresh["as_of"], "digest": fresh["digest"], "result": result}, generation)

@@ -152,3 +152,32 @@ def test_item_unknown_is_404_carrying_the_payload(client: TestClient) -> None:
     error = response.json()["error"]
     assert error["reason"] == "unresolved"
     assert error["payload"]["refusal"] == "unknown-item"
+
+
+def test_list_with_unknown_repository_key_is_a_workspace_refusal(
+    client: TestClient, workspace: WorkspaceLayout
+) -> None:
+    write_item(workspace, "feature-a")
+    head = workspace.manifest_path.read_text(encoding="utf-8").split("repositories:")[0]
+    workspace.manifest_path.write_text(
+        f'{head}repositories:\n  "code":\n    path: "code"\n    bogus: 1\n', encoding="utf-8", newline="\n"
+    )
+    response = client.get("/v1/work/list")
+    assert response.status_code == 500  # the existing `workspace` refusal status, as test_orca_reads.py:52 pins
+    error = response.json()["error"]
+    assert error["reason"] == "workspace" and "bogus" in error["message"]
+
+
+def test_list_with_a_mistyped_repository_value_is_a_workspace_refusal(
+    client: TestClient, workspace: WorkspaceLayout
+) -> None:
+    """Layout resolution accepts this manifest, so the refusal has to come from the board build."""
+    write_item(workspace, "feature-a")
+    head = workspace.manifest_path.read_text(encoding="utf-8").split("repositories:")[0]
+    workspace.manifest_path.write_text(
+        f'{head}repositories:\n  "code":\n    path: "code"\n    ignore: 3\n', encoding="utf-8", newline="\n"
+    )
+    response = client.get("/v1/work/list")
+    assert response.status_code == 500
+    error = response.json()["error"]
+    assert error["reason"] == "workspace" and "ignore" in error["message"]

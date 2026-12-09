@@ -169,6 +169,7 @@ def advance(
     hold: HoldFact | None = None,
     stale_spec: tuple[str, ...] = (),
     definition: PipelineDefinition = PACKAGED_DEFINITION,
+    landed_code: bool = False,
 ) -> AdvancePlan:
     """Plan the next transition for *path*. Mutates nothing, reads no clock.
 
@@ -189,9 +190,11 @@ def advance(
     (a locked handle, an encoding failure) rather than because it never
     existed, this distinguishes the two so the refusal names the member and
     the OS reason instead of collapsing into `unknown-path`.
+
+    `landed_code` is passed to `state_for`, which documents it.
     """
     item = next((candidate for candidate in items if candidate.path == path), None)
-    state = state_for(items, path, effort=effort, hold=hold, stale_spec=stale_spec)
+    state = state_for(items, path, effort=effort, hold=hold, stale_spec=stale_spec, landed_code=landed_code)
     if item is None or state is None:
         detail = (unreadable or {}).get(f"{path}.md")
         if detail is not None:

@@ -28,7 +28,7 @@ from gw_kernel.workspace.provenance import (
 )
 from gw_kernel.workspace.repos import ItemRepo, resolve_item_repo
 from okf_io import Bundle, Document, parse
-from work_tracker_okf.affects import code_affects
+from work_tracker_okf.affects import code_affects, touches_workspace
 from work_tracker_okf.items import IGNORE, WorkItem, load_items
 from work_tracker_okf.paths import MANAGED_ARTIFACTS, artifact_ref
 
@@ -176,6 +176,32 @@ def finish_strategy(
     return strategy, "config" if configured else "default"
 
 
+def descendant_receipt_repos(
+    layout: WorkspaceLayout, item: WorkItem, by_path: Mapping[str, WorkItem]
+) -> tuple[str, ...]:
+    """Repositories an owner's resolved descendants landed code in (bug-workspace-epic-skips-merge design)."""
+    names: list[str] = []
+    if item.type in {"Epic", "Release"} or (item.type == "Feature" and item.child_paths):
+        for descendant in by_path.values():
+            if item.path in descendant.ancestor_paths and descendant.work_status == "resolved":
+                _doc, entries, _error = read_finish_receipt(layout, descendant.path)
+                names.extend(entry.repo for entry in entries)
+    return tuple(dict.fromkeys(names))
+
+
+def code_item_repo(
+    layout: WorkspaceLayout, item: WorkItem, by_path: Mapping[str, WorkItem], *, repo_name: str | None = None
+) -> ItemRepo | None:
+    """The repository of *item*'s code placement, or None (bug-workspace-epic-skips-merge design)."""
+    if not (touches_workspace(item.affects) and not code_affects(item.affects)):
+        return resolve_item_repo(layout, item, by_path, repo_name=repo_name)
+    landed = descendant_receipt_repos(layout, item, by_path)
+    if not landed:
+        return None
+    own = resolve_item_repo(layout, item, by_path, repo_name=repo_name)
+    return own if own.name in landed else None
+
+
 def _target_repo_names(
     layout: WorkspaceLayout, item: WorkItem, by_path: Mapping[str, WorkItem]
 ) -> tuple[tuple[str, ...], str | None]:
@@ -187,11 +213,7 @@ def _target_repo_names(
         if own.name is not None and own.path is not None:
             own_name = own.name
             names.append(own.name)
-    if item.type in {"Epic", "Release"} or (item.type == "Feature" and item.child_paths):
-        for descendant in by_path.values():
-            if item.path in descendant.ancestor_paths and descendant.work_status == "resolved":
-                _doc, entries, _error = read_finish_receipt(layout, descendant.path)
-                names.extend(entry.repo for entry in entries)
+    names.extend(descendant_receipt_repos(layout, item, by_path))
     return tuple(dict.fromkeys(names)), own_name
 
 
@@ -380,6 +402,7 @@ def read_finish_receipt(
         doc = parse(raw.decode("utf-8"), path=ref.path(layout.bundle_dir))
         data = doc.fm_data()
         values = data.get("integrations")
+        owner = data.get("owner")
         if (
             doc.parse_error
             or data.get("type") != "Explanation"
@@ -387,7 +410,8 @@ def read_finish_receipt(
             or data.get("receipt_version") not in (1, 2)
             # The archive move carries the receipt along without rewriting its owner,
             # so an archived item's receipt still names the active path.
-            or data.get("owner") not in {path, active_path(path)}
+            or not isinstance(owner, str)
+            or owner not in {path, active_path(path)}
             or not isinstance(values, list)
         ):
             return None, (), "malformed finish receipt"

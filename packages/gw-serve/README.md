@@ -24,3 +24,5 @@ and ownership cleanup use a shared `fcntl.flock` record lock, while a separate
 nonblocking lifetime `fcntl.flock` claim prevents a concurrent launcher from
 starting before the first sidecar's HTTP health endpoint is ready. Each seam is
 one small function, so a native-Windows arm is additive.
+
+The in-place restart on a source change relies on POSIX `execv` keeping the pid and the inheritable descriptors (the listening socket and instance lock). It is disabled on native Windows.

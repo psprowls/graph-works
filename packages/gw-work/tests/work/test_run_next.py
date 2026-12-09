@@ -441,3 +441,53 @@ def test_apply_mode_with_a_repair_reloads_the_bundle(tmp_path: Path, monkeypatch
     result = work.run_next(layout, CHILD, dry_run=False)
     assert result.application.normalized == (CHILD,)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("landed", [True, False])
+def test_next_dispatches_finish_for_a_workspace_epic_with_landed_code(
+    tmp_path: Path, landed: bool, dry_run: bool
+) -> None:
+    layout = _split_layout(tmp_path)
+    _write(layout, EPIC, type="Epic", phase="finish")
+    _write(layout, CHILD, phase="done")
+    for path, key, value in ((EPIC, "affects", ["gw:workspace"]), (CHILD, "work_status", "resolved")):
+        page = load(layout.bundle_dir / f"{path}.md")
+        page.set(key, value)
+        page.path.write_text(page.serialize(), encoding="utf-8", newline="\n")
+    if landed:
+        receipt = layout.bundle_dir / CHILD / "references" / "04-finish-receipt.md"
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text(
+            f"---\ntype: Explanation\nreceipt_version: 2\nowner: {CHILD}\nintegrations:\n"
+            f"  - repo: code\n    source_branch: feature/a\n    source_commit: {'a' * 40}\n"
+            f"    target_branch: main\n    result_commit: {'b' * 40}\n    strategy: attested\n"
+            "    evidence: accepted\n    accepted_by: Reviewer\n    reason: Reviewed integration\n---\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+    result = work.run_next(layout, EPIC, dry_run=dry_run)
+
+    assert result.route.on_complete is not None
+    if landed:
+        assert result.route.dispatch is not None and result.route.dispatch.stage == "finish"
+        assert "resolved_in" in result.route.on_complete.requires
+    else:
+        assert result.route.dispatch is None
+        assert result.route.on_complete.phase == "done"
+
+
+def test_routing_a_code_owner_reads_no_descendant_receipts(tmp_path: Path, monkeypatch) -> None:
+    layout = _layout(tmp_path)
+    _write(layout, EPIC, type="Epic", phase="finish")
+    _write(layout, CHILD)
+
+    def _refuse(*args: object, **kwargs: object) -> tuple[str, ...]:
+        raise AssertionError("a code owner's route must not read finish receipts")
+
+    monkeypatch.setattr(work, "descendant_receipt_repos", _refuse)
+
+    assert work.run_next(layout, EPIC, dry_run=True).selected_path == EPIC
+    assert work.run_next(layout, EPIC, dry_run=False).selected_path == EPIC
+    assert {entry.item.path for entry in work.run_work_queue(layout)} == {EPIC, CHILD}

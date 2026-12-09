@@ -348,3 +348,33 @@ def test_a_shared_memo_probes_each_distinct_ref_once_and_leaves_the_brief_unchan
     memoised = eb.epic_brief(layout, items, child, memo=memo)
     assert memoised == plain
     assert len(calls) == len(set(calls))
+
+
+def test_epic_ledger_parse_warnings_are_carried_without_a_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout, items, child = _world(tmp_path, sib_affects="packages/z")
+    _no_git(monkeypatch)
+    ledger = layout.bundle_dir / EPIC / "references" / "00-decisions.md"
+    ledger.write_text(LEDGER + "## D-007 — Typo?\nstatus: opne\n", encoding="utf-8", newline="\n")
+
+    brief = eb.epic_brief(layout, items, child)
+
+    assert brief.warnings[0].startswith("epic_brief: epic ledger: D-007: ")
+    assert brief.warnings[1:] == ("epic_brief: answered epic decisions with no **Answer:** paragraph, skipped: 1",)
+    assert brief.data["flags"] == []
+    assert brief.lines[-1] == eb.NO_FLAGS_LINE
+
+
+def test_an_undecodable_epic_ledger_warns_once_and_flags(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout, items, child = _world(tmp_path, sib_affects="packages/z", plan=None, design=None)
+    _no_git(monkeypatch)
+    ledger = layout.bundle_dir / EPIC / "references" / "00-decisions.md"
+    ledger.write_bytes(LEDGER.encode("utf-8") + b"\xff\n")
+
+    brief = eb.epic_brief(layout, items, child)
+
+    flag = "epic ledger is not valid UTF-8; its decisions may be missing or garbled"
+    damage = [w for w in brief.warnings if "not valid UTF-8" in w]
+    assert len(damage) == 1
+    assert damage[0].startswith(f"epic_brief: epic ledger: {ledger} is not valid UTF-8")
+    assert brief.data["flags"] == [flag, "own index row not found"]
+    assert brief.lines[-1] == eb.FLAG_PREFIX + f"{flag}; own index row not found."

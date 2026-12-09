@@ -58,6 +58,8 @@ IntegrateOutcome = Literal["planned", "integrated", "already-integrated"]
 _MERGE_TIMEOUT_SECONDS = 120.0
 #: Another operation's state in the target worktree; never aborted by gw.
 _PENDING = ("MERGE_HEAD", "SQUASH_MSG", "CHERRY_PICK_HEAD", "REVERT_HEAD")
+#: How many of `git status`'s lines a failed restore names.
+_LEFTOVERS_SHOWN = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,22 +155,46 @@ def _conflicts(worktree: Path) -> tuple[str, ...]:
     return tuple(sorted(line for line in listed.stdout.splitlines() if line))
 
 
-def _restore(worktree: Path, before: str, *, merge_head: bool) -> str:
-    """Put the target back at *before*; "" when it is, else a sentence to append to the detail."""
-    if merge_head:
-        finish_git(worktree, "merge", "--abort", timeout=_MERGE_TIMEOUT_SECONDS)
+def _unrestored(worktree: Path, before: str) -> str:
+    """What is left of the integration; empty when the target is at *before* and clean."""
+    head = finish_git(worktree, "rev-parse", "HEAD").stdout.strip()
+    status = finish_git(worktree, "status", "--porcelain")
+    left = [f"HEAD is {head or 'unreadable'}, expected {before}"] if head != before else []
+    if status.returncode != 0:
+        left.append("git status failed")
     else:
-        # A squash leaves no MERGE_HEAD; the tree was proven clean before, so
-        # resetting index and tree to HEAD loses nothing of anyone else's.
-        finish_git(worktree, "reset", "--merge", timeout=_MERGE_TIMEOUT_SECONDS)
+        lines = status.stdout.rstrip().splitlines()
+        left += lines[:_LEFTOVERS_SHOWN]
+        if len(lines) > _LEFTOVERS_SHOWN:
+            left.append(f"{len(lines) - _LEFTOVERS_SHOWN} more")
+    return ", ".join(left)
+
+
+def _restore(worktree: Path, before: str, strategy: IntegrationStrategy) -> str:
+    """Put the target back at *before*; "" when it is, else a sentence to append to the detail."""
+    # `_require_clean` refused if either marker already existed, so its presence means gw's merge started.
+    started = False
+    if strategy != "ff":
+        marker = "MERGE_HEAD" if strategy == "merge" else "SQUASH_MSG"
+        located = finish_git(worktree, "rev-parse", "--git-path", marker).stdout.strip()
+        started = bool(located) and (worktree / located).exists()
+    undo = ("merge", "--abort") if strategy == "merge" else ("reset", "--merge")
+    finish_git(worktree, *undo, timeout=_MERGE_TIMEOUT_SECONDS)
+    left = _unrestored(worktree, before)
+    if left and started and finish_git(worktree, "rev-parse", "HEAD").stdout.strip() == before:
+        # Both undos above refuse to overwrite a file a hook rewrote. The tree was proven clean, so tracked
+        # changes now are the integration's or its hooks'. A moved HEAD is someone's commit and is left alone,
+        # and `reset --hard` never deletes untracked files.
+        finish_git(worktree, "reset", "--hard", before, timeout=_MERGE_TIMEOUT_SECONDS)
+        left = _unrestored(worktree, before)
     squash_msg = finish_git(worktree, "rev-parse", "--git-path", "SQUASH_MSG").stdout.strip()
     if squash_msg:
         (worktree / squash_msg).unlink(missing_ok=True)
-    head = finish_git(worktree, "rev-parse", "HEAD").stdout.strip()
-    status = finish_git(worktree, "status", "--porcelain")
-    if head == before and status.returncode == 0 and not status.stdout.strip():
-        return ""
-    return f"; restoring the target failed: inspect {worktree} before retrying"
+    return f"; restoring the target failed: inspect {worktree} before retrying ({left})" if left else ""
+
+
+def _commit_refused(worktree: Path, outcome: GitOutcome) -> str:
+    return f"git commit refused in {worktree}; check the target repository's commit hooks: {_output(outcome)}"
 
 
 def _merge(
@@ -183,7 +209,7 @@ def _merge(
         # A timeout or spawn failure inside `_run` can leave MERGE_HEAD, a staged squash or a lock behind.
         raise _Refused(
             refused.refusal,
-            refused.detail + _restore(worktree, before, merge_head=strategy == "merge"),
+            refused.detail + _restore(worktree, before, strategy),
             refused.conflicts,
             restored=True,
         ) from None
@@ -195,9 +221,7 @@ def _merge_observed(
     if strategy == "ff":
         merged = _run(worktree, "merge", "--ff-only", source)
         if merged.returncode != 0:
-            raise _Refused(
-                "not-fast-forward", _output(merged) + _restore(worktree, before, merge_head=False), restored=True
-            )
+            raise _Refused("not-fast-forward", _output(merged) + _restore(worktree, before, strategy), restored=True)
         return _head(worktree, "HEAD")
     if strategy == "merge":
         merged = _run(
@@ -205,13 +229,15 @@ def _merge_observed(
         )
         if merged.returncode != 0:
             conflicts = _conflicts(worktree)
-            detail = _output(merged) if conflicts else f"git merge refused: {_output(merged)}"
-            raise _Refused(
-                "conflict" if conflicts else "git-unavailable",
-                detail + _restore(worktree, before, merge_head=True),
-                conflicts,
-                restored=True,
-            )
+            refusal: IntegrateRefusal
+            if conflicts:
+                refusal, detail = "conflict", _output(merged)
+            elif _run(worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
+                # Merged without conflicts, then did not commit: a hook (or signing) refused it.
+                refusal, detail = "commit-refused", _commit_refused(worktree, merged)
+            else:
+                refusal, detail = "git-unavailable", f"git merge refused: {_output(merged)}"
+            raise _Refused(refusal, detail + _restore(worktree, before, strategy), conflicts, restored=True)
         return _head(worktree, "HEAD")
     squashed = _run(worktree, "merge", "--squash", source)
     if squashed.returncode != 0:
@@ -219,7 +245,7 @@ def _merge_observed(
         detail = _output(squashed) if conflicts else f"git merge --squash refused: {_output(squashed)}"
         raise _Refused(
             "conflict" if conflicts else "git-unavailable",
-            detail + _restore(worktree, before, merge_head=False),
+            detail + _restore(worktree, before, strategy),
             conflicts,
             restored=True,
         )
@@ -228,7 +254,7 @@ def _merge_observed(
             "nothing-to-integrate",
             f"squashing {target.source_branch} stages nothing onto {target.target_branch}; if its work already "
             "landed another way, a human records that with `gw work accept-integration`"
-            + _restore(worktree, before, merge_head=False),
+            + _restore(worktree, before, strategy),
             restored=True,
         )
     committed = _run(
@@ -242,8 +268,7 @@ def _merge_observed(
     if committed.returncode != 0:
         raise _Refused(
             "commit-refused",
-            f"git commit refused in {worktree}; check the target repository's commit hooks: {_output(committed)}"
-            + _restore(worktree, before, merge_head=False),
+            _commit_refused(worktree, committed) + _restore(worktree, before, strategy),
             restored=True,
         )
     return _head(worktree, "HEAD")

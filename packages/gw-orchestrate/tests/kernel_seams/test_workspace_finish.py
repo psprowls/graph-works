@@ -114,16 +114,6 @@ def test_next_and_orchestrate_have_identical_finish_targets(tmp_path, monkeypatc
     assert automated.finish_targets[dispatch.key] == attended.finish_targets
 
 
-def test_next_and_orchestrate_payloads_have_identical_finish_targets(tmp_path, monkeypatch):
-    from gw_wire.work import next_payload, orchestrate_payload
-
-    layout, attended, automated = _next_and_orchestrate(tmp_path, monkeypatch)
-    assert (
-        orchestrate_payload(automated)["dispatches"][0]["finish_targets"]
-        == next_payload(attended, bundle_root=layout.bundle_dir)["finish_targets"]
-    )
-
-
 @pytest.mark.parametrize("refuse_first", [True, False])
 def test_finish_reservations_follow_acceptance(tmp_path, monkeypatch, refuse_first):
     from _observation_helpers import observation

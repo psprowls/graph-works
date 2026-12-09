@@ -67,6 +67,7 @@ _STUB_VERSIONS: dict[str, tuple[str, ...]] = {
     "repositories-okf": ("0.1.0", "0.1.1", "0.1.2", "0.1.3"),
     "ruamel-yaml": ("0.18.0",),
     "subagents-io": ("0.2.0", "0.2.1", "0.3.0", "0.3.1"),
+    "tokens-io": ("0.1.0",),
     "typer": ("0.27.0",),
     "workflow-orca": ("0.2.0", "0.2.1", "0.3.0"),
     "work-tracker-okf": (
@@ -153,8 +154,8 @@ def test_built_wheel_resolves_with_kernel_and_orchestrate_from_published_metadat
     core_okf_io = next(
         requirement for requirement in core_requirements if canonicalize_name(requirement.name) == "okf-io"
     )
-    assert str(cli_okf_io.specifier) == "<0.3,>=0.2.5"
-    assert str(core_okf_io.specifier) == "<0.3,>=0.2.6"
+    assert str(cli_okf_io.specifier) == "<0.3,>=0.2.0"
+    assert str(core_okf_io.specifier) == "<0.3,>=0.2.0"
     pipeline_okf_ext = next(
         requirement for requirement in pipeline_requirements if canonicalize_name(requirement.name) == "okf-ext"
     )

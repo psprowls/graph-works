@@ -65,6 +65,7 @@ EXEMPT: dict[str, dict[str, str]] = {
     "packages/plugin-fork-io/tests/test_boundaries.py": {"packages/*": _NAMES_ONLY},
     "packages/repositories-okf/tests/test_repositories_okf_boundaries.py": {"packages/*": _NAMES_ONLY},
     "packages/subagents-io/tests/test_boundaries.py": {"packages/*": _NAMES_ONLY},
+    "packages/tokens-io/tests/test_boundaries.py": {"packages/*": _NAMES_ONLY},
     "packages/workflow-orca/tests/test_boundaries.py": {"packages/*": _NAMES_ONLY},
     "packages/gw-cli/tests/test_package_metadata.py": {
         "*": (

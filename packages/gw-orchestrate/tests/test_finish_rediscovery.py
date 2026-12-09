@@ -2,7 +2,7 @@
 
 from gw_orchestrate.finish_receipt import run_record_finish
 from gw_pipeline.finish import inspect_finish, read_finish_receipt
-from gw_pipeline.test_support.finish_repos import FEATURE, OWNER, TODAY, code_repo, commit_file, git, squash, workspace
+from gw_pipeline.testing.finish_repos import FEATURE, OWNER, TODAY, code_repo, commit_file, git, squash, workspace
 
 
 def record(layout):
@@ -111,7 +111,7 @@ def test_new_receipts_are_version_2(tmp_path):
 
 def _discovery_spawns(tmp_path, monkeypatch, later_commits):
     from gw_pipeline import finish
-    from gw_pipeline.test_support.finish_repos import target
+    from gw_pipeline.testing.finish_repos import target
 
     tmp_path.mkdir()
     repo, source = code_repo(tmp_path)

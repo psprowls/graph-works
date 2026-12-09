@@ -9,7 +9,7 @@ from gw_kernel.workspace import provenance
 from gw_kernel.workspace.commits import CommitOutcome
 from gw_pipeline import place, repo_context
 from gw_pipeline.finish import VerifiedIntegration, receipt_entry_data
-from gw_pipeline.test_support.finish_repos import commit_file, write
+from gw_pipeline.testing.finish_repos import commit_file, write
 from okf_io import load_bundle
 from work_tracker_okf.items import load_items
 from work_tracker_okf.paths import MANAGED_ARTIFACTS, artifact_ref

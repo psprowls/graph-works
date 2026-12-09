@@ -44,7 +44,7 @@ def _offenders(paths: list[Path], *, tests: bool = False) -> list[str]:
 def _permitted(target: str, *, tests: bool) -> bool:
     root, _, child = target.partition(".")
     if tests:
-        return root not in INTERFACES | {"gw_orchestrate"}
+        return root not in INTERFACES | {"gw_orchestrate", "gw_work"}
     if root == "gw_kernel":
         return bool(child) and child.split(".", 1)[0] in KERNEL_SEAMS
     return root in sys.stdlib_module_names | {"__future__", "gw_wiki"} | (DECLARED - {"gw_kernel"})
@@ -144,8 +144,8 @@ def test_source_rejects_direct_discovery(tmp_path: Path, source: str) -> None:
     assert found[0].endswith("workspace discovery")
 
 
-@pytest.mark.parametrize("source", ["from gw_kernel.testing import workspace", "from gw_work import commands"])
-def test_tests_accept_kernel_fixtures_and_work(tmp_path: Path, source: str) -> None:
+@pytest.mark.parametrize("source", ["from gw_kernel.testing import workspace"])
+def test_tests_accept_kernel_fixtures(tmp_path: Path, source: str) -> None:
     assert _offenders([_fixture(tmp_path, source)], tests=True) == []
 
 
@@ -154,13 +154,15 @@ def test_tests_accept_kernel_fixtures_and_work(tmp_path: Path, source: str) -> N
     [
         "import gw_orchestrate",
         "from gw_orchestrate import commands as run",
+        # Cross-work seams live in gw-work's tests/wiki_seams (D-007).
+        "from gw_work import commands",
         "import gw_cli",
         "from gw_serve import routes",
         "from gw_wire import project",
         "from ...gw_orchestrate import commands",
     ],
 )
-def test_tests_reject_orchestration_and_interfaces(tmp_path: Path, source: str) -> None:
+def test_tests_reject_higher_slices_and_interfaces(tmp_path: Path, source: str) -> None:
     path = _fixture(tmp_path, source)
     assert _offenders([path], tests=True) == [f"{path}:1 import boundary"]
 

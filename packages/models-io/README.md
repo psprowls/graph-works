@@ -16,7 +16,7 @@ The base distribution has **zero runtime dependencies**. Each provider is an
 extra, and installing one never drags in the other:
 
 ```bash
-pip install 'models-io[bedrock]'   # langchain-aws, boto3
+pip install 'models-io[bedrock]'   # langchain-aws, botocore
 pip install 'models-io[vercel]'    # langchain-openai, openai
 pip install 'models-io[bedrock,vercel]'
 ```

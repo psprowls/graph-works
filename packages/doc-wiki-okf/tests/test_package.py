@@ -20,11 +20,12 @@ def test_version() -> None:
     assert doc_wiki_okf.__version__ == "0.3.3"
 
 
-def test_dependencies_are_exactly_the_three_the_spec_declares() -> None:
-    """Spec §1.1: the tier-3 triple, minus code-graph-io. A fourth runtime
-    dependency is a scope decision, not an implementation detail."""
+def test_dependencies_are_exactly_the_four_the_spec_declares() -> None:
+    """Spec §1.1: the tier-3 triple, minus code-graph-io, plus the
+    ruamel.yaml `diataxis.retype` imports directly.
+    A fifth runtime dependency is a scope decision, not an implementation detail."""
     names = {entry.split(">")[0].split("<")[0].split("=")[0].strip() for entry in manifest()["project"]["dependencies"]}
-    assert names == {"okf-io", "okf-ext[schemas]", "typer"}
+    assert names == {"okf-io", "okf-ext[schemas]", "ruamel.yaml", "typer"}
 
 
 def test_the_console_script_names_the_module_that_exists() -> None:

@@ -40,7 +40,7 @@ Pipeline imports those primitives; kernel never imports pipeline.
 ## Test support and checks
 
 Tests re-export installed `gw_kernel.testing` fixtures and use generic kernel
-support. `testing.forced_tier` patches engine globals; `test_support.finish_repos`
+support. `testing.forced_tier` patches engine globals; `testing.finish_repos`
 supplies finish-specific scenarios. These installed helpers are test-only;
 production modules never import them. Never import another package test tree or
 conftest. Scratch fixture authorship through kernel init APIs, injected test roots

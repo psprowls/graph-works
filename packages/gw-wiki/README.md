@@ -13,8 +13,8 @@ from gw_wiki.agent_substrate.roles import packaged_roles
 
 The packaged role catalog lives in `gw_wiki/models.toml`. Repository generations
 retain the `gw-kernel` distribution version. The `vercel` extra enables the
-optional model gateway backend. Cross-work tests use the development-only
-`gw-work` dependency.
+optional model gateway backend. The cross-work lint seams live in gw-work's
+`tests/wiki_seams/`, since gw-work sits above this slice.
 
 ```bash
 uv run --package gw-wiki --group dev pytest packages/gw-wiki/tests

@@ -16,7 +16,7 @@ requires-python = ">=3.12"
 # There is deliberately no `[project.optional-dependencies]` — a vendor SDK
 # arriving here as an extra would make this the package that runs two backends,
 # and the naming rule is one package per backend.
-dependencies = ["subagents-io>=0.3,<0.4"]
+dependencies = ["subagents-io>=0.3.0,<0.4"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/workflow_local"]

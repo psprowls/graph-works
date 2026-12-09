@@ -63,8 +63,8 @@ from gw_work.reconcile import ReconcileContext
 from work_tracker_okf.manifest import ManifestNode
 from work_tracker_okf.workflow import RouteResult, blocker_messages
 
-from gw_wire._jsonable import commit_payload, jsonable
 from gw_wire.config import rule_payload
+from gw_wire.jsonable import commit_payload, jsonable
 
 # ---------------------------------------------------------------------------
 # Shared fragments

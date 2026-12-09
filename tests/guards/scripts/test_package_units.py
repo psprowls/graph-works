@@ -15,7 +15,7 @@ def test_units_cover_every_package_dir_once() -> None:
     dirs = {p.parent.name for p in (REPO / "packages").glob("*/pyproject.toml")}
     covered = {u.name for u in UNITS} | set(ALIASES)
     assert covered == dirs
-    assert len({u.name for u in UNITS}) == len(UNITS) == 20
+    assert len({u.name for u in UNITS}) == len(UNITS) == 21
 
 
 def test_every_unit_path_exists() -> None:

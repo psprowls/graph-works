@@ -38,7 +38,7 @@ from gw_orchestrate.wait import WAIT_FLOOR_S, WaitClock, WaitFailed, apply_wait_
 from gw_pipeline.finish import STRATEGIES, IntegrationStrategy
 from gw_pipeline.place import PlaceMode
 from gw_wire import work as wire_work
-from gw_wire._jsonable import commit_payload
+from gw_wire.jsonable import commit_payload
 from gw_wire.outcome import classify
 from gw_work import commands as work
 from gw_work.archive.commands import run_archive, stranded_warnings

@@ -1,7 +1,7 @@
 """What `gw util log` and `gw util tokens` call.
 
 Both are compositions with nowhere else to live: `okf_ext.logs.append_entry`
-knows nothing about an op vocabulary, and `code_graph_io.tokens.count_tokens`
+knows nothing about an op vocabulary, and `tokens_io.count_tokens`
 knows nothing about a bundle. The CLI is a thin Typer body over these two, so
 what is here is behaviour, not presentation -- rejecting an unknown op is this
 module's job, and how the refusal reads on a terminal is not.
@@ -19,13 +19,13 @@ from datetime import date
 from pathlib import Path
 from typing import Literal, cast
 
-from code_graph_io.tokens import count_tokens
 from code_wiki_okf.provenance import tokens_value
 from gw_kernel.workspace.bundle import load_workspace_bundle
 from gw_kernel.workspace.bundle_lock import held_bundle_lock
 from gw_kernel.workspace.layout import WorkspaceLayout
 from okf_ext.logs import append_entry, atomic_replace
 from okf_io import Document, load, parse_log
+from tokens_io import count_tokens
 
 #: The legacy op vocabulary, carried forward unchanged. A verb outside it is a
 #: caller error, not a content one, so it raises rather than being reported.

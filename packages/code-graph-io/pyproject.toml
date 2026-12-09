@@ -18,9 +18,12 @@ dependencies = [
   "tree-sitter-language-pack>=0.8.0,<=1.6.2",
   "tree-sitter-c-sharp>=0.23.0",
   "pyyaml>=6.0",
-  "tiktoken>=0.7",
+  "tokens-io>=0.1.0,<0.2",
 ]
 
+
+[tool.uv.sources]
+tokens-io = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/code_graph_io"]

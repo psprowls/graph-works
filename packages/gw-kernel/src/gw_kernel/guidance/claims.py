@@ -21,8 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from code_graph_io.tokens import count_tokens
 from okf_io import Bundle
+from tokens_io import count_tokens
 from work_tracker_okf.pipeline import STAGE_TABLE
 
 #: Bumped whenever a row's fields, the rows file or the manifest change shape.

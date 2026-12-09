@@ -16,7 +16,7 @@ requires-python = ">=3.12"
 # through `subprocess` (stdlib) rather than through a client library — there
 # is no Python SDK, and adding a third-party HTTP stack to talk to a local
 # binary would be a dependency bought for nothing.
-dependencies = ["subagents-io>=0.3,<0.4"]
+dependencies = ["subagents-io>=0.3.0,<0.4"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/workflow_orca"]
@@ -26,14 +26,4 @@ subagents-io = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# `conformance.py` and `test_conformance.py` are plain sibling modules living
-# in `workflow-local`'s own `tests/`, not a package — the same mechanism the
-# root `pyproject.toml` uses to share `helpers.py` across okf-io/okf-ext.
-# `test_conformance_orca.py` imports the scenarios from there rather than
-# copying them: a scenario added to the sibling runs here with no edit. The
-# one basename collision between the two test directories, `test_package.py`,
-# is a `test_*` module collected independently by each package's own
-# `testpaths = ["tests"]`, never both in the same pytest session — not the
-# silent-plain-module-shadowing hazard this mechanism otherwise guards
-# against, so it did not need a rename.
-pythonpath = ["tests", "../workflow-local/tests"]
+pythonpath = ["tests"]

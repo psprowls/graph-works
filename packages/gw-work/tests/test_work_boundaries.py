@@ -12,12 +12,17 @@ TESTS = Path(__file__).resolve().parent
 SIBLINGS = {"gw_orchestrate", "gw_wiki"}
 INTERFACES = {"gw_cli", "gw_serve", "gw_wire"}
 DISCOVERY = "gw_kernel.workspace.discovery"
+# gw-wiki sits below gw-work in the slice tree, so the wiki seams that drive work
+# commands live here (D-007), and only there may a test import gw_wiki.
+WIKI_SEAMS = TESTS / "wiki_seams"
 
 
-def offenders(source: str, *, module: str, test: bool = False) -> list[str]:
+def offenders(
+    source: str, *, module: str, test: bool = False, siblings: frozenset[str] = frozenset(SIBLINGS)
+) -> list[str]:
     scan = scan_imports(source, module=module)
     found = list(scan.unresolved)
-    found.extend(target for target in scan.targets if target.split(".")[0] in SIBLINGS)
+    found.extend(target for target in scan.targets if target.split(".")[0] in siblings)
     if not test:
         found.extend(
             target
@@ -73,6 +78,9 @@ def test_rejects_forbidden_source(source):
 )
 def test_rejects_sibling_test_imports(source):
     assert offenders(source, module="gw_work.tests.example", test=True)
+    # A wiki seam may import gw_wiki, never gw_orchestrate.
+    seam = offenders(source, module="gw_work.tests.example", test=True, siblings=frozenset(SIBLINGS - {"gw_wiki"}))
+    assert bool(seam) == ("gw_orchestrate" in source)
 
 
 @pytest.mark.parametrize(
@@ -113,7 +121,10 @@ def test_shipped_source_and_tests_obey_boundary():
     for root, test in ((SRC, False), (TESTS, True)):
         for path in sorted(root.rglob("*.py")):
             module = module_name(path, root, package="gw_work")
+            siblings = SIBLINGS - {"gw_wiki"} if path.is_relative_to(WIKI_SEAMS) else SIBLINGS
+            source = path.read_text(encoding="utf-8")
             found.extend(
-                f"{path}:{target}" for target in offenders(path.read_text(encoding="utf-8"), module=module, test=test)
+                f"{path}:{target}"
+                for target in offenders(source, module=module, test=test, siblings=frozenset(siblings))
             )
     assert found == []

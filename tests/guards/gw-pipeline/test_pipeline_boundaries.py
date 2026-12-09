@@ -9,7 +9,7 @@ from guard_paths import PACKAGES
 from gw_kernel.testing.boundaries import module_name, scan_imports, under
 
 #: gw-pipeline's test-only modules, which no shipped source may import.
-SUPPORT = ("gw_pipeline.testing", "gw_pipeline.test_support")
+SUPPORT = ("gw_pipeline.testing",)
 #: The one engine call in the workspace: file, enclosing function, `commit=` source.
 ENGINE_CALL = ("gw-pipeline/src/gw_pipeline/mutate.py", "_engine", "proposal.commit")
 
@@ -19,7 +19,7 @@ def test_production_packages_do_not_import_migrated_test_support():
     for root in sorted(PACKAGES.glob("*/src")):
         for path in sorted(root.rglob("*.py")):
             module = module_name(path, root)
-            if module == "gw_pipeline.testing" or module.startswith("gw_pipeline.test_support."):
+            if module == "gw_pipeline.testing" or module.startswith("gw_pipeline.testing."):
                 continue
             scan = scan_imports(path.read_text(encoding="utf-8"), module=module)
             found.extend(

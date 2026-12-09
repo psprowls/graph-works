@@ -1,7 +1,7 @@
 """Shared test-only pytest fixtures for kernel and vertical-slice consumers.
 
 Import explicitly in consumer conftests, including dependencies of code_layout.
-Requires pytest from the test environment; ordinary kernel imports do not load it.
+Requires the `gw-kernel[testing]` extra; ordinary kernel imports do not load it.
 Graph seed data matches the real emitters and query identities.
 """
 

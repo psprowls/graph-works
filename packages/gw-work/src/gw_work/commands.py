@@ -120,7 +120,6 @@ from okf_io.bundle import Walk, canonical_id
 from okf_io.validate import Finding, Report
 from repositories_okf.repository import repository_rule
 from work_tracker_okf import decisions as _decisions
-from work_tracker_okf._selection import path_index
 from work_tracker_okf.affects import code_affects
 from work_tracker_okf.compose import (
     ArtifactBody,
@@ -152,6 +151,7 @@ from work_tracker_okf.paths import ArtifactRef, checkpoint_ref, child_lane, item
 from work_tracker_okf.pipeline import PACKAGED_DEFINITION, PipelineDefinition
 from work_tracker_okf.projection import ResumeSelection, Rollup, rollup, select_resume
 from work_tracker_okf.reparent import dependency_closure, plan_release_adoption, plan_reparent_many, reparent_load_set
+from work_tracker_okf.selection import path_index
 from work_tracker_okf.snapshot import WorkSnapshot
 from work_tracker_okf.sources import upsert
 from work_tracker_okf.vocabulary import PARENT_TYPES, SPEC_SOURCE_ID, TERMINAL_STATUSES

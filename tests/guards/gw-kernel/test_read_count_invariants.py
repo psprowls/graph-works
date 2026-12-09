@@ -10,26 +10,24 @@ Before an invariant cutoff, already-observed graph/Git violations remain
 ordinary assertion failures, distinct from the expected parse sentinel.
 Cold counter liveness uses 100 items only after the review run took 89.88s
 (the plan permits dropping its size 1000 above 60s); warm checks retain both.
+
+It lives under `tests/guards/` because it imports the benchmark modules in
+`scripts/`, which only the `guards` gate unit hashes.
 """
 
 from __future__ import annotations
 
 import subprocess
-import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from bench_reads import READS, Target
 from gw_kernel.read_session import open_read_session
 from okf_io import build_link_graph, load_bundle
 from okf_io.document import Document
-
-# Scripts are repository tooling, imported only by this test (as in scripts/tests).
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
-
-from bench_reads import READS, Target
 from read_bench_corpus import Corpus, generate
 from read_bench_counters import Counts, counting
 

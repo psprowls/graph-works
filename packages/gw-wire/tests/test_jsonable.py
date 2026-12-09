@@ -8,7 +8,7 @@ from enum import IntEnum
 from pathlib import PurePosixPath
 
 import pytest
-from gw_wire._jsonable import jsonable
+from gw_wire.jsonable import jsonable
 
 
 class IntKey(int):

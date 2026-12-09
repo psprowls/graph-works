@@ -5,7 +5,7 @@ from __future__ import annotations
 from gw_wiki.repositories.adopt import RepoAdoptResult
 from gw_wiki.repositories.commands import RepoAddResult, RepoAdvanceResult, RepoRefusal, RepoRestoreResult
 
-from gw_wire._jsonable import commit_payload
+from gw_wire.jsonable import commit_payload
 
 
 def _refusal(refusal: RepoRefusal | None) -> dict[str, object] | None:

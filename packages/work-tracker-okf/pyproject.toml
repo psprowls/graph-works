@@ -12,13 +12,17 @@ authors = [
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-  "okf-io>=0.2.5,<0.3",
+  "okf-io>=0.2.0,<0.3",
   "okf-ext[schemas]>=0.5.0,<0.6",
   "typer>=0.12",
 ]
 
 [project.scripts]
 work-tracker-okf = "work_tracker_okf.cli:main"
+
+[dependency-groups]
+# Test-only: a body-parse oracle.
+dev = ["markdown-it-py>=3.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/work_tracker_okf"]

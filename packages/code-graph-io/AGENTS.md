@@ -6,7 +6,7 @@ Python ≥3.12 (the workspace floor). Tests are pytest.
 
 ## Commands
 
-code-graph-io resolves its own dependency closure (tree-sitter, tiktoken, etc.)
+code-graph-io resolves its own dependency closure (tree-sitter and `tokens-io`, among others)
 that the workspace root does not install, so every root `just` recipe runs it
 under `--package` rather than a bare `uv run`:
 
@@ -46,6 +46,9 @@ in this package currently enforces that skip; treat `-m integration` /
   `gw-kernel` package.
 - `src/code_graph_io/parser/` — tree-sitter-backed source parsing (formerly
   the standalone `code-parser` package).
+- Token counting is not here: it moved to the `tokens-io` member, and
+  `update.py` calls `tokens_io.count_tokens` for each span-bearing node's
+  `token_count` attribute.
 - `tests/` — pytest tests (unit + integration); `tests/parser/` mirrors the
   parser subpackage with its own fixtures.
 - `conftest.py` (package root) — a bare in-memory `sqlite3` `conn` fixture for

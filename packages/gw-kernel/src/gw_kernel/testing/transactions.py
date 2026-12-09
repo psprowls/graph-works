@@ -1,6 +1,6 @@
 """Shared test-only transaction support for installed package consumers.
 
-Requires pytest from the test environment; runtime modules never import this support.
+Requires the `gw-kernel[testing]` extra; runtime modules never import this support.
 """
 
 from __future__ import annotations

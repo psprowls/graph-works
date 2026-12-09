@@ -1,10 +1,14 @@
-"""Local LLM token counting for span-bearing code-graph nodes.
+"""tokens-io: local LLM token counting.
 
-Uses tiktoken's ``o200k_base`` encoding (the GPT-4o-family BPE) as a
+Band 1. Uses tiktoken's ``o200k_base`` encoding (the GPT-4o-family BPE) as a
 deterministic, offline-cacheable proxy for Claude's true token counts. It is
-~10-20% off Claude but far closer than a char/byte heuristic, and — unlike the
-Anthropic/Bedrock count-tokens API — requires no network call per node (a graph
-build has thousands of nodes).
+~10-20% off Claude but far closer than a char/byte heuristic, and -- unlike the
+Anthropic/Bedrock count-tokens API -- requires no network call per count (a
+graph build counts thousands of nodes).
+
+    from tokens_io import count_tokens
+
+    count_tokens("hello")  # 1
 """
 
 from __future__ import annotations
@@ -12,6 +16,10 @@ from __future__ import annotations
 import functools
 
 import tiktoken
+
+__version__ = "0.1.0"
+
+__all__ = ["count_tokens"]
 
 
 @functools.lru_cache(maxsize=1)

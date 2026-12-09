@@ -5,7 +5,7 @@ from gw_orchestrate.accept_integration import run_accept_integration
 from gw_orchestrate.finish_receipt import run_record_finish
 from gw_pipeline import mutate as mutation_owner
 from gw_pipeline.finish import inspect_finish, read_finish_receipt
-from gw_pipeline.test_support.finish_repos import FEATURE, OWNER, TODAY, code_repo, git, workspace
+from gw_pipeline.testing.finish_repos import FEATURE, OWNER, TODAY, code_repo, git, workspace
 from work_tracker_okf import decisions
 
 

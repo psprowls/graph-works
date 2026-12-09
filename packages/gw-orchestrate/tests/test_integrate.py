@@ -12,7 +12,7 @@ from gw_orchestrate.finish_receipt import FinishReceiptResult
 from gw_orchestrate.integrate import IntegrateRefusal, run_integrate
 from gw_pipeline import finish as finish_module
 from gw_pipeline.finish import VerifiedIntegration, inspect_finish, read_finish_receipt
-from gw_pipeline.test_support.finish_repos import (
+from gw_pipeline.testing.finish_repos import (
     FEATURE,
     OWNER,
     TODAY,

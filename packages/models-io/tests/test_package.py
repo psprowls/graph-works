@@ -37,8 +37,8 @@ def test_declares_no_runtime_dependencies_and_exactly_two_extras():
 
     extras = meta["project"]["optional-dependencies"]
     assert set(extras) == {"bedrock", "vercel"}
-    assert _distribution_names(extras["bedrock"]) == {"langchain-aws", "boto3"}
-    assert _distribution_names(extras["vercel"]) == {"langchain-openai", "openai"}
+    assert _distribution_names(extras["bedrock"]) == {"langchain-aws", "langchain-core", "botocore"}
+    assert _distribution_names(extras["vercel"]) == {"langchain-openai", "langchain-core", "openai"}
 
 
 def test_the_error_taxonomy_has_one_base():

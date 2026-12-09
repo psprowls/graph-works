@@ -175,8 +175,9 @@ def test_work_path_selects_slice_and_consumers_without_kernel() -> None:
     selection = _sel("packages/gw-work/src/gw_work/commands.py")
     assert selection.mode == "packages"
     assert selection.plugin is False
-    assert set(selection.units) == {"gw-work", "gw-wiki", "gw-orchestrate", "gw-cli", "gw-serve", "gw-wire"}
+    assert set(selection.units) == {"gw-work", "gw-orchestrate", "gw-cli", "gw-serve", "gw-wire"}
     assert "gw-kernel" not in selection.units
+    assert "gw-wiki" not in selection.units  # gw-work's wiki seams sit above gw-wiki (D-007)
 
 
 def test_pipeline_path_selects_consumers_without_kernel() -> None:
@@ -184,21 +185,21 @@ def test_pipeline_path_selects_consumers_without_kernel() -> None:
     assert selection.mode == "packages"
     assert selection.plugin is False
     assert set(selection.units) == {
-        "gw-pipeline", "gw-orchestrate", "gw-work", "gw-wiki",
+        "gw-pipeline", "gw-orchestrate", "gw-work",
         "gw-cli", "gw-serve", "gw-wire",
     }
     assert "gw-kernel" not in selection.units
-    assert "gw-wiki" in selection.units
+    assert "gw-wiki" not in selection.units
 
 
 def test_wiki_path_selects_interfaces_but_not_kernel():
     selection = _sel("packages/gw-wiki/src/gw_wiki/scan/commands.py")
     assert selection.mode == "packages"
     assert set(selection.units) == {
-        "gw-wiki", "gw-cli", "gw-serve", "gw-wire",
+        "gw-wiki", "gw-work", "gw-orchestrate", "gw-cli", "gw-serve", "gw-wire",
     }
     assert "gw-wiki" in GRAPH["gw-cli"]
-    assert "gw-work" in GRAPH["gw-wiki"]  # dev-only is intentionally counted
+    assert "gw-wiki" in GRAPH["gw-work"]  # dev-only is intentionally counted
     assert "gw-wiki" not in GRAPH["gw-kernel"]
 
 

@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from code_graph_io.tokens import count_tokens
 from gw_kernel.guidance.claims import ClaimRow, read_claims, refresh_claims
 from gw_kernel.guidance.closure import WARN_NO_REPO, Closure, ClosureEntry, affects_overlap, match_claims
 from gw_kernel.guidance.commands import _item_repo, open_closure
@@ -28,6 +27,7 @@ from gw_kernel.workspace.repos import declared_repositories
 from okf_ext.bundle import SECTIONS_DIRNAME
 from okf_ext.shape import SectionError, SectionSet, audience_view, load_sections
 from okf_io import Bundle, Document
+from tokens_io import count_tokens
 from work_tracker_okf import decisions as _decisions
 from work_tracker_okf.affects import code_affects
 from work_tracker_okf.decisions import ledger_ref, prose_block

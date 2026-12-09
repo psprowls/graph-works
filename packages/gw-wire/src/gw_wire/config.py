@@ -19,7 +19,7 @@ from gw_kernel.workspace.dispatch_config import DispatchRuleSet
 from gw_kernel.workspace.schema_read import SchemaRead
 from gw_kernel.workspace.work_schemas import SchemaRefreshPlan, SchemaRefreshResult
 
-from gw_wire._jsonable import jsonable
+from gw_wire.jsonable import jsonable
 
 
 def _entry(entry: ConfigEntry) -> dict[str, object]:

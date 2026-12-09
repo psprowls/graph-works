@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 from code_graph_io import open_writer
-from code_graph_io.tokens import count_tokens
 from gw_kernel.graph.commands import graph_target
 from gw_kernel.guidance import closure as cl
 from gw_kernel.guidance.claims import ClaimRow, ClaimsRefresh
@@ -19,6 +18,7 @@ from gw_pipeline.guidance import assembly as ga
 from gw_pipeline.guidance.render import Candidate, GuidanceEntry, page_heading
 from okf_ext.shape import SectionSet, SectionSpec, TypeSections
 from okf_io import load_bundle
+from tokens_io import count_tokens
 from work_tracker_okf.items import IGNORE, load_items
 
 

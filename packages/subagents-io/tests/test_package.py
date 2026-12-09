@@ -34,7 +34,7 @@ def test_declares_zero_runtime_dependencies_and_no_extras():
     meta = _metadata()
     assert meta["project"]["dependencies"] == []
     assert "optional-dependencies" not in meta["project"]
-    assert meta["dependency-groups"]["dev"] == ["langchain-core>=1.4"]
+    assert meta["dependency-groups"]["dev"] == ["langchain-core>=1.4", "models-io>=0.2.0,<0.3"]
 
 
 def _lock_packages() -> dict[str, dict]:

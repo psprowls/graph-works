@@ -1,8 +1,8 @@
 """One set of scenarios, two backends — which is what makes this a conformance suite.
 
-`workflow-orca` inherits this by adding a third `BackendCase`. Until it exists,
-the file lives in this package's tests and is reachable from a sibling package
-by adding `packages/workflow-local/tests` to that package's pytest `pythonpath`.
+`workflow-orca` inherits this by adding a third `BackendCase`, in
+`tests/guards/workflow-orca/test_conformance_orca.py`, which puts this directory
+on `sys.path` and imports these scenarios rather than copying them.
 """
 
 from __future__ import annotations

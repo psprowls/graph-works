@@ -15,12 +15,12 @@ from okf_ext.sections import render_skeleton
 from okf_ext.shape import SectionSet
 from okf_io import Document, parse
 
-from work_tracker_okf._selection import path_index
 from work_tracker_okf.affects import needs_affects_hint
 from work_tracker_okf.dependencies import DependencyEdge, serialize_dependencies, validate_dependencies
 from work_tracker_okf.hierarchy import declared_repo, unknown_depends_on
 from work_tracker_okf.items import WorkItem
 from work_tracker_okf.paths import child_lane, item_page, owned_dir, references_dir
+from work_tracker_okf.selection import path_index
 from work_tracker_okf.vocabulary import (
     BLAST_RADII,
     EFFORTS,

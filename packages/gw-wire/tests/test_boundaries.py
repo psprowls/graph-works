@@ -19,7 +19,7 @@ MODULE_NAMES = {
     "events.py",
     "repo.py",
     "__init__.py",
-    "_jsonable.py",
+    "jsonable.py",
     "code.py",
     "agent_config.py",
     "config.py",

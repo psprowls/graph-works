@@ -1,5 +1,5 @@
 # Workspace task runner — okf-io, okf-ext, code-graph-io, code-wiki-okf,
-# work-tracker-okf, config-io, plugin-fork-io, models-io, subagents-io, doc-wiki-okf, repositories-okf,
+# work-tracker-okf, config-io, plugin-fork-io, models-io, subagents-io, tokens-io, doc-wiki-okf, repositories-okf,
 # gw-kernel, gw-pipeline, gw-work, gw-orchestrate, gw-wiki, workflow-local, workflow-orca, gw-wire, gw-cli, gw-serve.
 # Each recipe is exactly the command a future CI job will call.
 #
@@ -83,7 +83,7 @@ lint:
 #
 # Depends on `sync`: this is the recipe that fails without it.
 #
-# The 40 unit x arm jobs run concurrently (`GW_TYPES_JOBS`, default: host CPU
+# The 42 unit x arm jobs run concurrently (`GW_TYPES_JOBS`, default: host CPU
 # count), each with its own `--cache-dir .mypy_cache/<arm>/<unit>`: a shared
 # cache made the two arms invalidate each other every run, and concurrent mypy
 # processes must never share one. Each job stays its own `uv run --package`
@@ -103,6 +103,14 @@ types: sync
 # exists: nothing enforces this but the person who runs it.
 contracts:
     uv run lint-imports
+
+# Declared-versus-imported dependencies, every member at once: `src/` against
+# runtime + optional deps, `tests/` against those plus the member's own dev
+# groups and the root dev group's third-party tooling. Also flags unused
+# runtime deps, upward test edges, pytest/`testing` leaks into runtime code and
+# cross-member private-module imports. Repo-wide, never per unit (D-009).
+deps:
+    uv run python scripts/check_declared_imports.py .
 
 # Full test suite, every package -- workers-per-suite (`-n auto`) AND a bounded
 # number of packages running at once, because neither axis alone uses a dev
@@ -129,7 +137,7 @@ test:
     ncpu=$(uv run python -c "import os; print(os.cpu_count() or 1)")
     workers=$(( ncpu / jobs )); [ "$workers" -ge 1 ] || workers=1
     export PYTEST_XDIST_AUTO_NUM_WORKERS="$workers"
-    pkgs=(_test-okf _test-code-graph-io _test-code-wiki-okf _test-work-tracker-okf _test-config-io _test-plugin-fork-io _test-models-io _test-subagents-io _test-doc-wiki-okf _test-repositories-okf _test-gw-kernel _test-gw-pipeline _test-gw-work _test-gw-orchestrate _test-gw-wiki _test-workflow-local _test-workflow-orca _test-gw-wire _test-gw-cli _test-gw-serve)
+    pkgs=(_test-okf _test-code-graph-io _test-code-wiki-okf _test-work-tracker-okf _test-config-io _test-plugin-fork-io _test-models-io _test-subagents-io _test-tokens-io _test-doc-wiki-okf _test-repositories-okf _test-gw-kernel _test-gw-pipeline _test-gw-work _test-gw-orchestrate _test-gw-wiki _test-workflow-local _test-workflow-orca _test-gw-wire _test-gw-cli _test-gw-serve)
     printf '%s\n' "${pkgs[@]}" | xargs -P "$jobs" -I{} just {}
     # The cross-tree tests, alone: they sync every package, and get every core.
     PYTEST_XDIST_AUTO_NUM_WORKERS="$ncpu" just test-guards
@@ -150,6 +158,8 @@ _test-models-io:
     uv run --package models-io --extra bedrock --extra vercel pytest packages/models-io/tests -n auto
 _test-subagents-io:
     uv run --package subagents-io pytest packages/subagents-io/tests -n auto
+_test-tokens-io:
+    uv run --package tokens-io pytest packages/tokens-io/tests -n auto
 _test-doc-wiki-okf:
     uv run --package doc-wiki-okf pytest packages/doc-wiki-okf/tests -n auto
 _test-repositories-okf:
@@ -205,7 +215,7 @@ cov:
     ncpu=$(uv run python -c "import os; print(os.cpu_count() or 1)")
     workers=$(( ncpu / jobs )); [ "$workers" -ge 1 ] || workers=1
     export PYTEST_XDIST_AUTO_NUM_WORKERS="$workers"
-    pkgs=(_cov-okf _cov-code-graph-io _cov-code-wiki-okf _cov-work-tracker-okf _cov-config-io _cov-plugin-fork-io _cov-models-io _cov-subagents-io _cov-doc-wiki-okf _cov-repositories-okf _cov-gw-kernel _cov-gw-pipeline _cov-gw-work _cov-gw-orchestrate _cov-gw-wiki _cov-workflow-local _cov-workflow-orca _cov-gw-wire _cov-gw-cli _cov-gw-serve)
+    pkgs=(_cov-okf _cov-code-graph-io _cov-code-wiki-okf _cov-work-tracker-okf _cov-config-io _cov-plugin-fork-io _cov-models-io _cov-subagents-io _cov-tokens-io _cov-doc-wiki-okf _cov-repositories-okf _cov-gw-kernel _cov-gw-pipeline _cov-gw-work _cov-gw-orchestrate _cov-gw-wiki _cov-workflow-local _cov-workflow-orca _cov-gw-wire _cov-gw-cli _cov-gw-serve)
     printf '%s\n' "${pkgs[@]}" | xargs -P "$jobs" -I{} just {}
 
 _cov-okf:
@@ -224,6 +234,8 @@ _cov-models-io:
     COVERAGE_FILE=.coverage.models-io uv run --package models-io --extra bedrock --extra vercel pytest packages/models-io/tests --cov=models_io --cov-branch --cov-report=term-missing --cov-fail-under=95 -n auto
 _cov-subagents-io:
     COVERAGE_FILE=.coverage.subagents-io uv run --package subagents-io pytest packages/subagents-io/tests --cov=subagents_io --cov-branch --cov-report=term-missing --cov-fail-under=95 -n auto
+_cov-tokens-io:
+    COVERAGE_FILE=.coverage.tokens-io uv run --package tokens-io pytest packages/tokens-io/tests --cov=tokens_io --cov-branch --cov-report=term-missing --cov-fail-under=95 -n auto
 _cov-doc-wiki-okf:
     COVERAGE_FILE=.coverage.doc-wiki-okf uv run --package doc-wiki-okf pytest packages/doc-wiki-okf/tests --cov=doc_wiki_okf --cov-branch --cov-report=term-missing --cov-fail-under=95 -n auto
 _cov-repositories-okf:
@@ -313,7 +325,7 @@ _unit-types-cov PKG:
     COVERAGE_FILE=".coverage.$UNIT" uv run $UVFLAGS pytest $TESTPATH $MODULES --cov-branch --cov-report=term-missing --cov-fail-under=$FLOOR -n auto
 
 # The repo-wide half of `check`, as the gw gate's repo_wide step.
-gate-repo-wide: preflight sync normalization text-io line-endings platform-declared lint contracts
+gate-repo-wide: preflight sync normalization text-io line-endings platform-declared lint contracts deps
 
 # One gw gate unit; the plugin unit uses `test-plugin` directly.
 _gate-unit UNIT:
@@ -346,7 +358,7 @@ check-affected BASE="": preflight
       none) echo "nothing changed"; exit 0 ;;
       full) exec just check ;;
     esac
-    just sync lint normalization text-io line-endings platform-declared contracts
+    just sync lint normalization text-io line-endings platform-declared contracts deps
     if [ "$plugin" = yes ]; then just test-plugin; fi
     if [ "$guards" = yes ]; then just test-guards; fi
     if [ -n "$units" ]; then
@@ -366,7 +378,7 @@ check-affected BASE="": preflight
 # happens to pull `sync` in today. Without it the gate's result depends on the
 # order of this list: `types` before `cov` fails from a clean checkout, `cov`
 # before `types` passes, on identical code.
-check: preflight sync normalization text-io line-endings platform-declared lint types contracts cov test-guards test-plugin
+check: preflight sync normalization text-io line-endings platform-declared lint types contracts deps cov test-guards test-plugin
 
 # Tests that read trees outside their own package -- the `guards` gate unit.
 #

@@ -3,7 +3,7 @@
 `orca_fakes.FakeRunner` replays one canned fixture per argv pattern — perfect
 for this package's own unit tests, which each exercise a single call in
 isolation, but wrong here: the conformance scenarios imported into
-`test_conformance_orca.py` drive a whole session lifecycle (launch, then
+`tests/guards/workflow-orca/test_conformance_orca.py` drive a whole session lifecycle (launch, then
 `workers()` sees it, then `wait()` delivers events one at a time, then a
 reopen must still see everything settled), and a fixed reply can't tell a
 pre-launch `task-list` from a post-launch one.

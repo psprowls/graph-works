@@ -4,16 +4,17 @@ Corpora are shared only for planning. Live probes copy them before mutation.
 The generator exposes active_items as a count, so selectors inspect actual
 generated work-item pages. Like the existing read invariants, both sizes run
 without an unregistered slow marker.
+
+It lives under `tests/guards/` because it imports the benchmark modules in
+`scripts/`, which only the `guards` gate unit hashes.
 """
 
 from __future__ import annotations
 
 import shutil
-import sys
 from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from pathlib import Path
 
 import gw_pipeline.mutate
 import pytest
@@ -22,12 +23,9 @@ from gw_work import commands
 from markdown_it import MarkdownIt
 from okf_ext import body
 from okf_io import Document, _md
-from work_tracker_okf import mutation
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
-
 from read_bench_corpus import generate
 from read_bench_counters import counting
+from work_tracker_okf import mutation
 
 SIZES = (100, 1_000)
 SOURCE = "work/epic-00000/children/feature-00001"

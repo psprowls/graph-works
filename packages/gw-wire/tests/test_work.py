@@ -17,7 +17,7 @@ from gw_orchestrate.wait import Absorbed, WaitResult
 from gw_pipeline.placement import EffectivePlacement
 from gw_wire import config as wire_config
 from gw_wire import work
-from gw_wire._jsonable import commit_payload
+from gw_wire.jsonable import commit_payload
 from gw_work.ahead_behind import AheadBehindRow
 from gw_work.commands import BoardRow, DispatchExplanation, OpenDecision
 from gw_work.reconcile import CitedDecision, CommitRef, LandedSibling, ReconcileContext

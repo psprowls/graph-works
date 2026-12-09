@@ -33,5 +33,5 @@ def test_interface_packages_pin_the_renamed_wire() -> None:
     for name in ("gw-cli", "gw-serve"):
         deps = _project(name)["dependencies"]
         assert isinstance(deps, list)
-        assert "gw-wire>=0.3,<0.4" in deps
+        assert "gw-wire>=0.3.0,<0.4" in deps
         assert not any(str(d).startswith("graph-works-") for d in deps)

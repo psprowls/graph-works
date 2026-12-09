@@ -20,6 +20,6 @@ Application slice over resolved kernel primitives. May import the declared `gw_p
 
 ## Tests
 
-`work/` and `archive/` own the moved vertical tests. `kernel_seams/` owns integration cases invoking work with kernel services; `perf/` owns reparent regression counters. Tests never import sibling slices (`gw_orchestrate`, `gw_wiki`) or kernel test paths. Six installed kernel fixtures are re-exported from root conftest. Local repository support lives in `gitrepo.py` and `workspace_fixture.py`.
+`work/` and `archive/` own the moved vertical tests. `kernel_seams/` owns integration cases invoking work with kernel services. `wiki_seams/` owns the cross-work cases that drive work commands beside wiki lint and repository operations, through the dev-only `gw-wiki` dependency (D-007): gw-wiki sits below gw-work in the slice tree. The reparent regression counters import `scripts/` and live in `tests/guards/gw-work/`. Tests never import `gw_orchestrate`, import `gw_wiki` only under `wiki_seams/`, and never import kernel test paths; `gw_wire` projections of work results are tested in gw-wire's `tests/work_seams/`. Six installed kernel fixtures are re-exported from root conftest. Local repository support lives in `gitrepo.py` and `workspace_fixture.py`.
 
 `test_work_boundaries.py` scans source and tests, including ancestor aliases, relative imports and TYPE_CHECKING bodies. Run `just check-pkg gw-work` for both mypy arms and the unchanged 95% branch floor.

@@ -12,7 +12,7 @@ from gw_pipeline.finish import (
     resolve_finish_targets,
     verify_integration,
 )
-from gw_pipeline.test_support.finish_repos import (
+from gw_pipeline.testing.finish_repos import (
     FEATURE,
     OWNER,
     code_repo,

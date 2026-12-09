@@ -11,6 +11,8 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
+import tokens_io
+
 from code_graph_io import (
     _ignore,
     builtins,
@@ -20,7 +22,6 @@ from code_graph_io import (
     resolve,
     schema,
     store,
-    tokens,
     upsert,
 )
 from code_graph_io.parser.parse import parse_bytes
@@ -160,7 +161,7 @@ def _process_files(
                 node.attrs.setdefault("language", tree.language)
             if node.start_byte is not None and node.end_byte is not None:
                 snippet = source[node.start_byte : node.end_byte].decode("utf-8", "replace")
-                node.attrs["token_count"] = tokens.count_tokens(snippet)
+                node.attrs["token_count"] = tokens_io.count_tokens(snippet)
         upsert.upsert_records(conn, records)
 
 

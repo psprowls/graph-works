@@ -9,13 +9,21 @@ description = "Pipeline engine and services over resolved kernel workspace primi
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-  "gw-kernel>=0.7,<0.8",
+  "gw-kernel>=0.7.0,<0.8",
   "work-tracker-okf>=0.7.0,<0.8",
-  "okf-io>=0.2.6,<0.3",
-  "okf-ext[schemas]>=0.5.5,<0.6",
-  "code-graph-io>=0.3.2,<0.4",
-  "config-io>=0.2,<0.3",
+  "okf-io>=0.2.0,<0.3",
+  "okf-ext[schemas]>=0.5.0,<0.6",
+  "config-io>=0.2.0,<0.3",
+  "tokens-io>=0.1.0,<0.2",
 ]
+
+[project.optional-dependencies]
+# Test helpers in gw_pipeline.testing import pytest; ordinary pipeline imports never do.
+testing = ["pytest>=8.0", "gw-kernel[testing]>=0.7.0,<0.8"]
+
+[dependency-groups]
+# `code-graph-io` is test-only: tests/guidance/test_assembly.py builds a graph with `open_writer`.
+dev = ["gw-pipeline[testing]>=0.2.0,<0.3", "code-graph-io>=0.3.0,<0.4"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gw_pipeline"]
@@ -27,6 +35,7 @@ okf-io = { workspace = true }
 okf-ext = { workspace = true }
 code-graph-io = { workspace = true }
 config-io = { workspace = true }
+tokens-io = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

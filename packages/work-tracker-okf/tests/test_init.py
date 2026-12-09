@@ -6,10 +6,8 @@ from pathlib import Path
 
 import pytest
 from okf_ext.bundle import SCAFFOLD_MEMBERS
-from okf_ext.tags import load_vocabulary, vocabulary_rule
-from okf_io import load_bundle, validate
+from okf_ext.tags import load_vocabulary
 from work_tracker_okf.init import BundleInstall, InitError, install_bundle, plan_install
-from work_tracker_okf.items import IGNORE
 from work_tracker_okf.resources import SEED_RELATIVE_PATHS, seed_files
 
 _TODAY = date(2026, 1, 1)
@@ -82,28 +80,6 @@ def test_a_modified_seed_is_refused_by_name_and_its_neighbours_still_land(tmp_pa
     for relative in SEED_RELATIVE_PATHS:
         if relative != "schema/Bug.schema.json":
             assert (root / relative).is_file()
-
-
-def test_install_is_additive_over_a_bundle_code_wiki_okf_already_created(tmp_path: Path) -> None:
-    """Three tier-3 packages are designed to share one bundle. Neither
-    package's members are disturbed by the other's install.
-
-    Skipped under `--package work-tracker-okf`, where the sibling is not in the
-    dependency closure -- deliberately, since depending on it would break the
-    three-dependency boundary this package is held to."""
-    pytest.importorskip("code_wiki_okf", reason="sibling tier-3 package, not a dependency of this one")
-    from code_wiki_okf.init import install_bundle as install_code_wiki
-
-    root = tmp_path / "bundle"
-    install_code_wiki(root, today=_TODAY, dry_run=False)
-    sibling = (root / "schema/Package.schema.json").read_bytes()
-
-    result = install_bundle(root, today=_TODAY, dry_run=False)
-    assert result.ok
-    assert result.scaffold.written == ()  # the scaffold was already there
-    assert set(result.install.written) == _INSTALL_FILES
-    assert (root / "schema/Package.schema.json").read_bytes() == sibling
-    assert (root / "schema/Epic.schema.json").is_file()
 
 
 def test_install_bundle_succeeds_into_a_directory_that_is_not_empty(tmp_path: Path) -> None:
@@ -368,37 +344,3 @@ def test_the_merge_follows_declarations_dir(tmp_path: Path) -> None:
     assert (declarations / "tags.yaml").is_file()
     assert not (root / "tags.yaml").exists()
     assert "security" in load_vocabulary(declarations / "tags.yaml").allowed
-
-
-def test_two_lanes_share_one_bundle_and_the_merged_vocabulary_validates_clean(tmp_path: Path) -> None:
-    """The archived co-existence spec's done-when, restated with the
-    vocabulary in it: two tier-3 packages install into one bundle, one of them
-    contributes tags, and the shared bundle is clean under both lanes' rules.
-
-    Skipped under `--package work-tracker-okf`, where the sibling is not in
-    the dependency closure -- deliberately, since depending on it would break
-    the three-dependency boundary this package is held to."""
-    pytest.importorskip("code_wiki_okf", reason="sibling tier-3 package, not a dependency of this one")
-    from code_wiki_okf.init import install_bundle as install_code_wiki
-    from work_tracker_okf.compose import rule_set
-
-    root = tmp_path / "bundle"
-    install_code_wiki(root, today=_TODAY, dry_run=False)
-    sibling = (root / "schema/Package.schema.json").read_bytes()
-
-    result = install_bundle(root, today=_TODAY, dry_run=False)
-    assert result.ok
-    assert result.vocabulary is not None
-    assert result.vocabulary.added == ("perf", "security")
-    assert (root / "schema/Package.schema.json").read_bytes() == sibling
-
-    vocab = load_vocabulary(root / "tags.yaml")
-    assert {"perf", "security"} <= vocab.allowed
-
-    bundle = load_bundle(root, ignore=IGNORE)
-    report = validate(
-        bundle,
-        today=_TODAY,
-        extra_rules=[*rule_set(root), vocabulary_rule(vocab)],
-    )
-    assert [f"{f.code} {f.path}: {f.message}" for f in report.errors] == []

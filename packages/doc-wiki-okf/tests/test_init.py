@@ -79,47 +79,6 @@ def test_a_modified_seed_is_refused_by_name_and_its_neighbours_still_land(tmp_pa
             assert (root / relative).is_file()
 
 
-def test_install_is_additive_over_a_bundle_code_wiki_okf_already_created(tmp_path: Path) -> None:
-    """Multiple tier-3 packages are designed to share one bundle. Neither
-    package's members are disturbed by the other's install.
-
-    Skipped under `--package doc-wiki-okf`, where the sibling is not in the
-    dependency closure -- deliberately, since depending on it would break the
-    two-dependency boundary this package is held to."""
-    pytest.importorskip("code_wiki_okf", reason="sibling tier-3 package, not a dependency of this one")
-    from code_wiki_okf.init import install_bundle as install_code_wiki
-
-    root = tmp_path / "bundle"
-    install_code_wiki(root, today=_TODAY, dry_run=False)
-    sibling = (root / "schema/Package.schema.json").read_bytes()
-
-    result = install_bundle(root, today=_TODAY, dry_run=False)
-    assert result.ok
-    assert result.scaffold.written == ()  # the scaffold was already there
-    assert set(result.install.written) == _INSTALL_FILES
-    assert (root / "schema/Package.schema.json").read_bytes() == sibling
-    assert (root / "schema/Tutorial.schema.json").is_file()
-
-
-def test_work_tracker_okf_and_doc_wiki_okf_coexist(tmp_path: Path) -> None:
-    """The collision this module used to trigger is gone: `work_tracker_okf`
-    and `doc_wiki_okf` now ship their fragment files under distinct
-    bundle-relative paths (`_fragments.work_tracker.yaml` and
-    `_fragments.doc_wiki.yaml`), so `plan_install`'s byte-ownership model never
-    sees the two packages disagree about one path. Installing both into the
-    same root succeeds regardless of order."""
-    pytest.importorskip("work_tracker_okf", reason="sibling tier-3 package, not a dependency of this one")
-    from work_tracker_okf.init import install_bundle as install_work_tracker
-
-    root = tmp_path / "bundle"
-    install_work_tracker(root, today=_TODAY, dry_run=False)
-
-    result = install_bundle(root, today=_TODAY, dry_run=False)
-    assert result.ok
-    assert (root / "sections/_fragments.work_tracker.yaml").is_file()
-    assert (root / "sections/_fragments.doc_wiki.yaml").is_file()
-
-
 def test_install_bundle_succeeds_into_a_directory_that_is_not_empty(tmp_path: Path) -> None:
     root = tmp_path / "bundle"
     root.mkdir()

@@ -22,12 +22,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from code_graph_io.tokens import count_tokens
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.repos import resolve_item_repo
 from gw_pipeline.guidance.assembly import covered_epic
 from gw_pipeline.landed import LandedMemo, compare_to_baseline, has_landed
+from tokens_io import count_tokens
 from work_tracker_okf import decisions as _decisions
 from work_tracker_okf.affects import code_affects
 from work_tracker_okf.decisions import Decision, ledger_ref, prose_block

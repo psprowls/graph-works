@@ -73,7 +73,7 @@ def test_mypy_command_shape() -> None:
 def test_mypy_jobs_lists_every_unit_on_every_arm(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["mypy-jobs"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == len(UNITS) * len(ARMS) == 40
+    assert len(lines) == len(UNITS) * len(ARMS) == 42
     labels = [line.split(" ", 1)[0] for line in lines]
     assert labels == [f"{arm}/{u.name}" for arm in ARMS for u in UNITS]
     assert all(" mypy --strict --platform " in line for line in lines)
@@ -186,7 +186,7 @@ def test_root_conftest_addition_and_deletion_invalidate_every_manifest_unit() ->
     added = gate_units.unit_hashes(manifest, present, ())
     deleted = gate_units.unit_hashes(manifest, absent, ())
     assert set(before) == {unit["name"] for unit in data["units"]}
-    assert len(before) == 22
+    assert len(before) == 23
     assert all(before[name] != added[name] for name in before)
     assert all(added[name] != deleted[name] for name in before)
     assert deleted == before

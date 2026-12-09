@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tokens-io"
+version = "0.1.0"
+description = "Local, offline-cacheable LLM token counting with tiktoken's o200k_base encoding."
+authors = [
+  { name = "Patrick Sprowls", email = "psprowls@gmail.com" },
+]
+readme = "README.md"
+requires-python = ">=3.12"
+# Exactly one runtime dependency: the encoder. A second is a scope decision,
+# made deliberately in tests/test_package.py.
+dependencies = [
+  "tiktoken>=0.7",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tokens_io"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

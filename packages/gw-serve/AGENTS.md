@@ -30,7 +30,7 @@ The loopback HTTP sidecar. Band: interface (above `gw-kernel`, beside
 - `/v1/wiki/citations` has no event kind of its own: citations derive from a page, so a `page` event already means they may be stale. `/v1/code/excerpt` is not live -- the sidecar does not watch code repositories.
 - `/v1/code-graph/neighborhood` is not live, because the sidecar does not watch `code.db`. `/v1/wiki/lint` is mechanical only (no model call). `/v1/query/brief` is lexical when the embedder fails, and its payload says so (`retrieval: "lexical"`).
 - Read refusals use the error envelope with the projection as `payload`: `unknown-page`, `unknown-repository`, `no-proposal` and `not-in-graph` answer `404` (`unresolved`); `no-resource` and `no-graph` answer `422` (`refused`).
-- `gw-cli` is a dev-group dependency for twin tests only.
+- `gw-cli` is a dev-group dependency for twin tests only. The dev group also names what the tests import directly (`okf-io`, `code-graph-io`, `gw-pipeline`, `models-io`, `httpx`, `typer`).
 - `next` is `dry_run=True`, so `normalized` is always `null`.
 - `discovery_file` uses POSIX `fcntl.flock` to serialize record replacement
   and ownership cleanup; native Windows remains outside its declared platform boundary.

@@ -21,6 +21,7 @@ config-io = { workspace = true }
 plugin-fork-io = { workspace = true }
 models-io = { workspace = true }
 subagents-io = { workspace = true }
+tokens-io = { workspace = true }
 code-graph-io = { workspace = true }
 code-wiki-okf = { workspace = true }
 work-tracker-okf = { workspace = true }
@@ -30,6 +31,7 @@ gw-kernel = { workspace = true }
 gw-wiki = { workspace = true }
 gw-serve = { workspace = true }
 gw-pipeline = { workspace = true }
+gw-orchestrate = { workspace = true }
 gw-work = { workspace = true }
 gw-wire = { workspace = true }
 workflow-local = { workspace = true }
@@ -39,11 +41,10 @@ gw-cli = { workspace = true }
 [dependency-groups]
 dev = [
     "import-linter>=2.0",
-    # Not a dependency of `subagents-io` — its `[project] dependencies` is
-    # empty and stays that way. One test in that package's suite passes
-    # `price_lookup=cost_for_usage` as the contract test for the injection
-    # seam, and that import has to resolve under `uv run --package
-    # subagents-io pytest`.
+    # Not a runtime dependency of `subagents-io` — its `[project] dependencies`
+    # is empty and stays that way. The one test that passes
+    # `price_lookup=cost_for_usage` is declared by subagents-io's own dev
+    # group now; this entry only keeps models-io in the root environment.
     "models-io",
     "mypy>=1.11",
     "okf-ext[schemas]",
@@ -63,12 +64,24 @@ dev = [
     # fails without stubs. Dev tooling only — not runtime dependencies.
     "types-jsonschema",
     "types-PyYAML",
+    # Every workspace member, so the root environment holds all of them
+    # (`tests/guards/test_root_lists.py` derives this list from packages/*).
+    "code-graph-io",
+    "code-wiki-okf",
+    "config-io",
     "doc-wiki-okf",
+    "gw-cli",
     "gw-kernel",
-    "gw-wiki",
-    "gw-serve",
+    "gw-orchestrate",
     "gw-pipeline",
+    "gw-serve",
+    "gw-wiki",
+    "gw-wire",
     "gw-work",
+    "repositories-okf",
+    "subagents-io",
+    "tokens-io",
+    "work-tracker-okf",
     "workflow-local",
     "workflow-orca",
 ]
@@ -82,27 +95,8 @@ target-version = "py312"
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "ANN", "PTH"]
 
 [tool.ruff.lint.per-file-ignores]
-"packages/okf-io/tests/**" = ["ANN"]
-"packages/okf-ext/tests/**" = ["ANN"]
-"packages/code-graph-io/tests/**" = ["ANN"]
-"packages/code-wiki-okf/tests/**" = ["ANN"]
-"packages/work-tracker-okf/tests/**" = ["ANN"]
-"packages/config-io/tests/**" = ["ANN"]
-"packages/plugin-fork-io/tests/**" = ["ANN"]
-"packages/models-io/tests/**" = ["ANN"]
-"packages/subagents-io/tests/**" = ["ANN"]
-"packages/doc-wiki-okf/tests/**" = ["ANN"]
-"packages/repositories-okf/tests/**" = ["ANN"]
-"packages/gw-kernel/tests/**" = ["ANN"]
-"packages/gw-wiki/tests/**" = ["ANN"]
-"packages/gw-pipeline/tests/**" = ["ANN"]
-"packages/gw-work/tests/**" = ["ANN"]
-"packages/gw-orchestrate/tests/**" = ["ANN"]
-"packages/gw-wire/tests/**" = ["ANN"]
-"packages/workflow-local/tests/**" = ["ANN"]
-"packages/workflow-orca/tests/**" = ["ANN"]
-"packages/gw-cli/tests/**" = ["ANN"]
-# Guards moved out of the package suites above keep the same exemption.
+"packages/*/tests/**" = ["ANN"]
+# Guards moved out of the package suites keep the same exemption.
 "tests/guards/*/**" = ["ANN"]
 "packages/gw-wiki/src/gw_wiki/prompts/_fragments/*.py" = ["E501"]
 "packages/gw-wiki/src/gw_wiki/query/prompts/code_reader.py" = ["E501"]
@@ -135,6 +129,10 @@ ignore_missing_imports = true
 module = ["bm25s.*"]
 ignore_missing_imports = true
 
+# Only okf-io, okf-ext and scripts/tests run from this root configuration, and
+# deliberately so: every other member runs under `uv run --package <name>` from
+# its own unit in `scripts/package_units.py`, which resolves that member's own
+# dependency closure. The coverage `source` below is scoped the same way.
 [tool.pytest.ini_options]
 testpaths = ["packages/okf-io/tests", "packages/okf-ext/tests", "scripts/tests"]
 # Both test directories sit flat on this path with no `__init__.py` in either,
@@ -147,6 +145,8 @@ testpaths = ["packages/okf-io/tests", "packages/okf-ext/tests", "scripts/tests"]
 pythonpath = ["packages/okf-io/tests", "packages/okf-ext/tests"]
 addopts = "-q"
 
+# Scoped to okf-io/okf-ext like `testpaths` above; every other member passes
+# its own `--cov=<module>` from `scripts/package_units.py`.
 [tool.coverage.run]
 branch = true
 source = ["okf_io", "okf_ext"]
@@ -176,7 +176,7 @@ precision = 2
 # the README promises should be legible in the file, not inferred from a colon.
 [tool.importlinter]
 root_packages = [
-    "okf_io", "okf_ext", "code_graph_io", "config_io", "models_io", "subagents_io",
+    "okf_io", "okf_ext", "code_graph_io", "config_io", "models_io", "subagents_io", "tokens_io",
     "code_wiki_okf", "work_tracker_okf", "doc_wiki_okf", "repositories_okf", "gw_kernel", "gw_pipeline", "gw_orchestrate", "gw_work", "gw_wiki",
     "workflow_local", "workflow_orca", "gw_cli", "gw_serve", "gw_wire", "plugin_fork_io",
 ]
@@ -231,7 +231,7 @@ type = "layers"
 containers = ["code_graph_io"]
 exhaustive = true
 layers = [
-    "_ignore : agent_plugins : builtins : checkpoint : classification : csharp_projects : dependencies : entry_points : exit_codes : graphml : handle : import_scan : packages : paths : queries : records : render : repo_context : requirements : resolve : schema : source_meta : store : structural_nodes : test_suites : testing : tokens : update : upsert : uri",
+    "_ignore : agent_plugins : builtins : checkpoint : classification : csharp_projects : dependencies : entry_points : exit_codes : graphml : handle : import_scan : packages : paths : queries : records : render : repo_context : requirements : resolve : schema : source_meta : store : structural_nodes : test_suites : testing : update : upsert : uri",
     "parser",
 ]
 
@@ -259,7 +259,38 @@ layers = [
 [[tool.importlinter.contracts]]
 name = "The foundation is a strict layer — band-1 packages never import each other"
 type = "independence"
-modules = ["okf_io", "code_graph_io", "config_io", "models_io", "subagents_io", "plugin_fork_io"]
+modules = [
+    "okf_io", "code_graph_io", "config_io", "models_io", "subagents_io", "plugin_fork_io", "tokens_io",
+]
+# The one declared edge inside band 1 (decision D-004 of
+# tech-debt-graph-works-package-boundaries): code-graph-io depends on tokens-io
+# for each node's `token_count`. An edge, not a module: tokens_io stays in
+# `modules`, so every other import between these packages still breaks.
+ignore_imports = ["code_graph_io.update -> tokens_io"]
+
+# Lanes are the four OKF lane packages: each is a standalone slice of what a
+# workspace holds, and none reaches into another. gw-kernel installs them all
+# and the application slices depend on them directly; they never see each other.
+[[tool.importlinter.contracts]]
+name = "Lanes never import each other"
+type = "independence"
+modules = ["code_wiki_okf", "doc_wiki_okf", "repositories_okf", "work_tracker_okf"]
+
+# Decision D-001 of tech-debt-graph-works-package-boundaries: gw-kernel is a hub
+# on purpose. It depends on the lanes and band-1 packages it declares, and on
+# nothing else in the workspace. Whether the hub should be split waits on
+# `kernel-split-study.md` in that work item's references; until then this states
+# the hub's edges as a contract. `forbidden_modules` is every root package other
+# than gw_kernel and its declared dependencies, and
+# `test_kernel_contract_forbids_everything_it_does_not_declare` keeps it so.
+[[tool.importlinter.contracts]]
+name = "gw-kernel imports only what it declares"
+type = "forbidden"
+source_modules = ["gw_kernel"]
+forbidden_modules = [
+    "models_io", "plugin_fork_io", "gw_pipeline", "gw_orchestrate", "gw_work", "gw_wiki",
+    "workflow_local", "workflow_orca", "gw_cli", "gw_serve", "gw_wire",
+]
 
 # Constraint 1 is the reason this epic exists: exactly one package knows what a
 # workspace is, and every package below band 3 receives resolved paths as
@@ -270,7 +301,7 @@ name = "Nothing below band 3 imports the application band"
 type = "forbidden"
 source_modules = [
     "okf_io", "okf_ext", "code_wiki_okf", "work_tracker_okf", "doc_wiki_okf", "repositories_okf",
-    "config_io", "subagents_io", "models_io", "code_graph_io", "plugin_fork_io",
+    "config_io", "subagents_io", "models_io", "code_graph_io", "plugin_fork_io", "tokens_io",
 ]
 forbidden_modules = ["gw_kernel", "gw_pipeline", "gw_orchestrate", "gw_work", "gw_wiki", "gw_serve"]
 

@@ -6,13 +6,13 @@ import json
 from pathlib import Path
 
 import pytest
-from code_graph_io.tokens import count_tokens
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_pipeline.guidance.assembly import covered_epic
 from gw_pipeline.landed import BaselineComparison
 from gw_work import epic_brief as eb
 from okf_io import load_bundle
 from test_run_next_carried import _layout
+from tokens_io import count_tokens
 from work_tracker_okf.items import IGNORE, load_items
 
 EPIC = "work/epic-a"

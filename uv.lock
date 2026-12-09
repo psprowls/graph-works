@@ -27,6 +27,7 @@ members = [
     "plugin-fork-io",
     "repositories-okf",
     "subagents-io",
+    "tokens-io",
     "work-tracker-okf",
     "workflow-local",
     "workflow-orca",
@@ -229,7 +230,7 @@ version = "0.3.2"
 source = { editable = "packages/code-graph-io" }
 dependencies = [
     { name = "pyyaml" },
-    { name = "tiktoken" },
+    { name = "tokens-io" },
     { name = "tree-sitter" },
     { name = "tree-sitter-c-sharp" },
     { name = "tree-sitter-language-pack" },
@@ -238,7 +239,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "tiktoken", specifier = ">=0.7" },
+    { name = "tokens-io", editable = "packages/tokens-io" },
     { name = "tree-sitter", specifier = ">=0.23.0" },
     { name = "tree-sitter-c-sharp", specifier = ">=0.23.0" },
     { name = "tree-sitter-language-pack", specifier = ">=0.8.0,<=1.6.2" },
@@ -252,7 +253,14 @@ dependencies = [
     { name = "code-graph-io" },
     { name = "okf-ext", extra = ["schemas"] },
     { name = "okf-io" },
+    { name = "ruamel-yaml" },
     { name = "typer" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "markdown-it-py" },
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
@@ -260,7 +268,14 @@ requires-dist = [
     { name = "code-graph-io", editable = "packages/code-graph-io" },
     { name = "okf-ext", extras = ["schemas"], editable = "packages/okf-ext" },
     { name = "okf-io", editable = "packages/okf-io" },
+    { name = "ruamel-yaml", specifier = ">=0.18" },
     { name = "typer", specifier = ">=0.12" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "markdown-it-py", specifier = ">=3.0" },
+    { name = "pyyaml", specifier = ">=6.0" },
 ]
 
 [[package]]
@@ -368,6 +383,7 @@ source = { editable = "packages/doc-wiki-okf" }
 dependencies = [
     { name = "okf-ext", extra = ["schemas"] },
     { name = "okf-io" },
+    { name = "ruamel-yaml" },
     { name = "typer" },
 ]
 
@@ -375,6 +391,7 @@ dependencies = [
 requires-dist = [
     { name = "okf-ext", extras = ["schemas"], editable = "packages/okf-ext" },
     { name = "okf-io", editable = "packages/okf-io" },
+    { name = "ruamel-yaml", specifier = ">=0.18" },
     { name = "typer", specifier = ">=0.12" },
 ]
 
@@ -394,11 +411,17 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
+    { name = "code-graph-io" },
+    { name = "code-wiki-okf" },
+    { name = "config-io" },
     { name = "doc-wiki-okf" },
+    { name = "gw-cli" },
     { name = "gw-kernel" },
+    { name = "gw-orchestrate" },
     { name = "gw-pipeline" },
     { name = "gw-serve" },
     { name = "gw-wiki" },
+    { name = "gw-wire" },
     { name = "gw-work" },
     { name = "import-linter" },
     { name = "models-io" },
@@ -410,9 +433,13 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
+    { name = "repositories-okf" },
     { name = "ruff" },
+    { name = "subagents-io" },
+    { name = "tokens-io" },
     { name = "types-jsonschema" },
     { name = "types-pyyaml" },
+    { name = "work-tracker-okf" },
     { name = "workflow-local" },
     { name = "workflow-orca" },
 ]
@@ -421,11 +448,17 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "code-graph-io", editable = "packages/code-graph-io" },
+    { name = "code-wiki-okf", editable = "packages/code-wiki-okf" },
+    { name = "config-io", editable = "packages/config-io" },
     { name = "doc-wiki-okf", editable = "packages/doc-wiki-okf" },
+    { name = "gw-cli", editable = "packages/gw-cli" },
     { name = "gw-kernel", editable = "packages/gw-kernel" },
+    { name = "gw-orchestrate", editable = "packages/gw-orchestrate" },
     { name = "gw-pipeline", editable = "packages/gw-pipeline" },
     { name = "gw-serve", editable = "packages/gw-serve" },
     { name = "gw-wiki", editable = "packages/gw-wiki" },
+    { name = "gw-wire", editable = "packages/gw-wire" },
     { name = "gw-work", editable = "packages/gw-work" },
     { name = "import-linter", specifier = ">=2.0" },
     { name = "models-io", editable = "packages/models-io" },
@@ -437,9 +470,13 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "pytest-cov", specifier = ">=5.0" },
     { name = "pytest-xdist", specifier = ">=3.6" },
+    { name = "repositories-okf", editable = "packages/repositories-okf" },
     { name = "ruff", specifier = ">=0.6" },
+    { name = "subagents-io", editable = "packages/subagents-io" },
+    { name = "tokens-io", editable = "packages/tokens-io" },
     { name = "types-jsonschema" },
     { name = "types-pyyaml" },
+    { name = "work-tracker-okf", editable = "packages/work-tracker-okf" },
     { name = "workflow-local", editable = "packages/workflow-local" },
     { name = "workflow-orca", editable = "packages/workflow-orca" },
 ]
@@ -515,7 +552,6 @@ source = { editable = "packages/gw-cli" }
 dependencies = [
     { name = "click" },
     { name = "code-graph-io" },
-    { name = "code-wiki-okf" },
     { name = "config-io" },
     { name = "doc-wiki-okf" },
     { name = "gw-kernel" },
@@ -532,11 +568,20 @@ dependencies = [
     { name = "workflow-orca" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "botocore" },
+    { name = "code-wiki-okf" },
+    { name = "langchain-aws" },
+    { name = "packaging" },
+    { name = "repositories-okf" },
+    { name = "ruamel-yaml" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.0" },
     { name = "code-graph-io", editable = "packages/code-graph-io" },
-    { name = "code-wiki-okf", editable = "packages/code-wiki-okf" },
     { name = "config-io", editable = "packages/config-io" },
     { name = "doc-wiki-okf", editable = "packages/doc-wiki-okf" },
     { name = "gw-kernel", editable = "packages/gw-kernel" },
@@ -551,6 +596,16 @@ requires-dist = [
     { name = "subagents-io", editable = "packages/subagents-io" },
     { name = "typer", specifier = ">=0.27" },
     { name = "workflow-orca", editable = "packages/workflow-orca" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "botocore", specifier = ">=1.38" },
+    { name = "code-wiki-okf", editable = "packages/code-wiki-okf" },
+    { name = "langchain-aws", specifier = ">=1.4.6" },
+    { name = "packaging", specifier = ">=24.0" },
+    { name = "repositories-okf", editable = "packages/repositories-okf" },
+    { name = "ruamel-yaml", specifier = ">=0.18" },
 ]
 
 [[package]]
@@ -568,7 +623,19 @@ dependencies = [
     { name = "repositories-okf" },
     { name = "ruamel-yaml" },
     { name = "subagents-io" },
+    { name = "tokens-io" },
     { name = "work-tracker-okf" },
+]
+
+[package.optional-dependencies]
+testing = [
+    { name = "pytest" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "gw-kernel", extra = ["testing"] },
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
@@ -580,10 +647,19 @@ requires-dist = [
     { name = "markdown-it-py", specifier = ">=3.0" },
     { name = "okf-ext", extras = ["schemas"], editable = "packages/okf-ext" },
     { name = "okf-io", editable = "packages/okf-io" },
+    { name = "pytest", marker = "extra == 'testing'", specifier = ">=8.0" },
     { name = "repositories-okf", editable = "packages/repositories-okf" },
     { name = "ruamel-yaml", specifier = ">=0.18" },
     { name = "subagents-io", editable = "packages/subagents-io" },
+    { name = "tokens-io", editable = "packages/tokens-io" },
     { name = "work-tracker-okf", editable = "packages/work-tracker-okf" },
+]
+provides-extras = ["testing"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "gw-kernel", extras = ["testing"], editable = "packages/gw-kernel" },
+    { name = "pyyaml", specifier = ">=6.0" },
 ]
 
 [[package]]
@@ -601,7 +677,10 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "gw-kernel", extra = ["testing"] },
+    { name = "gw-pipeline", extra = ["testing"] },
     { name = "gw-work" },
+    { name = "ruamel-yaml" },
 ]
 
 [package.metadata]
@@ -615,29 +694,55 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "gw-work", editable = "packages/gw-work" }]
+dev = [
+    { name = "gw-kernel", extras = ["testing"], editable = "packages/gw-kernel" },
+    { name = "gw-pipeline", extras = ["testing"], editable = "packages/gw-pipeline" },
+    { name = "gw-work", editable = "packages/gw-work" },
+    { name = "ruamel-yaml", specifier = ">=0.18" },
+]
 
 [[package]]
 name = "gw-pipeline"
 version = "0.2.0"
 source = { editable = "packages/gw-pipeline" }
 dependencies = [
-    { name = "code-graph-io" },
     { name = "config-io" },
     { name = "gw-kernel" },
     { name = "okf-ext", extra = ["schemas"] },
     { name = "okf-io" },
+    { name = "tokens-io" },
     { name = "work-tracker-okf" },
+]
+
+[package.optional-dependencies]
+testing = [
+    { name = "gw-kernel", extra = ["testing"] },
+    { name = "pytest" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "code-graph-io" },
+    { name = "gw-pipeline", extra = ["testing"] },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "code-graph-io", editable = "packages/code-graph-io" },
     { name = "config-io", editable = "packages/config-io" },
     { name = "gw-kernel", editable = "packages/gw-kernel" },
+    { name = "gw-kernel", extras = ["testing"], marker = "extra == 'testing'", editable = "packages/gw-kernel" },
     { name = "okf-ext", extras = ["schemas"], editable = "packages/okf-ext" },
     { name = "okf-io", editable = "packages/okf-io" },
+    { name = "pytest", marker = "extra == 'testing'", specifier = ">=8.0" },
+    { name = "tokens-io", editable = "packages/tokens-io" },
     { name = "work-tracker-okf", editable = "packages/work-tracker-okf" },
+]
+provides-extras = ["testing"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "code-graph-io", editable = "packages/code-graph-io" },
+    { name = "gw-pipeline", extras = ["testing"], editable = "packages/gw-pipeline" },
 ]
 
 [[package]]
@@ -658,7 +763,13 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "code-graph-io" },
     { name = "gw-cli" },
+    { name = "gw-pipeline" },
+    { name = "httpx" },
+    { name = "models-io" },
+    { name = "okf-io" },
+    { name = "typer" },
 ]
 
 [package.metadata]
@@ -675,7 +786,15 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "gw-cli", editable = "packages/gw-cli" }]
+dev = [
+    { name = "code-graph-io", editable = "packages/code-graph-io" },
+    { name = "gw-cli", editable = "packages/gw-cli" },
+    { name = "gw-pipeline", editable = "packages/gw-pipeline" },
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "models-io", editable = "packages/models-io" },
+    { name = "okf-io", editable = "packages/okf-io" },
+    { name = "typer", specifier = ">=0.12" },
+]
 
 [[package]]
 name = "gw-wiki"
@@ -694,6 +813,7 @@ dependencies = [
     { name = "plugin-fork-io" },
     { name = "repositories-okf" },
     { name = "subagents-io" },
+    { name = "tokens-io" },
     { name = "work-tracker-okf" },
 ]
 
@@ -704,7 +824,10 @@ vercel = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "gw-work" },
+    { name = "botocore" },
+    { name = "gw-kernel", extra = ["testing"] },
+    { name = "markdown-it-py" },
+    { name = "ruamel-yaml" },
 ]
 
 [package.metadata]
@@ -722,12 +845,18 @@ requires-dist = [
     { name = "plugin-fork-io", editable = "packages/plugin-fork-io" },
     { name = "repositories-okf", editable = "packages/repositories-okf" },
     { name = "subagents-io", editable = "packages/subagents-io" },
+    { name = "tokens-io", editable = "packages/tokens-io" },
     { name = "work-tracker-okf", editable = "packages/work-tracker-okf" },
 ]
 provides-extras = ["vercel"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "gw-work", editable = "packages/gw-work" }]
+dev = [
+    { name = "botocore", specifier = ">=1.38" },
+    { name = "gw-kernel", extras = ["testing"], editable = "packages/gw-kernel" },
+    { name = "markdown-it-py", specifier = ">=3.0" },
+    { name = "ruamel-yaml", specifier = ">=0.18" },
+]
 
 [[package]]
 name = "gw-wire"
@@ -742,6 +871,16 @@ dependencies = [
     { name = "gw-wiki" },
     { name = "gw-work" },
     { name = "okf-ext" },
+    { name = "work-tracker-okf" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "code-wiki-okf" },
+    { name = "gw-kernel", extra = ["testing"] },
+    { name = "gw-pipeline", extra = ["testing"] },
+    { name = "okf-io" },
+    { name = "repositories-okf" },
 ]
 
 [package.metadata]
@@ -754,6 +893,16 @@ requires-dist = [
     { name = "gw-wiki", editable = "packages/gw-wiki" },
     { name = "gw-work", editable = "packages/gw-work" },
     { name = "okf-ext", editable = "packages/okf-ext" },
+    { name = "work-tracker-okf", editable = "packages/work-tracker-okf" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "code-wiki-okf", editable = "packages/code-wiki-okf" },
+    { name = "gw-kernel", extras = ["testing"], editable = "packages/gw-kernel" },
+    { name = "gw-pipeline", extras = ["testing"], editable = "packages/gw-pipeline" },
+    { name = "okf-io", editable = "packages/okf-io" },
+    { name = "repositories-okf", editable = "packages/repositories-okf" },
 ]
 
 [[package]]
@@ -761,7 +910,6 @@ name = "gw-work"
 version = "0.2.0"
 source = { editable = "packages/gw-work" }
 dependencies = [
-    { name = "code-graph-io" },
     { name = "code-wiki-okf" },
     { name = "doc-wiki-okf" },
     { name = "gw-kernel" },
@@ -769,12 +917,20 @@ dependencies = [
     { name = "okf-ext", extra = ["schemas"] },
     { name = "okf-io" },
     { name = "repositories-okf" },
+    { name = "tokens-io" },
     { name = "work-tracker-okf" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "gw-kernel", extra = ["testing"] },
+    { name = "gw-pipeline", extra = ["testing"] },
+    { name = "gw-wiki" },
+    { name = "ruamel-yaml" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "code-graph-io", editable = "packages/code-graph-io" },
     { name = "code-wiki-okf", editable = "packages/code-wiki-okf" },
     { name = "doc-wiki-okf", editable = "packages/doc-wiki-okf" },
     { name = "gw-kernel", editable = "packages/gw-kernel" },
@@ -782,7 +938,16 @@ requires-dist = [
     { name = "okf-ext", extras = ["schemas"], editable = "packages/okf-ext" },
     { name = "okf-io", editable = "packages/okf-io" },
     { name = "repositories-okf", editable = "packages/repositories-okf" },
+    { name = "tokens-io", editable = "packages/tokens-io" },
     { name = "work-tracker-okf", editable = "packages/work-tracker-okf" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "gw-kernel", extras = ["testing"], editable = "packages/gw-kernel" },
+    { name = "gw-pipeline", extras = ["testing"], editable = "packages/gw-pipeline" },
+    { name = "gw-wiki", editable = "packages/gw-wiki" },
+    { name = "ruamel-yaml", specifier = ">=0.18" },
 ]
 
 [[package]]
@@ -1196,22 +1361,34 @@ source = { editable = "packages/models-io" }
 
 [package.optional-dependencies]
 bedrock = [
-    { name = "boto3" },
+    { name = "botocore" },
     { name = "langchain-aws" },
+    { name = "langchain-core" },
 ]
 vercel = [
+    { name = "langchain-core" },
     { name = "langchain-openai" },
     { name = "openai" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "httpx" },
+]
+
 [package.metadata]
 requires-dist = [
-    { name = "boto3", marker = "extra == 'bedrock'", specifier = ">=1.38" },
+    { name = "botocore", marker = "extra == 'bedrock'", specifier = ">=1.38" },
     { name = "langchain-aws", marker = "extra == 'bedrock'", specifier = ">=1.4.6" },
+    { name = "langchain-core", marker = "extra == 'bedrock'", specifier = ">=1.4" },
+    { name = "langchain-core", marker = "extra == 'vercel'", specifier = ">=1.4" },
     { name = "langchain-openai", marker = "extra == 'vercel'", specifier = ">=1.3.3,<2" },
     { name = "openai", marker = "extra == 'vercel'", specifier = ">=2" },
 ]
 provides-extras = ["bedrock", "vercel"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "httpx", specifier = ">=0.27" }]
 
 [[package]]
 name = "mypy"
@@ -1353,6 +1530,7 @@ dependencies = [
 [package.optional-dependencies]
 schemas = [
     { name = "jsonschema" },
+    { name = "referencing" },
 ]
 
 [package.metadata]
@@ -1360,6 +1538,7 @@ requires-dist = [
     { name = "jsonschema", marker = "extra == 'schemas'", specifier = ">=4.18" },
     { name = "markdown-it-py", specifier = ">=3.0" },
     { name = "okf-io", editable = "packages/okf-io" },
+    { name = "referencing", marker = "extra == 'schemas'", specifier = ">=0.28" },
     { name = "ruamel-yaml", specifier = ">=0.18" },
 ]
 provides-extras = ["schemas"]
@@ -2055,12 +2234,16 @@ source = { editable = "packages/subagents-io" }
 [package.dev-dependencies]
 dev = [
     { name = "langchain-core" },
+    { name = "models-io" },
 ]
 
 [package.metadata]
 
 [package.metadata.requires-dev]
-dev = [{ name = "langchain-core", specifier = ">=1.4" }]
+dev = [
+    { name = "langchain-core", specifier = ">=1.4" },
+    { name = "models-io", editable = "packages/models-io" },
+]
 
 [[package]]
 name = "tenacity"
@@ -2117,6 +2300,17 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/2f/68/a18b4f307086954fdae32714cb4f85562e34f9d34ab206e61f1816aa6018/tiktoken-0.13.0-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:5cb65b60b9408563676d874a3a4ee573370066f0dc4e29d84e82e989c6517424", size = 1239218, upload-time = "2026-05-15T04:51:16.103Z" },
     { url = "https://files.pythonhosted.org/packages/16/5b/f2aa703a4fc5d2dff73460a7d46cc2f3f44aa0f3dd8eeb20d2a0ecf68862/tiktoken-0.13.0-cp314-cp314t-win_amd64.whl", hash = "sha256:85b78cc3a2c3d48723ca751fa981f1fedccd54194ca0471b957364353a898b07", size = 918110, upload-time = "2026-05-15T04:51:17.237Z" },
 ]
+
+[[package]]
+name = "tokens-io"
+version = "0.1.0"
+source = { editable = "packages/tokens-io" }
+dependencies = [
+    { name = "tiktoken" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "tiktoken", specifier = ">=0.7" }]
 
 [[package]]
 name = "tqdm"
@@ -2531,12 +2725,20 @@ dependencies = [
     { name = "typer" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "markdown-it-py" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "okf-ext", extras = ["schemas"], editable = "packages/okf-ext" },
     { name = "okf-io", editable = "packages/okf-io" },
     { name = "typer", specifier = ">=0.12" },
 ]
+
+[package.metadata.requires-dev]
+dev = [{ name = "markdown-it-py", specifier = ">=3.0" }]
 
 [[package]]
 name = "workflow-local"

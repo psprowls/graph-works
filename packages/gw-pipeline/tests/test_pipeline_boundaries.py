@@ -17,18 +17,21 @@ from gw_kernel.testing.boundaries import discovery_lookups, manifest_reads, modu
 PACKAGE = Path(__file__).resolve().parents[1]
 SRC = PACKAGE / "src/gw_pipeline"
 TESTS = PACKAGE / "tests"
-LOWER = frozenset({"work_tracker_okf", "okf_io", "okf_ext", "code_graph_io", "config_io"})
+LOWER = frozenset({"work_tracker_okf", "okf_io", "okf_ext", "tokens_io", "config_io"})
+#: Lower packages only the tests may import, each declared in the dev group, never at runtime:
+#: guidance/test_assembly.py builds a graph with `code_graph_io.open_writer`.
+TEST_ONLY_LOWER = frozenset({"code_graph_io"})
 SIBLINGS = frozenset({"gw_work", "gw_orchestrate", "gw_wiki"})
 INTERFACES = frozenset({"gw_cli", "gw_serve", "gw_wire"})
 DISCOVERY = "gw_kernel.workspace.discovery"
 TRANSCRIPT = "gw_pipeline.transcript_capture"
-SUPPORT = ("gw_pipeline.testing", "gw_pipeline.test_support", "gw_kernel.testing")
+SUPPORT = ("gw_pipeline.testing", "gw_kernel.testing")
 
 
 def offenders(source: str, *, module: str, test: bool = False) -> list[str]:
     scan = scan_imports(source, module=module)
     found: list[str] = []
-    support = module == "gw_pipeline.testing" or module.startswith("gw_pipeline.test_support.")
+    support = module == "gw_pipeline.testing" or module.startswith("gw_pipeline.testing.")
     checked = [
         *scan.targets,
         *scan.projections,
@@ -45,6 +48,7 @@ def offenders(source: str, *, module: str, test: bool = False) -> list[str]:
             | LOWER
             | {"gw_kernel", "gw_pipeline"}
             | ({"pytest"} if test or support else set())
+            | (TEST_ONLY_LOWER if test else set())
         ):
             found.append(target)
         if not test and not support and any(under(target, name) for name in SUPPORT):
@@ -142,14 +146,21 @@ def test_scratch_fixture_authorship_and_injected_root_are_allowed():
     "source",
     [
         "from gw_pipeline.testing import forced_tier",
-        "from gw_pipeline import test_support",
-        "from gw_pipeline.test_support.finish_repos import workspace",
+        "from gw_pipeline import testing",
+        "from gw_pipeline.testing.finish_repos import workspace",
         "from gw_kernel.testing import workspace",
-        "from .test_support import finish_repos as support",
+        "from .testing import finish_repos as support",
     ],
 )
 def test_support_is_test_only(source):
     assert offenders(source, module="gw_pipeline.finish")
+    assert offenders(source, module="gw_pipeline.tests.example", test=True) == []
+
+
+def test_the_code_graph_is_a_test_only_edge():
+    source = "from code_graph_io import open_writer"
+    assert offenders(source, module="gw_pipeline.guidance.assembly")
+    assert offenders(source, module="gw_pipeline.testing")
     assert offenders(source, module="gw_pipeline.tests.example", test=True) == []
 
 
@@ -186,8 +197,8 @@ def test_pipeline_has_exact_runtime_dependencies_and_no_sibling_dev_edges():
     "source",
     [
         "import gw_pipeline as p\np.testing.forced_tier('linux')",
-        "import gw_pipeline\ngw_pipeline.test_support.finish_repos.workspace(tmp_path)",
-        "import gw_pipeline as pipeline\npipeline.test_support.finish_repos.workspace(tmp_path)",
+        "import gw_pipeline\ngw_pipeline.testing.finish_repos.workspace(tmp_path)",
+        "import gw_pipeline as pipeline\npipeline.testing.finish_repos.workspace(tmp_path)",
     ],
 )
 def test_ancestor_helper_access_is_test_only(source):
@@ -199,8 +210,8 @@ def test_ancestor_helper_access_is_test_only(source):
     "source",
     [
         "import gw_pipeline as p\np.testing.forced_tier('linux')",
-        "import gw_pipeline\ngw_pipeline.test_support.finish_repos.workspace(tmp_path)",
-        "import gw_pipeline as pipeline\npipeline.test_support.finish_repos.workspace(tmp_path)",
+        "import gw_pipeline\ngw_pipeline.testing.finish_repos.workspace(tmp_path)",
+        "import gw_pipeline as pipeline\npipeline.testing.finish_repos.workspace(tmp_path)",
     ],
 )
 def test_shared_import_scan_resolves_ancestor_helper_access(source):

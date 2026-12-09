@@ -49,7 +49,7 @@ The conftest explicitly re-exports shared fixtures from `gw_kernel.testing`.
 Transaction and seed-copy helpers live in `gw_kernel.testing.transactions`
 and `.seed_copy`; never import another package's test tree. Remaining bare
 helper imports are wiki-owned, including repository lint fixtures and query
-collection support. Cross-work lint tests use the `gw-work` dev dependency.
+collection support. Tests never import `gw_work`: the cross-work lint seams live in gw-work's `tests/wiki_seams/`, since gw-work sits above this slice.
 
 ## Candidate validation
 

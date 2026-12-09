@@ -22,10 +22,15 @@ requires-python = ">=3.12"
 dependencies = []
 
 [dependency-groups]
-dev = ["langchain-core>=1.4"]
+# `models-io` is test-only: one test passes its `cost_for_usage` as the price-lookup
+# seam's contract test. Never a runtime edge.
+dev = ["langchain-core>=1.4", "models-io>=0.2.0,<0.3"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/subagents_io"]
+
+[tool.uv.sources]
+models-io = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 dependencies = [
     # Tier 2 depends on the core, never the other way round (ADR 2026-08-02-workspace-layering).
     # Pre-1.0 policy is minor = breaking (ADR 2026-08-02-versioning-independent-static), so the ceiling is 0.3.
-    "okf-io>=0.2.6,<0.3",
+    "okf-io>=0.2.0,<0.3",
     # Read `tags.yaml`. Declared rather than inherited through okf-io: an
     # undeclared transitive import breaks the day the core swaps YAML libraries,
     # and reaching into `okf_io._yaml` would couple this package to a private
@@ -39,6 +39,8 @@ packages = ["src/okf_ext"]
 [project.optional-dependencies]
 # The `schemas` capability, and only it, needs a JSONSchema engine. `>=4.18` is
 # where `referencing` landed, which is what resolves `$ref` across files.
+# `referencing` is declared beside it rather than inherited: the loader imports
+# it directly, so it must not depend on jsonschema's choice of dependencies.
 # `okf_ext/schemas/__init__.py` raises an ImportError naming this extra when it
 # is missing, per the README's dependency policy.
-schemas = ["jsonschema>=4.18"]
+schemas = ["jsonschema>=4.18", "referencing>=0.28"]

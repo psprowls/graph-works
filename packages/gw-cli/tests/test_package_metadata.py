@@ -28,37 +28,32 @@ def _manifest_requirements(relative_manifest: str) -> dict[str, Requirement]:
         (
             "packages/code-wiki-okf/pyproject.toml",
             "code-graph-io",
-            frozenset({">=0.3.2", "<0.4"}),
+            frozenset({">=0.3.0", "<0.4"}),
         ),
         (
             "packages/gw-kernel/pyproject.toml",
             "code-graph-io",
-            frozenset({">=0.3.2", "<0.4"}),
+            frozenset({">=0.3.0", "<0.4"}),
         ),
         (
             "packages/gw-kernel/pyproject.toml",
             "code-wiki-okf",
-            frozenset({">=0.5.4", "<0.6"}),
+            frozenset({">=0.5.0", "<0.6"}),
         ),
         (
             "packages/gw-cli/pyproject.toml",
             "code-graph-io",
-            frozenset({">=0.3.2", "<0.4"}),
-        ),
-        (
-            "packages/gw-cli/pyproject.toml",
-            "code-wiki-okf",
-            frozenset({">=0.5.4", "<0.6"}),
+            frozenset({">=0.3.0", "<0.4"}),
         ),
         (
             "packages/gw-cli/pyproject.toml",
             "gw-wire",
-            frozenset({">=0.3", "<0.4"}),
+            frozenset({">=0.3.0", "<0.4"}),
         ),
         (
             "packages/gw-cli/pyproject.toml",
             "workflow-orca",
-            frozenset({">=0.3", "<0.4"}),
+            frozenset({">=0.3.0", "<0.4"}),
         ),
     ],
 )

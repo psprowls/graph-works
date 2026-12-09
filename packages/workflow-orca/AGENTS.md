@@ -35,7 +35,6 @@ uv run --package workflow-orca pytest packages/workflow-orca/tests \
 
 # subsets
 uv run --package workflow-orca pytest packages/workflow-orca/tests/test_nudge.py
-uv run --package workflow-orca pytest packages/workflow-orca/tests/test_conformance_orca.py
 uv run --package workflow-orca pytest -k "nudge or ack"
 ```
 
@@ -45,12 +44,7 @@ is package-specific. `uv run --package workflow-orca …` is required, not
 optional: a bare `uv run pytest` runs the *root* `testpaths` (okf-io/okf-ext),
 never this package's tests.
 
-`pyproject.toml` sets `pythonpath = ["tests", "../workflow-local/tests"]` —
-`test_conformance_orca.py` imports `workflow-local`'s `conformance.py` and
-`test_conformance.py` as plain sibling modules rather than copying them, so a
-scenario added to the sibling suite (e.g. a new resume case) runs here
-unedited. Don't duplicate a scenario that already lives in
-`workflow-local/tests/`; extend it there.
+The conformance suite for this backend, `tests/guards/workflow-orca/test_conformance_orca.py`, runs under `just test-guards`, not this package's suite: it imports `workflow-local`'s `conformance.py` and `test_conformance.py` rather than copying them, so a scenario added to the sibling suite (e.g. a new resume case) runs there unedited, and only the `guards` gate unit hashes both trees. It still uses this package's `tests/fake_orca_cli.py`. Don't duplicate a scenario that already lives in `workflow-local/tests/`; extend it there.
 
 ## Architecture
 

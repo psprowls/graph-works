@@ -1,8 +1,8 @@
 """The sibling's conformance scenarios, third implementation.
 
 Imported, never copied. `workflow-local/tests/conformance.py` and
-`test_conformance.py` are plain sibling modules on this package's `pythonpath`
-(see `pyproject.toml`), and every scenario body below (`test_launch_enumerate_
+`test_conformance.py` are plain modules of another package's test tree, put on
+`sys.path` below, and every scenario body below (`test_launch_enumerate_
 wait_done`, `test_question_reply_done`, `test_stop_settles_a_running_worker`,
 the resume pair, ...) comes in through the wildcard import further down —
 nothing here re-implements one. A scenario added to the sibling runs here with
@@ -18,13 +18,25 @@ the same kind of backend-specific plumbing `conformance._local` /
 deliberately unparametrized (a single fixed `ORCA_CASE`): this suite exists to
 answer whether `OrcaBackend` passes, not to re-run `fake`/`local`, which the
 sibling's own suite already does.
+
+It lives under `tests/guards/` because it imports `workflow-local`'s test tree
+and `workflow-orca`'s `fake_orca_cli`: the `workflow-orca` gate unit hashes
+neither of `workflow-local`'s files, so a scenario changed there would reuse a
+stale unit pass. The `guards` unit hashes both.
 """
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
+from guard_paths import PACKAGES
+
+for _tests in (PACKAGES / "workflow-local" / "tests", PACKAGES / "workflow-orca" / "tests"):
+    if str(_tests) not in sys.path:
+        sys.path.insert(0, str(_tests))
+
 from conformance import BackendCase  # the sibling's harness, not copied
 from fake_orca_cli import FakeOrcaCLI
 from subagents_io.backend import DispatchBackend

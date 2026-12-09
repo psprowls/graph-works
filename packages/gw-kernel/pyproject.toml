@@ -16,18 +16,26 @@ requires-python = ">=3.12"
 # `markdown-it-py` supplies commonmark parsing in workspace.citations.
 # `ruamel.yaml` supplies authored manifest edits and declaration parsing.
 dependencies = [
-  "okf-io>=0.2.6,<0.3",
-  "okf-ext[schemas]>=0.5.5,<0.6",
-  "code-wiki-okf>=0.5.4,<0.6",
-  "doc-wiki-okf>=0.3.2,<0.4",
-  "repositories-okf>=0.1.3,<0.2",
-  "code-graph-io>=0.3.2,<0.4",
+  "okf-io>=0.2.0,<0.3",
+  "okf-ext[schemas]>=0.5.0,<0.6",
+  "code-wiki-okf>=0.5.0,<0.6",
+  "doc-wiki-okf>=0.3.0,<0.4",
+  "repositories-okf>=0.1.0,<0.2",
+  "code-graph-io>=0.3.0,<0.4",
   "work-tracker-okf>=0.7.0,<0.8",
-  "config-io>=0.2,<0.3",
-  "subagents-io>=0.3,<0.4",
+  "config-io>=0.2.0,<0.3",
+  "subagents-io>=0.3.0,<0.4",
+  "tokens-io>=0.1.0,<0.2",
   "ruamel.yaml>=0.18",
   "markdown-it-py>=3.0",
 ]
+
+[project.optional-dependencies]
+# Test helpers in gw_kernel.testing import pytest; ordinary kernel imports never do.
+testing = ["pytest>=8.0"]
+
+[dependency-groups]
+dev = ["gw-kernel[testing]>=0.7.0,<0.8", "pyyaml>=6.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gw_kernel"]
@@ -48,6 +56,7 @@ code-graph-io = { workspace = true }
 work-tracker-okf = { workspace = true }
 config-io = { workspace = true }
 subagents-io = { workspace = true }
+tokens-io = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

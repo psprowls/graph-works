@@ -128,7 +128,7 @@ def test_finish_inspection_tracks_incomplete_accepted_and_unexpected_receipts(tm
 
 
 def test_resolve_finish_targets_checkouts_keyword_gates_only_the_checkout_blockers(tmp_path):
-    from gw_pipeline.test_support.finish_repos import OWNER, code_repo, git, placed, workspace
+    from gw_pipeline.testing.finish_repos import OWNER, code_repo, git, placed, workspace
 
     repo, source = code_repo(tmp_path)
     layout = workspace(tmp_path, repo, source)

@@ -1696,16 +1696,6 @@ def test_explicit_repo_override_projects_dispatch_metadata(tmp_path: Path, tagge
     assert result.placements[dispatch.key].parent_branch == "main"
 
 
-def test_explicit_repo_override_serializes_its_dispatch_repository(tmp_path: Path) -> None:
-    from gw_wire.work import orchestrate_payload
-
-    layout = _workspace(tmp_path / "workspace")
-    repo = _git_repo(tmp_path / "code")
-    _write(layout, "work/feature-explicit", phase="design")
-    payload = orchestrate_payload(orchestrate.run_orchestrate(layout, "work/feature-explicit", repo=repo))
-    assert payload["dispatches"][0]["repo"] == {"name": None, "path": str(repo), "source": "flag"}
-
-
 def test_run_orchestrate_routes_a_landed_sibling_under_the_reconcile_key(tmp_path: Path) -> None:
     code = _git_repo(tmp_path / "code")
     baseline = _git(code, "rev-parse", "HEAD").strip()

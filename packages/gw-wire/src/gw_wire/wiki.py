@@ -37,7 +37,7 @@ from okf_ext.proposals import ApplyResult as ProposalApplyResult
 from okf_ext.proposals import Proposal, Refusal, Write
 from okf_ext.tags import TagInventory
 
-from gw_wire._jsonable import commit_payload, jsonable
+from gw_wire.jsonable import commit_payload, jsonable
 from gw_wire.outcome import Outcome, classify
 
 

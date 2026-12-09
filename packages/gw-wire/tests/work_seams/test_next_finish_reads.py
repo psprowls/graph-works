@@ -1,8 +1,12 @@
+"""`gw work next` finish targets survive projection to the wire payload."""
+
 from gw_kernel.workspace.layout import layout_for
 from gw_pipeline import finish as finish_module
 from gw_pipeline.finish import resolve_finish_targets
 from gw_pipeline.placement import branch_name
 from gw_pipeline.repo_context import RepositoryContext
+from gw_wire.work import next_payload
+from gw_work.commands import run_next
 from okf_io import load_bundle
 from work_tracker_okf.items import load_items
 
@@ -68,9 +72,6 @@ def setup(tmp_path, monkeypatch, *, nested=False, base_checkout=False):
 
 
 def test_next_projects_shared_targets_and_nonfinish_is_empty(tmp_path, monkeypatch):
-    from gw_wire.work import next_payload
-    from gw_work.commands import run_next
-
     layout, items, path = setup(tmp_path, monkeypatch, base_checkout=True)
     expected = resolve_finish_targets(layout, items, path).targets
     result = run_next(layout, path)
@@ -83,9 +84,6 @@ def test_next_projects_shared_targets_and_nonfinish_is_empty(tmp_path, monkeypat
 
 
 def test_next_blocks_finish_when_the_declared_checkout_does_not_hold_the_target(tmp_path, monkeypatch):
-    from gw_wire.work import next_payload
-    from gw_work.commands import run_next
-
     layout, _items, path = setup(tmp_path, monkeypatch, base_checkout=False)
     result = run_next(layout, path)
     payload = next_payload(result, bundle_root=layout.bundle_dir)

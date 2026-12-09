@@ -68,6 +68,7 @@ UNITS: tuple[Unit, ...] = (
     _pkg("plugin-fork-io"),
     _pkg("models-io", extras=("bedrock", "vercel")),
     _pkg("subagents-io"),
+    _pkg("tokens-io"),
     _pkg("doc-wiki-okf"),
     _pkg("repositories-okf"),
     _pkg("gw-kernel"),

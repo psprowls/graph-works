@@ -7,8 +7,8 @@ The package root exports no APIs; import the defining modules.
 Version 0.1.0, Python >=3.12. Kernel owns discovery, manifest/layout, bundle locks,
 pending commits, anchors and commits. Only `transcript_capture` may delegate to
 kernel discovery; all other pipeline services receive resolved paths. Source and
-tests never import sibling slices or interfaces. Installed `testing` and
-`test_support` modules are test-only; see [AGENTS.md](AGENTS.md) for the ownership
+tests never import sibling slices or interfaces. Installed `testing`
+modules are test-only; see [AGENTS.md](AGENTS.md) for the ownership
 map and transaction-global C3 monkeypatch seam.
 
 ```bash

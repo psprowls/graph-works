@@ -9,15 +9,25 @@ description = "Work tracking and archival over resolved Graph Works workspaces."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-  "gw-pipeline>=0.2,<0.3",
-  "gw-kernel>=0.7,<0.8",
+  "gw-pipeline>=0.2.0,<0.3",
+  "gw-kernel>=0.7.0,<0.8",
   "work-tracker-okf>=0.7.0,<0.8",
-  "okf-io>=0.2.6,<0.3",
-  "okf-ext[schemas]>=0.5.5,<0.6",
-  "doc-wiki-okf>=0.3.2,<0.4",
-  "code-wiki-okf>=0.5.4,<0.6",
-  "code-graph-io>=0.3.2,<0.4",
-  "repositories-okf>=0.1.3,<0.2",
+  "okf-io>=0.2.0,<0.3",
+  "okf-ext[schemas]>=0.5.0,<0.6",
+  "doc-wiki-okf>=0.3.0,<0.4",
+  "code-wiki-okf>=0.5.0,<0.6",
+  "repositories-okf>=0.1.0,<0.2",
+  "tokens-io>=0.1.0,<0.2",
+]
+
+[dependency-groups]
+# `gw-wiki` is test-only: the wiki seams in tests/wiki_seams drive work commands
+# beside wiki lint and repository operations (D-007). Never a runtime edge.
+dev = [
+  "gw-kernel[testing]>=0.7.0,<0.8",
+  "gw-pipeline[testing]>=0.2.0,<0.3",
+  "gw-wiki>=0.1.0,<0.2",
+  "ruamel.yaml>=0.18",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -31,8 +41,9 @@ okf-io = { workspace = true }
 okf-ext = { workspace = true }
 doc-wiki-okf = { workspace = true }
 code-wiki-okf = { workspace = true }
-code-graph-io = { workspace = true }
 repositories-okf = { workspace = true }
+gw-wiki = { workspace = true }
+tokens-io = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

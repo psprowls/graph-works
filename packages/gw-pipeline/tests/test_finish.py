@@ -15,7 +15,7 @@ from gw_pipeline.finish import (
     resolve_finish_targets,
 )
 from gw_pipeline.placement import placement_chain
-from gw_pipeline.test_support.finish_repos import git as run_git
+from gw_pipeline.testing.finish_repos import git as run_git
 from okf_io import load_bundle, parse
 from work_tracker_okf.items import load_items
 from work_tracker_okf.paths import MANAGED_ARTIFACTS, artifact_ref

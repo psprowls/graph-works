@@ -14,17 +14,18 @@ from collections.abc import Callable
 from types import ModuleType
 
 import pytest
-from gw_wire import agent_config, code, config, events, repo, util, wiki, work
+from gw_wire import agent_config, code, config, events, identity, repo, util, wiki, work
 from samples_agent_config import AGENT_CONFIG
 from samples_code import CODE
 from samples_config import CONFIG
 from samples_events import EVENTS
+from samples_identity import IDENTITY
 from samples_repo import REPO
 from samples_util import UTIL
 from samples_wiki import WIKI
 from samples_work import WORK
 
-MODULES: tuple[ModuleType, ...] = (work, wiki, config, util, agent_config, events, code, repo)
+MODULES: tuple[ModuleType, ...] = (work, wiki, config, util, agent_config, events, code, repo, identity)
 
 EXPECTED: set[str] = {
     "repo.repo_adopt_payload",
@@ -33,6 +34,7 @@ EXPECTED: set[str] = {
     "repo.repo_advance_payload",
     "events.change_event_payload",
     "events.changes_payload",
+    "identity.version_payload",
     "agent_config.agent_config_payload",
     "code.excerpt_payload",
     "code.code_graph_tree_payload",
@@ -131,6 +133,7 @@ SAMPLES: dict[str, tuple[Callable[[], object], ...]] = {
     **EVENTS,
     **CODE,
     **REPO,
+    **IDENTITY,
 }
 
 

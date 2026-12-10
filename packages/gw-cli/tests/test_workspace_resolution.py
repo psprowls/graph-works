@@ -65,3 +65,27 @@ def test_workspace_not_found_exits_not_initialized(fake_resolve, capsys) -> None
 
     assert exc_info.value.exit_code == exit_codes.NOT_INITIALIZED
     assert "no workspace.yaml here" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("command", "literal_command"),
+    ((("work", "status"), "work status"), (("wiki", "lint"), "wiki lint")),
+)
+def test_missing_workspace_json_envelope(tmp_path: Path, command: tuple[str, ...], literal_command: str) -> None:
+    import json
+
+    from gw_cli import exit_codes
+    from gw_cli.cli import app
+    from typer.testing import CliRunner
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    result = CliRunner().invoke(app, [*command, "--json", "--workspace", str(empty)])
+
+    assert result.exit_code == exit_codes.NOT_INITIALIZED
+    assert result.stderr == ""
+    error = json.loads(result.stdout)["error"]
+    assert error["command"] == literal_command
+    assert error["reason"] == "workspace"
+    assert error["exit_code"] == exit_codes.NOT_INITIALIZED
+    assert error["payload"] is None

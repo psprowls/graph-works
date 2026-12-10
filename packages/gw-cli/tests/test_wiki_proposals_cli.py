@@ -86,7 +86,27 @@ def _file_args(workspace: Path) -> list[str]:
 def test_proposals_lists_only_open_proposals_as_the_frozen_json_shape(initialized_workspace: Path) -> None:
     result = runner.invoke(app, ["wiki", "proposals", "--json", "--workspace", str(initialized_workspace)])
     assert result.exit_code == 0
-    assert json.loads(result.stdout) == []
+    assert json.loads(result.stdout) == {"items": [], "warnings": []}
+
+
+def test_wiki_proposals_json_is_items_and_warnings(
+    monkeypatch: pytest.MonkeyPatch, initialized_workspace: Path
+) -> None:
+    """The `--json` document is `{items, warnings}`: the listing array first, then an always-present `warnings`."""
+    proposal = Proposal("proposals/a.md", "proposals/a", "concepts/a.md", "A", "", "proposed", "proposed", (), (), None)
+    monkeypatch.setattr(
+        proposals_commands, "load_workspace_bundle", lambda _root: SimpleNamespace(has_member=lambda _member: False)
+    )
+    monkeypatch.setattr(proposals_commands, "list_proposals", lambda _bundle, *, page_status=None: (proposal,))
+
+    result = runner.invoke(app, ["wiki", "proposals", "--json", "--workspace", str(initialized_workspace)])
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert list(payload) == ["items", "warnings"]
+    assert payload["warnings"] == []
+    assert [item["target"] for item in payload["items"]] == ["concepts/a.md"]
+    assert result.stderr == ""
 
 
 def test_proposals_uses_the_open_filter_and_renders_target_status_and_malformed_state(
@@ -107,8 +127,8 @@ def test_proposals_uses_the_open_filter_and_renders_target_status_and_malformed_
     json_result = runner.invoke(app, ["wiki", "proposals", "--json", "--workspace", str(initialized_workspace)])
     human_result = runner.invoke(app, ["wiki", "proposals", "--workspace", str(initialized_workspace)])
     assert json_result.exit_code == human_result.exit_code == 0
-    assert json.loads(json_result.stdout)[0]["malformed"] == "missing metadata"
-    assert json.loads(json_result.stdout)[0]["mode"] == "create"
+    assert json.loads(json_result.stdout)["items"][0]["malformed"] == "missing metadata"
+    assert json.loads(json_result.stdout)["items"][0]["mode"] == "create"
     assert human_result.stdout == "concepts/a.md: proposed (malformed: missing metadata)\n"
     assert [entry[1] for entry in called] == ["proposed", "proposed"]
 

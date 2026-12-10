@@ -49,7 +49,8 @@ def test_log_filters_and_defaults(client: TestClient, workspace: WorkspaceLayout
 
 def test_config_list_and_key_are_cli_twins(client: TestClient, workspace: WorkspaceLayout) -> None:
     """Config list and key reads must use the same wire projection as the CLI."""
-    assert client.get("/v1/config").json() == cli_json(workspace, "config", "list")
+    # The CLI wraps the array as `{items, warnings}` (D-003); the route keeps the bare array.
+    assert cli_json(workspace, "config", "list") == {"items": client.get("/v1/config").json(), "warnings": []}
     listed = client.get("/v1/config").json()
     key = listed[0]["key"]
 

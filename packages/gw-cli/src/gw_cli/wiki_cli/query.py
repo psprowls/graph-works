@@ -18,7 +18,7 @@ from gw_wiki.query.commands import (
 from gw_wire.wiki import query_brief_payload, query_payload
 from models_io import ModelsIoError
 
-from gw_cli.json_output import encode
+from gw_cli.json_output import diagnostic, emit, json_option
 from gw_cli.wiki_cli.errors import exit_error
 from gw_cli.workspace_resolution import resolve_workspace
 
@@ -28,7 +28,7 @@ def query(
     limit: int = typer.Option(5, "--limit", min=MIN_TOP_K, max=MAX_TOP_K),
     backend: str = typer.Option(None, "--backend"),
     page: str = typer.Option("", "--page", help="Pin this page first, then its matching links (brief backend only)."),
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Answer one text query against the initialized workspace."""
@@ -45,10 +45,12 @@ def query(
             exit_error(str(exc), cause=exc)
         if brief.refusal is not None:
             exit_error(f"unknown page {page!r}")
-        for warning in brief.warnings:
-            typer.echo(f"Warning: {warning}", err=True)
+        if not json_output:
+            # Under --json they ride in the payload's `warnings`.
+            for warning in brief.warnings:
+                diagnostic(f"Warning: {warning}")
         if json_output:
-            typer.echo(encode(query_brief_payload(brief)))
+            emit(query_brief_payload(brief))
         else:
             typer.echo(f"Query: {brief.query}")
             for hit in brief.top_pages:
@@ -68,12 +70,13 @@ def query(
         exit_error(str(exc), cause=exc)
 
     if json_output:
-        typer.echo(encode(query_payload(result)))
+        emit(query_payload(result))
     else:
         typer.echo(result.answer)
         typer.echo()
         typer.echo("Citations:")
         for citation in result.citations:
             typer.echo(f"- {citation}")
-    if result.fallback_error:
-        typer.echo(f"Warning: query fallback: {result.fallback_error}", err=True)
+    if result.fallback_error and not json_output:
+        # Under --json it rides in the payload's `fallback_error`.
+        diagnostic(f"Warning: query fallback: {result.fallback_error}")

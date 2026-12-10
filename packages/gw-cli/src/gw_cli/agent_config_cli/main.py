@@ -19,8 +19,9 @@ from gw_wiki.agent_config import show as show_agent_config
 from gw_wiki.agent_config.records import AgentName
 
 from gw_cli import exit_codes
-from gw_cli.agent_config_cli.rendering import render
+from gw_cli.agent_config_cli.rendering import show_report
 from gw_cli.errors import exit_error
+from gw_cli.json_output import json_option
 from gw_cli.workspace_resolution import resolve_workspace
 
 agent_config_app = typer.Typer(
@@ -43,7 +44,7 @@ _WORKSPACE_OPTION = typer.Option(
 )
 _PROJECT_OPTION = typer.Option("", "--project", help="Report this one directory; no workspace needed.")
 _AGENT_OPTION = typer.Option(None, "--agent", help="Limit to an agent (repeatable).")
-_JSON_OPTION = typer.Option(False, "--json", help="Emit machine-readable JSON.")
+_JSON_OPTION = json_option("Emit machine-readable JSON.")
 
 
 @agent_config_app.command()
@@ -82,4 +83,4 @@ def show(
             )
     except WorkspaceError as exc:
         exit_error(str(exc), code=exit_codes.SCHEMA_MISMATCH, cause=exc)
-    typer.echo(render(report, json_output=json_output))
+    show_report(report, json_output=json_output)

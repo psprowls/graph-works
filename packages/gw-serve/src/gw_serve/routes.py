@@ -637,7 +637,7 @@ ROUTES: tuple[RouteSpec, ...] = (
     RouteSpec(
         "GET",
         "/v1/wiki/proposals",
-        "Proposals by page_status (the gw wiki proposals --json array when proposed).",
+        "Proposals by page_status (the gw wiki proposals --json items when proposed).",
         (Param("page_status", "str", summary="proposed (default)|approved|rejected|superseded|created."),),
         _proposals,
     ),

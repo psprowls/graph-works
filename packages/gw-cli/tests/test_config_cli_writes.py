@@ -379,7 +379,7 @@ def test_reference_write_validates_new_local_sibling_and_projects_provenance(tmp
             [verb, *(["workflow_config"] if verb == "get" else []), "--workspace", str(root), "--json"],
         )
         value = json.loads(result.stdout)
-        row = value if verb == "get" else next(row for row in value if row["key"] == "workflow_config")
+        row = value if verb == "get" else next(row for row in value["items"] if row["key"] == "workflow_config")
         assert (row["origin"], row["value"], row["shadowed"]) == ("local", "other.yml", "dispatch.yaml")
     payload = json.loads((root / ".gw/cache/config.json").read_bytes())
     assert payload["dispatch"]["shared_path"] == str(shared)

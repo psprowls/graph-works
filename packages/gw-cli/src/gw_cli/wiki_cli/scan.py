@@ -37,7 +37,7 @@ from gw_wire.work import regen_index_payload
 from gw_work import run_regen_indexes
 
 from gw_cli import exit_codes
-from gw_cli.json_output import encode
+from gw_cli.json_output import diagnostic, emit, json_option
 from gw_cli.wiki_cli.errors import exit_error
 from gw_cli.workspace_resolution import resolve_workspace
 
@@ -56,7 +56,7 @@ def _reset_results_dir(path: Path) -> None:
 
 def _emit_json(payload: dict[str, object]) -> None:
     """Write a process-boundary payload with no incidental stdout."""
-    typer.echo(encode(payload))
+    emit(payload)
 
 
 def _reconcile_work_indexes(layout: WorkspaceLayout) -> dict[str, Any]:
@@ -70,9 +70,10 @@ def _reconcile_work_indexes(layout: WorkspaceLayout) -> dict[str, Any]:
 
 def _report_work_indexes(work_indexes: dict[str, Any], *, json_output: bool) -> None:
     """Print the reconciliation for text mode, then fail on a refusal or incomplete apply."""
-    for warning in work_indexes["warnings"]:
-        typer.echo(f"Warning: {warning}", err=True)
     if not json_output:
+        # Under --json they ride in the payload's `work_indexes.warnings`.
+        for warning in work_indexes["warnings"]:
+            diagnostic(f"Warning: {warning}")
         for index in work_indexes["indexes"]:
             typer.echo(f"reconciled {index}")
     verdict = classify(work_indexes).verdict
@@ -88,7 +89,7 @@ def scan(
     apply: bool = typer.Option(False, "--apply"),
     results_dir: str = typer.Option("", "--results-dir"),
     short_head: str = typer.Option("", "--short-head"),
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
     repo: str = typer.Option(
         "", "--repo", help="Structurally scan only this declared repository (needs --no-narrate)."
@@ -165,7 +166,7 @@ def scan(
             _emit_json(payload)
         else:
             for warning in run.structural.warnings:
-                typer.echo(f"Warning: {warning}", err=True)
+                diagnostic(f"Warning: {warning}")
         # `exit_error`, not `fail_on`: under --json the payload above is the only document.
         verdict = repo_scan_outcome(payload).verdict
         if verdict == "refused":
@@ -212,7 +213,7 @@ def scan(
         _emit_json(scan_normal_payload(result, work_indexes=work_indexes))
     else:
         for warning in result.structural.warnings:
-            typer.echo(f"Warning: {warning}", err=True)
+            diagnostic(f"Warning: {warning}")
     if not result.ok:
         exit_error("scan completed with entity errors")
     if work_indexes is not None:

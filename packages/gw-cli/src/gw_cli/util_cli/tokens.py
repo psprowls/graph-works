@@ -14,7 +14,7 @@ from gw_wiki.util.commands import run_tokens_update
 from gw_wire.util import tokens_payload
 
 from gw_cli.errors import exit_error
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.workspace_resolution import resolve_workspace
 
 HUMAN_BUCKET_CAP = 20
@@ -32,7 +32,7 @@ def _render_bucket(label: str, members: list[str]) -> list[str]:
 def tokens(
     dry_run: bool = typer.Option(False, "--dry-run", help="Count and report, but stamp nothing."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root; defaults to discovery."),
-    json_output: bool = typer.Option(False, "--json", help="Emit every bucket in full as JSON."),
+    json_output: bool = json_option("Emit every bucket in full as JSON."),
 ) -> None:
     """Stamp each page's token count into its frontmatter."""
     layout = resolve_workspace(workspace)
@@ -42,7 +42,7 @@ def tokens(
         exit_error(str(exc), cause=exc)
 
     if json_output:
-        typer.echo(encode(tokens_payload(update)))
+        emit(tokens_payload(update))
         return
 
     lines: list[str] = []

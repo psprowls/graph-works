@@ -13,7 +13,7 @@ from gw_work.archive.commands import run_archive, stranded_warnings
 from okf_io import update_index
 
 from gw_cli.errors import fail
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.wiki_cli.errors import exit_error
 from gw_cli.work_cli import rendering
 from gw_cli.workspace_resolution import resolve_workspace
@@ -40,7 +40,7 @@ def _render_stats(stats: dict[str, object]) -> str:
 
 def stats(
     top: int = typer.Option(10, "--top", min=1),
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Compute deterministic wiki link-graph statistics."""
@@ -52,7 +52,7 @@ def stats(
 
     payload = stats_payload(result)
     if json_output:
-        typer.echo(encode(payload))
+        emit(payload)
     else:
         typer.echo(_render_stats(payload))
 
@@ -76,12 +76,12 @@ def index(workspace: str = typer.Option("", "--workspace")) -> None:
 def archive(
     target: str | None = typer.Argument(None),
     dry_run: bool = typer.Option(False, "--dry-run"),
-    json_output: bool = typer.Option(False, "--json", help="Print the archive projection instead of text."),
+    json_output: bool = json_option("Print the archive projection instead of text."),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Archive one curated page, or sweep eligible proposals and drained Sources."""
     command = "wiki archive"
-    layout = resolve_workspace(workspace, json_mode=json_output, command=command)
+    layout = resolve_workspace(workspace)
     try:
         run = run_archive(
             layout, (), [target] if target is not None else None, today=datetime.now(UTC).date(), dry_run=dry_run
@@ -108,7 +108,7 @@ def archive(
             payload=payload,
         )
     if json_output:
-        typer.echo(encode(payload))
+        emit(payload)
         return
     if dry_run:
         return

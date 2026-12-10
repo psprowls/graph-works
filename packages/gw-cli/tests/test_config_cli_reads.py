@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from pathlib import Path
 
+import helpers
 import pytest
 from config_io import ConfigEntry, RegistryError, Resolved
 from gw_cli import exit_codes
@@ -65,11 +68,68 @@ def test_list_includes_concrete_wildcard_expansions(tmp_path: Path, monkeypatch)
     result = runner.invoke(config_app, ["list", "--workspace", str(root), "--json"])
 
     assert result.exit_code == 0
-    rows = {row["key"]: row for row in json.loads(result.stdout)}
+    rows = {row["key"]: row for row in json.loads(result.stdout)["items"]}
     assert rows["topic"]["value"] == "Demo"
     assert rows["roles.librarian.model_id"]["value"] == "anthropic.claude-test"
     assert rows["roles.librarian.model_id"]["origin"] == "manifest"
     assert "roles.*.model_id" not in rows
+
+
+def test_config_list_json_is_items_and_warnings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The `--json` document is `{items, warnings}`: the catalog rows first, then an always-present `warnings`."""
+    root = _workspace(tmp_path)
+    monkeypatch.delenv("GRAPH_WORKS_DIR", raising=False)
+
+    result = runner.invoke(config_app, ["list", "--workspace", str(root), "--json"])
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert list(payload) == ["items", "warnings"]
+    assert payload["warnings"] == []
+    assert isinstance(payload["items"], list)
+    assert {row["key"] for row in payload["items"]} >= {"topic", "roles.librarian.model_id"}
+    assert result.stderr == ""
+
+
+def test_config_list_json_carries_a_yaml_load_warning_in_the_payload(tmp_path: Path) -> None:
+    """A ruamel `ReusedAnchorWarning` raised loading `workspace.yaml` lands in `warnings`, not on stderr.
+
+    A subprocess, so the warning reaches the real interpreter's warning
+    machinery rather than pytest's recorder.
+    """
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "workspace.yaml").write_text(
+        """version: 1
+topic: Demo
+workflow_config: dispatch.yaml
+roles:
+  librarian: &dup
+    model_id: anthropic.claude-test
+  reviewer: &dup
+    model_id: anthropic.claude-review
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (root / "dispatch.yaml").write_text("pipeline: {rules: []}\n", encoding="utf-8", newline="\n")
+    env = {key: value for key, value in os.environ.items() if key not in {"GRAPH_WORKS_DIR", "PYTHONWARNINGS"}}
+
+    completed = subprocess.run(
+        [str(helpers.console_script("gw")), "config", "list", "--workspace", str(root), "--json"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stderr == ""
+    payload = json.loads(completed.stdout)
+    assert list(payload) == ["items", "warnings"]
+    assert "ReusedAnchorWarning" in "\n".join(payload["warnings"])
+    assert "found duplicate anchor 'dup'" in "\n".join(payload["warnings"])
 
 
 def test_list_plain_output_documents_default_and_description(tmp_path: Path) -> None:
@@ -97,7 +157,7 @@ def test_plain_render_notes_an_environment_shadow() -> None:
         shadowed="manifest",
     )
 
-    assert render_resolved(result, json_output=False) == (
+    assert render_resolved(result) == (
         "example = 'environment'  (origin: env)\n  note: manifest value 'manifest' is shadowed by $EXAMPLE_VALUE"
     )
 
@@ -229,5 +289,5 @@ def test_the_marker_table_covers_every_origin_a_resolved_can_carry() -> None:
     # missing glyph — so the table and the vocabulary move together.
     entry = ConfigEntry(key="topic", type="str", default=None, description="Display name.")
     for origin in ("env", "local", "workflow-local", "manifest", "workflow", "default"):
-        rendered = render_resolved_list([Resolved("topic", "x", origin, entry)], json_output=False)
+        rendered = render_resolved_list([Resolved("topic", "x", origin, entry)])
         assert "topic = 'x'" in rendered

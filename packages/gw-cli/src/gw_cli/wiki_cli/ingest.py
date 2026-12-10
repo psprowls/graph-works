@@ -17,7 +17,7 @@ from gw_wire.wiki import ingest_brief_payload, ingest_payload
 from models_io import ModelsIoError
 
 from gw_cli import exit_codes
-from gw_cli.json_output import encode
+from gw_cli.json_output import diagnostic, emit, json_option
 from gw_cli.wiki_cli.errors import exit_error
 from gw_cli.workspace_resolution import resolve_workspace
 
@@ -40,12 +40,12 @@ def _emit_brief_human(payload: dict[str, object]) -> None:
 def _emit_warnings(payload: dict[str, object]) -> None:
     """Keep renderer-derived degradation details off stdout."""
     for warning in cast(list[str], payload["warnings"]):
-        typer.echo(f"Warning: {warning}", err=True)
+        diagnostic(f"Warning: {warning}")
 
 
 def ingest(
     source: Path = typer.Option(..., "--source"),  # noqa: B008 -- Typer declares CLI options in defaults
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
     backend: str = typer.Option("", "--backend"),
 ) -> None:
@@ -77,7 +77,7 @@ def ingest(
             exit_error(str(exc), cause=exc)
         payload = ingest_brief_payload(brief)
         if json_output:
-            typer.echo(encode(payload))
+            emit(payload)
         else:
             _emit_brief_human(payload)
         return
@@ -101,9 +101,10 @@ def ingest(
 
     payload = ingest_payload(result)
     if json_output:
-        typer.echo(encode(payload))
+        # The payload's own `warnings` carry them; nothing to restate.
+        emit(payload)
     else:
         _emit_human(payload)
-    _emit_warnings(payload)
+        _emit_warnings(payload)
     if not result.ok:
         exit_error("ingest was refused")

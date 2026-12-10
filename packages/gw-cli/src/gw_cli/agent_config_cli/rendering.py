@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import typer
 from gw_wiki.agent_config import AgentConfigReport
 from gw_wire.agent_config import agent_config_payload
 
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit
 
 
-def render(report: AgentConfigReport, *, json_output: bool) -> str:
-    """Render the wire payload as JSON or a compact, human-readable report."""
+def show_report(report: AgentConfigReport, *, json_output: bool) -> None:
+    """Write the wire payload as JSON, or the compact, human-readable report."""
     if json_output:
-        return encode(agent_config_payload(report))
+        emit(agent_config_payload(report))
+    else:
+        typer.echo(render(report))
 
+
+def render(report: AgentConfigReport) -> str:
+    """Render a compact, human-readable report."""
     lines: list[str] = []
     for project in report.projects:
         lines.append(f"{project.path}" + ("" if project.exists else "  (missing)"))

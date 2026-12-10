@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 import typer
-from gw_cli import exit_codes
+from gw_cli import exit_codes, json_output
 from gw_cli.work_cli import rendering
 from gw_wire import work as wire_work
 from gw_wire.outcome import Outcome, Verdict
@@ -20,11 +20,11 @@ def _json_mode_default() -> object:
     a default the way a non-`--json` invocation would, and reset both after
     so a test run alongside CLI-level tests (which do set `_COMMAND_NAME`
     through a real invocation) cannot leak into this file's assertions."""
-    mode_token = rendering._JSON_MODE.set(False)
-    name_token = rendering._COMMAND_NAME.set("")
+    mode_token = json_output._JSON_MODE.set(False)
+    name_token = json_output._COMMAND_NAME.set("")
     yield
-    rendering._JSON_MODE.reset(mode_token)
-    rendering._COMMAND_NAME.reset(name_token)
+    json_output._JSON_MODE.reset(mode_token)
+    json_output._COMMAND_NAME.reset(name_token)
 
 
 def test_split_csv_trims_and_drops_empty_fragments() -> None:
@@ -40,7 +40,7 @@ def test_fail_writes_only_to_stderr_and_carries_the_code(capsys: pytest.CaptureF
 
 
 def test_fail_emits_the_envelope_on_stdout_in_json_mode(capsys: pytest.CaptureFixture[str]) -> None:
-    rendering._JSON_MODE.set(True)
+    json_output._JSON_MODE.set(True)
     with pytest.raises(typer.Exit) as caught:
         rendering.fail("nope", reason="unresolved", code=exit_codes.AMBIGUOUS, payload={"a": 1})
     captured = capsys.readouterr()
@@ -54,17 +54,17 @@ def test_fail_emits_the_envelope_on_stdout_in_json_mode(capsys: pytest.CaptureFi
         "payload": {"a": 1},
     }
     assert caught.value.exit_code == exit_codes.AMBIGUOUS
-    assert "nope" in captured.err
+    assert captured.err == ""
 
 
 def test_fail_rejects_a_reason_outside_the_closed_vocabulary() -> None:
-    rendering._JSON_MODE.set(True)
+    json_output._JSON_MODE.set(True)
     with pytest.raises(AssertionError):
         rendering.fail("nope", reason="not-a-real-reason")  # type: ignore[arg-type]
 
 
 def test_fail_asserts_when_json_mode_was_never_declared() -> None:
-    rendering._JSON_MODE.set(None)
+    json_output._JSON_MODE.set(None)
     with pytest.raises(AssertionError, match="json_option"):
         rendering.fail("nope", reason="usage")
 
@@ -580,7 +580,7 @@ def test_check_warn_failures_false_prints_only_the_message(capsys: pytest.Captur
 
 @pytest.mark.parametrize("verdict", ["conflict", "refused", "incomplete-apply", "incomplete"])
 def test_check_envelope_reason_is_the_verdict(verdict: Verdict, capsys: pytest.CaptureFixture[str]) -> None:
-    rendering._JSON_MODE.set(True)
+    json_output._JSON_MODE.set(True)
     with pytest.raises(typer.Exit):
         rendering.check(
             Outcome(verdict, ()),

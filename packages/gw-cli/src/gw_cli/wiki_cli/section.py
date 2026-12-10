@@ -13,7 +13,7 @@ from gw_wire.outcome import classify
 from gw_wire.wiki import section_write_payload, section_write_refused_reason
 
 from gw_cli.errors import fail, fail_on
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.workspace_resolution import resolve_workspace
 
 section_app = typer.Typer(name="section", help="Write one prose section of a wiki page.", no_args_is_help=True)
@@ -25,12 +25,12 @@ def write(
     heading: str = typer.Option(..., "--heading", help="The `##` heading text, without the hashes."),
     body_file: str = typer.Option("", "--body-file", help="Read the section body from this file; default stdin."),
     apply: bool = typer.Option(False, "--apply", help="Write the section; without it, only plan."),
-    json_output: bool = typer.Option(False, "--json", help="Print the section-write projection instead of text."),
+    json_output: bool = json_option("Print the section-write projection instead of text."),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Replace one existing, prose-owned `##` section's body. Plans unless --apply."""
     command = "wiki section write"
-    layout = resolve_workspace(workspace, json_mode=json_output, command=command)
+    layout = resolve_workspace(workspace)
     try:
         body = Path(body_file).read_text(encoding="utf-8") if body_file else sys.stdin.read()
         run = run_section_write(layout, page_id, heading, body, today=datetime.now(UTC).date(), dry_run=not apply)
@@ -49,6 +49,6 @@ def write(
         incomplete_apply="section write was incomplete",
     )
     if json_output:
-        typer.echo(encode(payload))
+        emit(payload)
     else:
         typer.echo(f"{'wrote' if run.applied else 'would write'} {page_id}.md ## {run.heading}")

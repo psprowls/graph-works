@@ -1,7 +1,9 @@
 """The shared user-facing error writer and exit for every `gw` sub-app.
 
-All human error paths delegate here; JSON refusal policy stays with its caller.
-Core's lowercase prefix is restyled at this CLI boundary (D-026).
+Every error exit delegates here. In human mode it writes one `Error:` line to
+stderr; under the CLI-wide `--json` mode it writes the wire refusal envelope to
+stdout instead (unless the command already emitted its document) and nothing to
+stderr. Core's lowercase prefix is restyled at this CLI boundary (D-026).
 """
 
 from __future__ import annotations
@@ -13,18 +15,36 @@ import typer
 from gw_wire.errors import REASONS, error_envelope
 from gw_wire.outcome import Outcome
 
-from gw_cli import exit_codes
-from gw_cli.json_output import encode
+from gw_cli import exit_codes, json_output
 
 #: Core's own failure prefix, restyled onto the CLI's `Error:` (D-026).
 _CORE_ERROR_PREFIX = "error: "
 
 
+def _strip_core_prefix(message: str) -> str:
+    if message.startswith(_CORE_ERROR_PREFIX):
+        return message[len(_CORE_ERROR_PREFIX) :]
+    return message
+
+
 def echo_error(message: str) -> None:
     """Write one user-facing error line to stderr, restyling core's prefix."""
-    if message.startswith(_CORE_ERROR_PREFIX):
-        message = message[len(_CORE_ERROR_PREFIX) :]
-    typer.echo(f"Error: {message}", err=True)
+    typer.echo(f"Error: {_strip_core_prefix(message)}", err=True)
+
+
+#: The envelope reason an `exit_error` names when its caller names none.
+_DEFAULT_REASONS: dict[int, str] = {
+    exit_codes.NOT_INITIALIZED: "workspace",
+    exit_codes.SCHEMA_MISMATCH: "workspace",
+    exit_codes.NOT_IN_GIT_REPO: "not-a-repo",
+    exit_codes.AMBIGUOUS: "unresolved",
+    2: "usage",
+}
+
+
+def default_reason(code: int) -> str:
+    """The envelope reason for exit *code* when the caller names none: `refused` unless mapped."""
+    return _DEFAULT_REASONS.get(code, "refused")
 
 
 def exit_error(
@@ -32,9 +52,30 @@ def exit_error(
     *,
     code: int = exit_codes.GENERIC,
     cause: BaseException | None = None,
+    reason: str | None = None,
+    payload: object = None,
 ) -> Never:
-    """Write one user-facing error and stop the current Typer command."""
-    echo_error(message)
+    """Report one user-facing error and stop the current Typer command.
+
+    Under `--json`, the report is the refusal envelope on stdout -- skipped when
+    the command already emitted its document -- and stderr gets nothing.
+    Otherwise it is one `Error:` line on stderr. *reason* and *payload* only
+    shape the envelope; *reason* defaults from *code* via `default_reason`.
+    """
+    if json_output.json_mode():
+        if not json_output.emitted():
+            json_output.emit(
+                error_envelope(
+                    command=json_output.command_name(),
+                    reason=reason or default_reason(code),
+                    message=_strip_core_prefix(message),
+                    exit_code=code,
+                    payload=payload,
+                    warnings=json_output.collected(),
+                )
+            )
+    else:
+        echo_error(message)
     if cause is None:
         raise typer.Exit(code=code)
     raise typer.Exit(code=code) from cause
@@ -50,22 +91,14 @@ def fail(
     code: int = exit_codes.GENERIC,
     cause: BaseException | None = None,
 ) -> Never:
-    """Emit the wire refusal envelope on stdout when *json_mode*, then exit via `exit_error`."""
+    """`exit_error` with a required, vocabulary-checked *reason* and an envelope *payload*.
+
+    *json_mode* and *command* are deprecated and ignored: the CLI-wide `--json`
+    mode and command path (`json_output`) decide both.
+    """
     if reason not in REASONS:
         raise ValueError(f"{reason!r} is not in the closed reason vocabulary")
-    if json_mode:
-        typer.echo(
-            encode(
-                error_envelope(
-                    command=command,
-                    reason=reason,
-                    message=message,
-                    exit_code=code,
-                    payload=payload,
-                )
-            )
-        )
-    exit_error(message, code=code, cause=cause)
+    exit_error(message, code=code, cause=cause, reason=reason, payload=payload)
 
 
 def fail_on(

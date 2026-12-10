@@ -6,6 +6,11 @@ resolves `--workspace` into a `GraphTarget`, calls the matching core function,
 routes `output`/`error` to stdout/stderr, and exits `result.exit_code`. There is
 no behavior here beyond routing (ADR 2026-08-13-command-modules rule 5).
 
+Under `--json` (describe, find) the routing goes through the CLI-wide JSON
+machinery instead: `output` -- core's compact single-line JSON -- leaves through
+`json_output.emit_encoded`, and `error` becomes the refusal envelope on stdout
+through `errors.exit_error`, so the merged stream is always one document.
+
 Error prefixes are restyled by `errors.echo_error` at the CLI boundary (D-026).
 """
 
@@ -22,15 +27,26 @@ from gw_kernel.graph.commands import export as core_export
 from gw_kernel.graph.commands import find as core_find
 from gw_kernel.workspace.errors import WorkspaceConfigError
 
-from gw_cli import exit_codes
+from gw_cli import exit_codes, json_output
 from gw_cli.errors import echo_error, exit_error
+from gw_cli.json_output import json_option
 from gw_cli.workspace_resolution import resolve_workspace
 
 graph_app = typer.Typer(name="graph", help="Code-graph queries.", no_args_is_help=True)
 
 
 def _emit(result: GraphResult) -> None:
-    """Route a result's two strings: `output` to stdout, `error` to stderr, never mixed."""
+    """Route a result's two strings: `output` to stdout, `error` to stderr, never mixed.
+
+    Under `--json`, `output` is emitted as the document and `error` exits as the
+    refusal envelope (its reason defaulted from the exit code).
+    """
+    if json_output.json_mode():
+        if result.output:
+            json_output.emit_encoded(result.output)
+        if result.error:
+            exit_error(result.error, code=result.exit_code)
+        return
     if result.output:
         typer.echo(result.output)
     if result.error:
@@ -69,7 +85,7 @@ def describe(
     kind: str = typer.Option("", "--kind", help="Entity kind. Omit to infer it from SELECTOR."),
     in_package: str = typer.Option("", "--in-package", help="Narrow inference to one package or app."),
     depth: int | None = typer.Option(None, "--depth", help="Containment-tree depth."),
-    json_output: bool = typer.Option(False, "--json", help="Emit JSON instead of human text."),
+    json_output: bool = json_option("Emit JSON instead of human text."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root."),
 ) -> None:
     """Describe one graph entity, inferring its kind from SELECTOR when --kind is omitted."""
@@ -91,7 +107,7 @@ def find(
     name: str = typer.Option("", "--name", help="Match nodes by name."),
     kind: str = typer.Option("", "--kind", help="Match nodes by kind."),
     in_package: str = typer.Option("", "--in-package", help="Match nodes inside one package or app."),
-    json_output: bool = typer.Option(False, "--json", help="Emit JSON instead of human text."),
+    json_output: bool = json_option("Emit JSON instead of human text."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root."),
 ) -> None:
     """Find graph nodes by name, kind and/or containing package."""

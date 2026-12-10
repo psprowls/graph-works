@@ -18,8 +18,8 @@ it would warn on nearly every command and get filtered out as noise. Two conditi
 Every failure to resolve either side degrades to silence. A guard that guesses is worse than no
 guard.
 
-Kill switch: ``GRAPH_WORKS_PROVENANCE_GUARD=0``. stderr only — `gw` guarantees clean stdout so
-`--json | jq` works, the same contract `-v` already honors.
+Kill switch: ``GRAPH_WORKS_PROVENANCE_GUARD=0``. Never on stdout as free text — `gw` guarantees clean
+stdout so `--json | jq` works: stderr in human mode, the document's `warnings` under `--json`.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ import os
 import subprocess
 from pathlib import Path
 
-import typer
+from gw_cli.json_output import diagnostic
 
 _KILL_SWITCH = "GRAPH_WORKS_PROVENANCE_GUARD"
 
@@ -138,8 +138,8 @@ def _format_warning(source_root: Path, sha: str) -> str:
 
 
 def warn_if_stale_routing() -> None:
-    """Emit the staleness warning on stderr, or do nothing. Never raises."""
+    """Emit the staleness warning as a diagnostic, or do nothing. Never raises."""
     stale = _stale_source()
     if stale is None:
         return
-    typer.echo(_format_warning(*stale), err=True)
+    diagnostic(_format_warning(*stale))

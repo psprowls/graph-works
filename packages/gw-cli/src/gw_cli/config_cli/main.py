@@ -20,13 +20,14 @@ from gw_kernel.workspace.work_schemas import SchemaRefreshStale, apply_schema_re
 
 from gw_cli import exit_codes
 from gw_cli.config_cli.rendering import (
-    render_hooks,
-    render_projection,
-    render_resolved,
-    render_resolved_list,
-    render_schema_refresh,
+    show_hooks,
+    show_projection,
+    show_resolved,
+    show_resolved_list,
+    show_schema_refresh,
 )
 from gw_cli.errors import exit_error
+from gw_cli.json_output import json_option
 from gw_cli.workspace_resolution import resolve_workspace
 
 config_app = typer.Typer(
@@ -40,7 +41,7 @@ _WORKSPACE_OPTION = typer.Option(
     "--workspace",
     help="Workspace path (default: GRAPH_WORKS_DIR, then cwd discovery).",
 )
-_JSON_OPTION = typer.Option(False, "--json", help="Emit machine-readable JSON.")
+_JSON_OPTION = json_option("Emit machine-readable JSON.")
 _SCHEMAS_OPTION = typer.Option(
     False, "--schemas", help="Preview refreshing installed work-lane schemas from the package."
 )
@@ -102,7 +103,7 @@ def _run_hooks(
         exit_error(str(exc), code=exit_codes.SCHEMA_MISMATCH, cause=exc)
     except WorkspaceError as exc:
         exit_error(str(exc), code=exit_codes.GENERIC, cause=exc)
-    typer.echo(render_hooks(result, json_output=json_output))
+    show_hooks(result, json_output=json_output)
 
 
 @hooks_app.command()
@@ -138,7 +139,7 @@ def get_cmd(
         exit_error(str(exc), code=exit_codes.GENERIC, cause=exc)
     except (StoreValidationError, WorkspaceError) as exc:
         exit_error(str(exc), code=exit_codes.SCHEMA_MISMATCH, cause=exc)
-    typer.echo(render_resolved(result, json_output=json_output))
+    show_resolved(result, json_output=json_output)
 
 
 @config_app.command(name="list")
@@ -153,7 +154,7 @@ def list_cmd(
         exit_error(str(exc), code=exit_codes.GENERIC, cause=exc)
     except (StoreValidationError, WorkspaceError) as exc:
         exit_error(str(exc), code=exit_codes.SCHEMA_MISMATCH, cause=exc)
-    typer.echo(render_resolved_list(results, json_output=json_output))
+    show_resolved_list(results, json_output=json_output)
 
 
 @config_app.command(name="set")
@@ -173,7 +174,7 @@ def set_cmd(
         exit_error(str(exc), code=exit_codes.GENERIC, cause=exc)
     except (StoreValidationError, WorkspaceError) as exc:
         exit_error(str(exc), code=exit_codes.SCHEMA_MISMATCH, cause=exc)
-    typer.echo(render_resolved(result, json_output=json_output))
+    show_resolved(result, json_output=json_output)
 
 
 @config_app.command(name="unset")
@@ -195,7 +196,7 @@ def unset_cmd(
         exit_error(str(exc), code=exit_codes.GENERIC, cause=exc)
     except (StoreValidationError, WorkspaceError) as exc:
         exit_error(str(exc), code=exit_codes.SCHEMA_MISMATCH, cause=exc)
-    typer.echo(render_resolved(result, json_output=json_output))
+    show_resolved(result, json_output=json_output)
 
 
 @config_app.command()
@@ -218,7 +219,7 @@ def sync(
         exit_error(str(exc), code=exit_codes.GENERIC, cause=exc)
     except (StoreValidationError, WorkspaceError) as exc:
         exit_error(str(exc), code=exit_codes.SCHEMA_MISMATCH, cause=exc)
-    typer.echo(render_projection(target, json_output=json_output))
+    show_projection(target, json_output=json_output)
 
 
 def _sync_schemas(workspace: str, *, apply: bool, force: bool, json_output: bool) -> None:
@@ -234,6 +235,6 @@ def _sync_schemas(workspace: str, *, apply: bool, force: bool, json_output: bool
             exit_error(str(exc), code=exit_codes.SCHEMA_MISMATCH, cause=exc)
         except OSError as exc:
             exit_error("\n".join((str(exc), *getattr(exc, "__notes__", ()))), cause=exc)
-    typer.echo(render_schema_refresh(plan, result, json_output=json_output))
+    show_schema_refresh(plan, result, json_output=json_output)
     if not plan.ok:
         raise typer.Exit(exit_codes.SCHEMA_MISMATCH)

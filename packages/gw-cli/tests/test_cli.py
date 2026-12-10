@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
+import subprocess
+import sys
 from typing import Any, cast
 
 import click
@@ -27,6 +30,33 @@ def test_version_prints_the_installed_version() -> None:
 
     assert result.exit_code == 0
     assert result.output.startswith("gw ")
+
+
+def test_version_json() -> None:
+    result = runner.invoke(app, ["version", "--json"])
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {"cli": "gw-cli", "version": importlib.metadata.version("gw-cli")}
+
+
+def test_version_json_loads_no_lazy_subapps() -> None:
+    """A cheap identity probe: `gw version --json` must not import a lazy sub-app."""
+    driver = (
+        "import json, sys\n"
+        "sys.argv = ['gw', 'version', '--json']\n"
+        "from gw_cli.cli import app\n"
+        "try:\n"
+        "    app()\n"
+        "except SystemExit:\n"
+        "    pass\n"
+        "sys.stderr.write('LOADED=' + json.dumps(sorted(m for m in sys.modules if m.startswith("
+        "('gw_cli.work_cli', 'gw_cli.wiki_cli')))) + '\\n')\n"
+    )
+    done = subprocess.run([sys.executable, "-c", driver], capture_output=True, text=True, encoding="utf-8", check=False)
+    marker = done.stderr.rsplit("LOADED=", 1)
+    assert len(marker) == 2, done.stderr
+    assert json.loads(done.stdout)["cli"] == "gw-cli"
+    assert json.loads(marker[1]) == []
 
 
 def test_help_json_describes_the_root_app() -> None:
@@ -64,7 +94,9 @@ def test_help_json_unknown_command_path_exits_2() -> None:
 
     assert result.exit_code == 2
     payload = json.loads(result.stdout)
-    assert payload["status"] == "error"
+    assert payload["error"]["reason"] == "usage"
+    assert payload["error"]["exit_code"] == 2
+    assert payload["error"]["message"].startswith("unknown command path: nope")
     assert result.stderr == ""
 
 

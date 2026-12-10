@@ -518,10 +518,14 @@ done
 
 # Neither hook may spawn a Python stack: the installed plugin tree
 # (~/.claude/plugins/.../graph-works/hooks) has no uv project to run in.
+# session-start's identity-probe warnings quote `uv run` as advice to the
+# agent ("For this session run gw as: ...", "until then run gw as: ..."); those
+# two lines are text, not calls.
 for hook in "$HOOK_UNDER_TEST" "$SESSION_START_HOOK"; do
-    if grep -Eq '(^|[^-[:alnum:]])uv run' "$hook"; then
+    uv_calls="$(grep -En '(^|[^-[:alnum:]])uv run' "$hook" | grep -Fv -e 'For this session run gw as: uv run' -e 'until then run gw as: uv run' || true)"
+    if [[ -n "$uv_calls" ]]; then
         fail "$(basename "$hook") does not shell out to uv"
-        grep -En '(^|[^-[:alnum:]])uv run' "$hook" | sed 's/^/      /'
+        printf '%s\n' "$uv_calls" | sed 's/^/      /'
     else
         pass "$(basename "$hook") does not shell out to uv"
     fi

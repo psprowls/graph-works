@@ -77,7 +77,11 @@ def test_scan_rejects_mode_specific_inputs_outside_their_mode(args: tuple[str, .
     result = runner.invoke(app, ["scan", *args])
 
     assert result.exit_code == 2
-    assert message in result.stderr
+    if "--json" in args:
+        error = json.loads(result.stdout)["error"]
+        assert (error["reason"], error["message"], result.stderr) == ("usage", message, "")
+    else:
+        assert message in result.stderr
 
 
 @pytest.mark.parametrize(("no_narrate", "expected_narrate"), ((False, True), (True, False)))
@@ -140,7 +144,7 @@ def test_normal_scan_exits_one_for_structural_catalog_declines_in_every_mode(
         assert json.loads(result.stdout)["entity_errors"] == ["packages/broken.md: parse-error"]
     else:
         assert result.stdout == ""
-    assert result.stderr == "Error: scan completed with entity errors\n"
+    assert result.stderr == ("" if json_output else "Error: scan completed with entity errors\n")
 
 
 def test_normal_scan_exits_one_for_incomplete_entity_writes(
@@ -586,7 +590,7 @@ def test_repo_scan_refusal_prints_the_payload_and_exits_one(
 
     assert result.exit_code == exit_codes.GENERIC
     assert json.loads(result.stdout)["refusal"] == "unknown-repository"
-    assert "unknown-repository" in result.stderr
+    assert result.stderr == ""
 
 
 def test_repo_scan_incomplete_apply_exits_one(monkeypatch: pytest.MonkeyPatch, initialized_workspace: Path) -> None:
@@ -765,7 +769,7 @@ def test_reconcile_refusal_exits_nonzero(monkeypatch: pytest.MonkeyPatch, initia
     result = runner.invoke(app, ["scan", "--no-narrate", "--json", "--workspace", str(initialized_workspace)])
 
     assert result.exit_code == exit_codes.GENERIC
-    assert "work index reconciliation refused" in result.stderr
+    assert result.stderr == ""
     assert json.loads(result.stdout)["work_indexes"]["refusals"]
 
 

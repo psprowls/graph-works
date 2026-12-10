@@ -115,7 +115,8 @@ def test_place_refusal_exit_code(workspace: Path, placed_item: tuple[str, Path])
     error = json.loads(result.stdout)["error"]
     assert error["command"] == "work place" and error["reason"] == "refused"
     assert error["payload"]["refusal"]["kind"] == "foreign-checkout"
-    assert "foreign-checkout" in result.stderr and (target / "foreign.txt").read_text(encoding="utf-8") == "keep me"
+    assert "foreign-checkout" in error["message"] and result.stderr == ""
+    assert (target / "foreign.txt").read_text(encoding="utf-8") == "keep me"
 
 
 @pytest.mark.parametrize("modes", list(itertools.combinations(("ensure", "start", "remove", "prune"), 2)))
@@ -203,7 +204,9 @@ def test_place_start_incomplete_apply_is_an_error(workspace, placed_item, monkey
     result = runner.invoke(app, _args(workspace, path, "--start", *(["--json"] if json_output else [])))
 
     assert result.exit_code == exit_codes.GENERIC
-    assert "apply was incomplete" in result.stderr
+    reported = json.loads(result.stdout)["error"]["message"] if json_output else result.stderr
+    assert "apply was incomplete" in reported
+    assert result.stderr == "" or not json_output
     assert parse(page.read_text(encoding="utf-8")).fm_data().get("start_sha") is None
     if json_output:
         error = json.loads(result.stdout)["error"]
@@ -265,7 +268,9 @@ def test_place_maps_core_exceptions(workspace, monkeypatch, json_output, excepti
 
     monkeypatch.setattr(work_main, "run_place", fail, raising=False)
     result = runner.invoke(app, _args(workspace, "work/feature-any", *(["--json"] if json_output else [])))
-    assert result.exit_code == code and str(exception) in result.stderr
+    reported = json.loads(result.stdout)["error"]["message"] if json_output else result.stderr
+    assert result.exit_code == code and str(exception) in reported
+    assert result.stderr == "" or not json_output
     if json_output:
         error = json.loads(result.stdout)["error"]
         assert error["reason"] == reason and error["command"] == "work place" and error["payload"] is None
@@ -321,9 +326,11 @@ def test_place_warns_for_workspace_only_item(workspace: Path, json_output: bool)
     path = json.loads(filed.stdout)["path"]
     result = runner.invoke(app, _args(workspace, path, *(["--json"] if json_output else [])))
     assert result.exit_code == 0, result.output
-    assert "[warn] no-repo:" in result.stderr
     if json_output:
         assert json.loads(result.stdout)["warnings"][0].startswith("no-repo:")
+        assert result.stderr == ""
+    else:
+        assert "[warn] no-repo:" in result.stderr
 
 
 def test_place_notifies_orca_when_available(workspace: Path, placed_item: tuple[str, Path], monkeypatch) -> None:

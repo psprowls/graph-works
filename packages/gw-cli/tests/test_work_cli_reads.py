@@ -75,7 +75,8 @@ def test_next_unknown_path_emits_the_envelope(workspace: Path) -> None:
     doc = json.loads(result.stdout)
     assert set(doc) == {"error"}
     assert doc["error"]["reason"] == "unresolved" and doc["error"]["payload"] is None
-    assert "unknown work item" in result.stderr
+    assert "unknown work item" in doc["error"]["message"]
+    assert result.stderr == ""
 
 
 def test_next_calls_the_provenance_guard(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -224,7 +225,8 @@ def test_orchestrate_hard_fails_on_a_malformed_stage_skill(workspace: Path) -> N
     override_skill(workspace, "a:b:c")
     result = runner.invoke(app, ["work", "orchestrate", path, "--workspace", str(workspace), "--json"])
     assert result.exit_code == exit_codes.SCHEMA_MISMATCH
-    assert "rule 0.skill" in result.stderr
+    assert "rule 0.skill" in json.loads(result.stdout)["error"]["message"]
+    assert result.stderr == ""
 
 
 def test_ingest_queue_lists_a_top_level_terminal_item_with_an_uningested_tree(workspace: Path) -> None:

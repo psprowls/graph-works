@@ -12,11 +12,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from gw_cli import exit_codes
+import typer
+import typer.core
+import typer.main
+from gw_cli import exit_codes, json_output
 from gw_cli.cli import app
 from gw_cli.util_cli import archive as archive_module
 from gw_cli.wiki_cli import maintenance
-from gw_cli.work_cli import rendering
 from okf_io import load
 from typer.testing import CliRunner
 
@@ -72,15 +74,15 @@ def test_new_json_commands_envelope_missing_workspace_without_changing_human_err
 
     assert json_result.exit_code == exit_codes.NOT_INITIALIZED
     assert human_result.exit_code == exit_codes.NOT_INITIALIZED
-    assert json_result.stderr == human_result.stderr
-    assert json_result.stderr.count("Error: ") == 1
+    assert json_result.stderr == ""
+    assert human_result.stderr.count("Error: ") == 1
     assert not missing.exists()
     assert human_result.stdout == ""
     assert json.loads(json_result.stdout) == {
         "error": {
             "command": literal_command,
             "reason": "workspace",
-            "message": json_result.stderr.removeprefix("Error: ").rstrip("\n"),
+            "message": human_result.stderr.removeprefix("Error: ").rstrip("\n"),
             "exit_code": exit_codes.NOT_INITIALIZED,
             "payload": None,
         }
@@ -149,35 +151,34 @@ def test_success_and_refusal_are_structurally_discriminable(workspace: Path) -> 
     assert set(refusal_payload) == {"error"}
 
 
-def test_every_work_json_command_declares_json_through_the_shared_option() -> None:
-    """Every command registered under `work_app` (plus the root-level `gw
-    next` alias) must declare `--json` through `rendering.json_option`, not a
-    hand-rolled `typer.Option`, or its refusals silently degrade to `fail()`'s
-    assert."""
-    from gw_cli.work_cli.decision import decision_app
-    from gw_cli.work_cli.main import work_app
+def _json_params(command: object, path: tuple[str, ...] = ()) -> list[tuple[str, object]]:
+    """Every `--json` param in the tree, hidden commands included.
 
-    checked = 0
-    for group in (work_app, decision_app):
-        for command in group.registered_commands:
-            # Typer command info -- build the click command to inspect params.
-            import typer.main
+    `typer.core.TyperGroup`, not `click.Group`: this workspace's typer does not
+    subclass click's types (see this package's AGENTS.md "typer.core vs click").
+    The root is a `LazyRootGroup`, whose `.commands` loads every lazy sub-app.
+    """
+    found = [(" ".join(path), p) for p in getattr(command, "params", []) if "--json" in getattr(p, "opts", [])]
+    if isinstance(command, typer.core.TyperGroup):
+        for name, sub in command.commands.items():
+            found.extend(_json_params(sub, (*path, name)))
+    return found
 
-            click_command = typer.main.get_command_from_info(
-                command, pretty_exceptions_short=True, rich_markup_mode=None
-            )
-            json_params = [p for p in click_command.params if "--json" in getattr(p, "opts", [])]
-            if not json_params:
-                continue
-            checked += 1
-            (param,) = json_params
-            # Typer wraps a declared callback in a fresh closure per `get_command_from_info()`
-            # call (`update_wrapper` preserves `__wrapped__`), so identity is checked against
-            # that, not the click-visible `param.callback` itself.
-            assert getattr(param.callback, "__wrapped__", None) is rendering._set_json_mode, (
-                f"{command.name}: --json must use rendering.json_option(), not a hand-rolled Option"
-            )
-    assert checked > 0
+
+def test_every_json_option_in_the_tree_uses_json_option() -> None:
+    """Every `--json` anywhere under `gw` must be declared through
+    `json_output.json_option()`, not a hand-rolled `typer.Option`, or the
+    CLI-wide JSON mode is never recorded for that command."""
+    params = _json_params(typer.main.get_command(app))
+    # Typer wraps a declared callback in a fresh closure per command build
+    # (`update_wrapper` preserves `__wrapped__`), so identity is checked against that.
+    offenders = sorted(
+        name
+        for name, param in params
+        if getattr(param.callback, "__wrapped__", param.callback) is not json_output._set_json_mode  # type: ignore[attr-defined]
+    )
+    assert offenders == [], f"--json must use json_output.json_option(): {offenders}"
+    assert len(params) >= 40
 
 
 def test_root_callback_resets_json_mode_before_the_next_command_parses(workspace: Path) -> None:

@@ -18,14 +18,14 @@ from gw_wire.util import line_endings_payload
 
 from gw_cli import exit_codes
 from gw_cli.errors import exit_error
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.workspace_resolution import resolve_workspace
 
 
 def line_endings(
     fix: bool = typer.Option(False, "--fix", help="Rewrite every CRLF member to LF."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root; defaults to discovery."),
-    json_output: bool = typer.Option(False, "--json", help="Emit every finding in full as JSON."),
+    json_output: bool = json_option("Emit every finding in full as JSON."),
 ) -> None:
     """Report (or repair) bundle members whose on-disk bytes contain CRLF."""
     layout = resolve_workspace(workspace)
@@ -35,7 +35,7 @@ def line_endings(
         exit_error(str(exc), cause=exc)
 
     if json_output:
-        typer.echo(encode(line_endings_payload(report)))
+        emit(line_endings_payload(report))
     elif not report.findings:
         typer.echo("clean: no CRLF found")
     else:

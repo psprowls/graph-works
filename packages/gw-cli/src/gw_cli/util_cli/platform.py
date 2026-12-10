@@ -25,7 +25,7 @@ import typer
 from gw_wiki.util.platform import PlatformReport, build_report
 from gw_wire.util import platform_payload
 
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.workspace_resolution import resolve_workspace
 
 
@@ -51,9 +51,12 @@ def platform(
     workspace: str = typer.Option(
         "", "--workspace", help="Workspace root; defaults to discovery. Only read under --probe."
     ),
-    json_output: bool = typer.Option(False, "--json", help="Emit the whole report as JSON."),
+    json_output: bool = json_option("Emit the whole report as JSON."),
 ) -> None:
     """Report the platform, durability tier, dispatch backend and unavailable components."""
     layout = resolve_workspace(workspace) if probe else None
     report = build_report(layout=layout, probe=probe)
-    typer.echo(encode(platform_payload(report)) if json_output else _human(report))
+    if json_output:
+        emit(platform_payload(report))
+    else:
+        typer.echo(_human(report))

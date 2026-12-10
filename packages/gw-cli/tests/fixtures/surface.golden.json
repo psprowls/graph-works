@@ -1953,7 +1953,19 @@
         "[OPTIONS]"
       ],
       "arguments": [],
-      "options": [],
+      "options": [
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit {\"cli\": \"gw-cli\", \"version\": \u2026} as JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
       "commands": [],
       "path": [
         "version"

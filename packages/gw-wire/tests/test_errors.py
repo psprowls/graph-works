@@ -23,6 +23,7 @@ def test_the_reason_vocabulary_is_closed() -> None:
                 "not-a-repo",
                 "io",
                 "stale-plan",
+                "internal",
             }
         )
         == REASONS
@@ -54,3 +55,22 @@ def test_a_stale_plan_envelope_carries_its_fresh_plan() -> None:
 def test_an_unknown_reason_is_refused() -> None:
     with pytest.raises(ValueError, match="closed reason vocabulary"):
         error_envelope(command="c", reason="oops", message="m", exit_code=1, payload=None)
+
+
+def test_envelope_omits_empty_warnings() -> None:
+    doc = error_envelope(command="c", reason="refused", message="m", exit_code=1, payload=None, warnings=())
+    assert "warnings" not in doc["error"]  # type: ignore[operator]
+
+
+def test_envelope_carries_warnings() -> None:
+    doc = error_envelope(command="c", reason="refused", message="m", exit_code=1, payload=None, warnings=("a", "b"))
+    assert doc == {
+        "error": {
+            "command": "c",
+            "reason": "refused",
+            "message": "m",
+            "exit_code": 1,
+            "payload": None,
+            "warnings": ["a", "b"],
+        }
+    }

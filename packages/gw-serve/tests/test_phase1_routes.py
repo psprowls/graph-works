@@ -60,7 +60,8 @@ def test_proposals_is_the_cli_twin(client: TestClient, workspace: WorkspaceLayou
     response = client.get("/v1/wiki/proposals")
 
     assert response.status_code == 200
-    assert response.json() == cli_json(workspace, "wiki", "proposals")
+    # The CLI wraps the array as `{items, warnings}` (D-003); the route keeps the bare array.
+    assert cli_json(workspace, "wiki", "proposals") == {"items": response.json(), "warnings": []}
     assert [entry["mode"] for entry in response.json()] == ["create"]
 
 

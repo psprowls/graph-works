@@ -4,6 +4,9 @@
 # Injects skills/using-graph-works/SKILL.md as session context. That file is
 # ours; the subtree's hook read skills/using-superpowers/SKILL.md, which is
 # upstream's and is the coupling this plugin exists to remove.
+#
+# It also probes, once, whether the `gw` on PATH is gw-cli (probe_gw below) and
+# appends a warning to that context when it is not.
 
 set -euo pipefail
 
@@ -24,8 +27,99 @@ escape_for_json() {
     printf '%s' "$s"
 }
 
+# Identity probe: is the `gw` on PATH this repository's gw-cli? Prints one
+# warning line when it is not, nothing when it is. Runs `gw version --json` in
+# the background and polls it, because timeout(1) is not portable (macOS lacks
+# it); bash only, no python or jq. The child runs in its own process group (set
+# -m) so the deadline kill also reaches anything it spawned (a uv or pyenv
+# shim's interpreter, say). At the deadline it sends TERM, allows a few ticks,
+# then KILL, so a gw that ignores TERM cannot hold the hook. Never fails the
+# hook.
+#
+# A gw-cli older than `gw version --json` rejects the flag as a usage error
+# (exit 2); then, within what is left of the same 3 s budget, plain
+# `gw version` tells it apart from a foreign `gw` by its `gw <digit>` line.
+probe_gw() {
+    local reason="" older="" tmp rc first ticks=0 started=$SECONDS
+    if ! command -v gw >/dev/null 2>&1; then
+        reason="not on PATH"
+    elif tmp="$(mktemp 2>/dev/null)"; then
+        # probe_gw runs in a command substitution, so this trap belongs to
+        # that subshell and sees its local $tmp; it covers an abnormal exit.
+        trap 'rm -f "$tmp"' EXIT
+        bounded_gw "$tmp" version --json
+        if [ -z "$rc" ]; then
+            reason="timed out"
+        elif [ "$rc" -ne 0 ]; then
+            reason="exited ${rc}"
+            if [ "$rc" -eq 2 ]; then
+                bounded_gw "$tmp" version
+                first=""
+                if [ "$rc" = 0 ]; then
+                    IFS= read -r first <"$tmp" || true
+                fi
+                if [[ "$first" =~ ^gw\ [0-9] ]]; then
+                    older=1
+                fi
+            fi
+        elif ! grep -q '"cli": *"gw-cli"' "$tmp" 2>/dev/null; then
+            reason="unrecognized output"
+        fi
+        rm -f "$tmp"
+        trap - EXIT
+    fi
+    if [ -n "$older" ]; then
+        printf '%s' 'WARNING: the gw on PATH is an older gw-cli without `gw version --json` (exited 2). Reinstall gw-cli from graph-works; until then run gw as: uv run --package gw-cli gw …'
+    elif [ -n "$reason" ]; then
+        printf '%s' "WARNING: the gw on PATH is not gw-cli (${reason}). For this session run gw as: uv run --package gw-cli gw …"
+    fi
+}
+
+# bounded_gw <out> <args...>: runs `gw <args>` against the probe's one budget --
+# probe_gw's own `ticks` and `started`, which bash's dynamic scoping shares
+# with this function -- and sets `rc` to its exit status, or to "" when the
+# budget ran out and the process group was killed.
+bounded_gw() {
+    local out="$1" pid inner=0
+    shift
+    set -m
+    gw "$@" </dev/null >"$out" 2>/dev/null &
+    pid=$!
+    set +m
+    # 30 ticks of 0.1 s is the 3 s budget; the SECONDS ceiling bounds it
+    # when forks are slow (Git Bash) or the host is loaded.
+    while kill -0 "$pid" 2>/dev/null && [ "$ticks" -lt 30 ] \
+        && [ $((SECONDS - started)) -le 3 ]; do
+        sleep 0.1
+        ticks=$((ticks + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        # The plain-pid fallback (no process group, e.g. a native Windows
+        # exe under Git Bash) reaches gw itself but can leave grandchildren.
+        kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+        while kill -0 "$pid" 2>/dev/null && [ "$inner" -lt 3 ]; do
+            sleep 0.1
+            inner=$((inner + 1))
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+        fi
+        wait "$pid" 2>/dev/null || true
+        rc=""
+    elif wait "$pid" 2>/dev/null; then
+        rc=0
+    else
+        rc=$?
+    fi
+}
+
 bootstrap_escaped=$(escape_for_json "$bootstrap_content")
-session_context="<EXTREMELY_IMPORTANT>\nYou have graph-works workflows.\n\n**Below is the full content of your 'gw:using-graph-works' skill - your introduction to using skills. For all other skills, use the 'Skill' tool:**\n\n${bootstrap_escaped}\n</EXTREMELY_IMPORTANT>"
+probe_warning=""
+probe_line="$(probe_gw 2>/dev/null || true)"
+if [ -n "$probe_line" ]; then
+    probe_warning="\n\n$(escape_for_json "$probe_line")"
+fi
+session_context="<EXTREMELY_IMPORTANT>\nYou have graph-works workflows.\n\n**Below is the full content of your 'gw:using-graph-works' skill - your introduction to using skills. For all other skills, use the 'Skill' tool:**\n\n${bootstrap_escaped}${probe_warning}\n</EXTREMELY_IMPORTANT>"
 
 # Emit exactly one context field — the one the current platform consumes.
 # Claude Code reads both additional_context and hookSpecificOutput without

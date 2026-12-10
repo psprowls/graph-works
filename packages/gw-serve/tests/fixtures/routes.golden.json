@@ -488,7 +488,7 @@
     {
       "method": "GET",
       "path": "/v1/wiki/proposals",
-      "summary": "Proposals by page_status (the gw wiki proposals --json array when proposed).",
+      "summary": "Proposals by page_status (the gw wiki proposals --json items when proposed).",
       "params": [
         {
           "name": "page_status",

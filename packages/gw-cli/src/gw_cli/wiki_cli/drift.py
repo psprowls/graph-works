@@ -16,7 +16,7 @@ from gw_wiki.lint_drift.propagate_drift import plan_drift_brief, run_propagate_d
 from gw_wire.wiki import drift_brief_payload, drift_payload
 from models_io import ModelsIoError
 
-from gw_cli.json_output import encode
+from gw_cli.json_output import diagnostic, emit, json_option
 from gw_cli.wiki_cli.errors import exit_error
 from gw_cli.workspace_resolution import resolve_workspace
 
@@ -25,7 +25,7 @@ def drift(
     backend: str = typer.Option(None, "--backend"),
     only: str = typer.Option(None, "--only"),
     dry_run: bool = typer.Option(True, "--dry-run/--no-dry-run"),
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
     repo_name: str = typer.Option("", "--repo-name", help="Select among several declared repositories."),
 ) -> None:
@@ -74,7 +74,7 @@ def drift(
         except (ModelsIoError, OSError, ValueError) as exc:
             exit_error(str(exc), cause=exc)
         if json_output:
-            typer.echo(encode(drift_brief_payload(brief)))
+            emit(drift_brief_payload(brief))
         else:
             for t in brief.targets:
                 typer.echo(
@@ -91,9 +91,10 @@ def drift(
         exit_error(str(exc), cause=exc)
 
     if json_output:
-        typer.echo(encode(drift_payload(result)))
+        emit(drift_payload(result))
     else:
         typer.echo(f"Considered {result.entities_considered}, judged {result.pages_judged}, stale {result.pages_stale}")
-    if result.errors:
+    if result.errors and not json_output:
+        # Under --json they ride in the payload's `errors`.
         for error in result.errors:
-            typer.echo(f"Warning: {error}", err=True)
+            diagnostic(f"Warning: {error}")

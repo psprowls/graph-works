@@ -14,7 +14,7 @@ from gw_wire.wiki import claims_closure_payload, claims_refresh_payload, claims_
 
 from gw_cli import exit_codes
 from gw_cli.errors import fail
-from gw_cli.json_output import encode
+from gw_cli.json_output import diagnostic, emit, json_option
 from gw_cli.wiki_cli.errors import exit_error
 from gw_cli.workspace_resolution import resolve_workspace
 
@@ -31,7 +31,7 @@ def _row_line(row: ClaimRow) -> str:
 @claims_app.command(name="refresh")
 def refresh_command(
     force: bool = typer.Option(False, "--force", help="Rebuild even when the index is fresh."),
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Bring the claims index up to date with the bundle."""
@@ -41,19 +41,19 @@ def refresh_command(
     except OSError as exc:
         exit_error(str(exc), cause=exc)
     if json_output:
-        typer.echo(encode(claims_refresh_payload(result)))
+        emit(claims_refresh_payload(result))
         return
     state = f"rebuilt ({result.reason})" if result.rebuilt else "fresh"
     typer.echo(f"claims index {state}: {result.pages} pages, {result.extracted} extracted, {result.pruned} pruned")
     for skipped in result.skipped:
-        typer.echo(f"skipped {skipped.page} {skipped.key}[{skipped.index}]: {skipped.reason}", err=True)
+        diagnostic(f"skipped {skipped.page} {skipped.key}[{skipped.index}]: {skipped.reason}")
 
 
 @claims_app.command(name="show")
 def show_command(
     uri: str = typer.Argument(..., metavar="URI"),
     include_superseded: bool = typer.Option(False, "--include-superseded"),
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Rows whose `about` contains exactly URI."""
@@ -63,7 +63,7 @@ def show_command(
     except OSError as exc:
         exit_error(str(exc), cause=exc)
     if json_output:
-        typer.echo(encode(claims_rows_payload(result)))
+        emit(claims_rows_payload(result))
         return
     if not result.rows:
         typer.echo(f"no claims about {uri}")
@@ -76,7 +76,7 @@ def show_command(
 def closure_command(
     path: str = typer.Argument(..., metavar="WORK_PATH"),
     include_superseded: bool = typer.Option(False, "--include-superseded"),
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """A work item's affects closure, then the rows it admits in tier order. Uncapped."""
@@ -97,10 +97,10 @@ def closure_command(
             code=exit_codes.AMBIGUOUS,
         )
     if json_output:
-        typer.echo(encode(claims_closure_payload(run)))
+        emit(claims_closure_payload(run))
         return
     for warning in run.closure.warnings:
-        typer.echo(f"warning: {warning}", err=True)
+        diagnostic(f"warning: {warning}")
     for entry in run.closure.entries:
         typer.echo(f"tier {entry.tier}  {entry.uri}  ({entry.why})")
     current: int | None = None

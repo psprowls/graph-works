@@ -12,7 +12,7 @@ from gw_wire.work import archive_payload
 from gw_work.archive.commands import run_archive, stranded_warnings
 
 from gw_cli.errors import fail
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.work_cli import rendering
 from gw_cli.workspace_resolution import resolve_workspace
 
@@ -21,11 +21,11 @@ COMMAND = "archive"
 
 def archive(
     dry_run: bool = typer.Option(False, "--dry-run", help="Render both plans and write nothing."),
-    json_output: bool = typer.Option(False, "--json", help="Print the archive projection (gw-wire) instead of text."),
+    json_output: bool = json_option("Print the archive projection (gw-wire) instead of text."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root; defaults to discovery."),
 ) -> None:
     """Archive every eligible work item, wiki proposal and drained Source in one sweep."""
-    layout = resolve_workspace(workspace, json_mode=json_output, command=COMMAND)
+    layout = resolve_workspace(workspace)
     try:
         run = run_archive(layout, None, None, today=datetime.now(UTC).date(), dry_run=dry_run)
     except (OSError, ValueError) as exc:
@@ -79,7 +79,7 @@ def archive(
             payload=payload,
         )
     if json_output:
-        typer.echo(encode(payload))
+        emit(payload)
         return
     if dry_run:
         return

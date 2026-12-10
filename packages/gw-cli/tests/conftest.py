@@ -5,7 +5,19 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from gw_cli import json_output
 from helpers import initialized_workspace as _initialized_workspace
+
+
+@pytest.fixture(autouse=True)
+def _fresh_json_mode() -> None:
+    """Start every test outside JSON mode.
+
+    The mode lives in context vars that only the root callback resets, so a
+    prior `--json` invocation in the same worker would otherwise leak into a
+    test that calls `exit_error` directly.
+    """
+    json_output.reset_json_mode()
 
 
 @pytest.fixture

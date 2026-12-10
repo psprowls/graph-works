@@ -31,11 +31,6 @@ returns — never derive it from a page stem.
 3. Read any `sources[]` entries the page carries, and the parent item's design
    if this Epic sits beneath one.
 
-`gw` being on PATH doesn't prove it's this repo's build — a stale entry point can
-own the name. Verify identity, not presence: `gw util describe-surface --json
->/dev/null 2>&1 || echo "gw is not gw-cli — use: uv run --package
-gw-cli gw …"`.
-
 ## Checklist
 
 Create a todo per item and complete them in order.

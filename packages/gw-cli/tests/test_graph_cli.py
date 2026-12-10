@@ -187,6 +187,32 @@ def test_describe_carries_a_core_failure_to_stderr(spy) -> None:
     assert result.stderr == "Error: entry point not found: shared\n"
 
 
+def test_describe_json_carries_a_core_failure_as_the_envelope(spy) -> None:
+    spy("describe", GraphResult(exit_codes.GENERIC, "", "error: repository not found"))
+
+    result = runner.invoke(app, ["graph", "describe", "--json"])
+
+    assert result.exit_code == exit_codes.GENERIC
+    assert result.stderr == ""
+    error = json.loads(result.stdout)["error"]
+    assert (error["command"], error["reason"], error["message"], error["exit_code"]) == (
+        "graph describe",
+        "refused",
+        "repository not found",
+        exit_codes.GENERIC,
+    )
+
+
+def test_describe_json_success_keeps_core_bytes(spy) -> None:
+    spy("describe", GraphResult(exit_codes.SUCCESS, '{"kind": "repository", "name": "r"}'))
+
+    result = runner.invoke(app, ["graph", "describe", "--json"])
+
+    assert result.exit_code == exit_codes.SUCCESS
+    assert result.stdout == '{"kind": "repository", "name": "r"}\n'
+    assert result.stderr == ""
+
+
 # ------------------------------------------------------------------------- find
 
 

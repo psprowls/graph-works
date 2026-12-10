@@ -1,10 +1,15 @@
-"""Deterministic output for `gw config`; no path discovery or domain work."""
+"""Deterministic output for `gw config`; no path discovery or domain work.
+
+Each `show_*` writes one result: under `--json` its wire projection through
+`json_output.emit`, otherwise the matching `render_*` human text.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
 
+import typer
 from config_io import Resolved
 from gw_kernel.hooks import HooksResult
 from gw_kernel.workspace.work_schemas import SchemaRefreshPlan, SchemaRefreshResult
@@ -16,20 +21,32 @@ from gw_wire.config import (
     schema_refresh_payload,
 )
 
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, emit_items
 
 
-def render_projection(path: Path, *, json_output: bool) -> str:
-    """Render the path returned by `write_projection`."""
+def show_projection(path: Path, *, json_output: bool) -> None:
+    """Write the path returned by `write_projection`."""
     if json_output:
-        return encode(projection_payload(path))
+        emit(projection_payload(path))
+    else:
+        typer.echo(render_projection(path))
+
+
+def render_projection(path: Path) -> str:
+    """Render the path returned by `write_projection`."""
     return f"[ok] projection: {path}"
 
 
-def render_schema_refresh(plan: SchemaRefreshPlan, result: SchemaRefreshResult | None, *, json_output: bool) -> str:
-    """Render a schema refresh preview or its applied result."""
+def show_schema_refresh(plan: SchemaRefreshPlan, result: SchemaRefreshResult | None, *, json_output: bool) -> None:
+    """Write a schema refresh preview or its applied result."""
     if json_output:
-        return encode(schema_refresh_payload(plan, result))
+        emit(schema_refresh_payload(plan, result))
+    else:
+        typer.echo(render_schema_refresh(plan, result))
+
+
+def render_schema_refresh(plan: SchemaRefreshPlan, result: SchemaRefreshResult | None) -> str:
+    """Render a schema refresh preview or its applied result."""
     lines: list[str] = []
     for write in plan.writes:
         lines.append(f"+ {write.relative} (create)" if write.before is None else f"~ {write.relative} (replace)")
@@ -55,10 +72,16 @@ def render_schema_refresh(plan: SchemaRefreshPlan, result: SchemaRefreshResult |
     return "\n".join(lines)
 
 
-def render_resolved(result: Resolved, *, json_output: bool) -> str:
-    """Render one effective value, plain or as the wire projection."""
+def show_resolved(result: Resolved, *, json_output: bool) -> None:
+    """Write one effective value, plain or as the wire projection."""
     if json_output:
-        return encode(resolved_payload(result))
+        emit(resolved_payload(result))
+    else:
+        typer.echo(render_resolved(result))
+
+
+def render_resolved(result: Resolved) -> str:
+    """Render one effective value as plain text."""
     lines = [f"{result.key} = {result.value!r}  (origin: {result.origin})"]
     if result.shadowed is not None and result.entry.env_var is not None and result.origin == "env":
         lines.append(f"  note: manifest value {result.shadowed!r} is shadowed by ${result.entry.env_var}")
@@ -69,10 +92,17 @@ def render_resolved(result: Resolved, *, json_output: bool) -> str:
     return "\n".join(lines)
 
 
-def render_resolved_list(results: Sequence[Resolved], *, json_output: bool) -> str:
-    """Render every catalog row, retaining concrete wildcard expansions."""
+def show_resolved_list(results: Sequence[Resolved], *, json_output: bool) -> None:
+    """Write every catalog row; the JSON document is `{items, warnings}`, so
+    warnings collected under `--json` have somewhere to go (D-003)."""
     if json_output:
-        return encode(resolved_list_payload(results))
+        emit_items(resolved_list_payload(results))
+    else:
+        typer.echo(render_resolved_list(results))
+
+
+def render_resolved_list(results: Sequence[Resolved]) -> str:
+    """Render every catalog row, retaining concrete wildcard expansions."""
     lines: list[str] = []
     for result in results:
         # A fourth origin with no entry here is a KeyError at render time, not
@@ -85,10 +115,16 @@ def render_resolved_list(results: Sequence[Resolved], *, json_output: bool) -> s
     return "\n".join(lines)
 
 
-def render_hooks(result: HooksResult, *, json_output: bool) -> str:
-    """Render the typed core hook result without inspecting settings content."""
+def show_hooks(result: HooksResult, *, json_output: bool) -> None:
+    """Write the typed core hook result without inspecting settings content."""
     if json_output:
-        return encode(hooks_payload(result))
+        emit(hooks_payload(result))
+    else:
+        typer.echo(render_hooks(result))
+
+
+def render_hooks(result: HooksResult) -> str:
+    """Render the typed core hook result as plain text."""
     lines = [f"[ok] {result.settings_path}"]
     lines.extend(f"  added: {script}" for script in result.added)
     lines.extend(f"  removed: {script}" for script in result.removed)

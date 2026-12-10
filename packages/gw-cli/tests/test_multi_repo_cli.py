@@ -87,7 +87,7 @@ def test_work_file_without_repo_warns_but_files(two_repos: tuple[Path, Path, Pat
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert any(item.startswith("repo unresolved:") for item in payload["warnings"])
-    assert "repo unresolved:" in result.stderr
+    assert result.stderr == ""
 
 
 def test_work_file_child_of_a_tagged_epic_does_not_warn(two_repos: tuple[Path, Path, Path]) -> None:

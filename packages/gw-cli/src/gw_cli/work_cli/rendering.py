@@ -7,90 +7,40 @@ Human output is bespoke here rather than routed through
 `code_graph_io.render`: that module's spine is a graph entity, and a routing
 decision, a rollup and a reconciliation context are none of those.
 
-JSON occupies stdout alone; warnings and errors go to stderr in every mode. A
-`--json` refusal additionally emits a single-key `{"error": ...}` envelope on
-stdout before exiting non-zero (D-004); its shape lives in
-`gw_wire.errors`. The exit code never becomes zero, and human-mode
-output is unaffected.
+JSON occupies stdout alone. In human mode errors and warnings go to stderr;
+under `--json` warnings go into the document's `warnings`
+(`json_output.diagnostic`) and a refusal is a single-key `{"error": ...}`
+envelope on stdout (D-004, via `gw_cli.errors.exit_error`). Stderr then carries
+only `-v`/`-vv` logging, which still reaches the real stderr; the envelope's
+shape lives in `gw_wire.errors`. The exit code never becomes zero.
+JSON-mode tracking (`json_option`, `reset_json_mode`) and `emit` live CLI-wide
+in `gw_cli.json_output`; they are re-exported here
+under their old names so `gw work` call sites are unchanged.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextvars import ContextVar
 from typing import Any, Never, Protocol, cast
 
 import typer
 from gw_kernel.workspace.commits import NOTE_REASONS
-from gw_wire.errors import REASONS, error_envelope
+from gw_wire.errors import REASONS
 from gw_wire.outcome import Outcome, Verdict
 from gw_work.commands import NextResult
 
-from gw_cli import exit_codes
+from gw_cli import exit_codes, json_output
 from gw_cli.errors import exit_error
-from gw_cli.json_output import encode
+
+# Re-exported under their pre-move names, so no `gw work` call site changes.
+from gw_cli.json_output import _set_json_mode as _set_json_mode
+from gw_cli.json_output import emit as emit
+from gw_cli.json_output import json_option as json_option
+from gw_cli.json_output import reset_json_mode as reset_json_mode
 
 # ---------------------------------------------------------------------------
 # Emit / exit policy
 # ---------------------------------------------------------------------------
-
-_JSON_MODE: ContextVar[bool | None] = ContextVar("gw_work_json_mode", default=None)
-
-#: Captured alongside `_JSON_MODE`, at the same `--json` parse-time seam --
-#: `typer.Context`/`typer.CallbackParam` wrap this codebase's own vendored
-#: click fork (`typer._click`), which keeps a context stack the real `click`
-#: package's `get_current_context()` cannot see (see this package's AGENTS.md
-#: "typer.core vs click" gotcha); capturing the path here, once, at a point
-#: where the context is unambiguously available avoids relying on any such
-#: lookup later, inside `fail()`.
-_COMMAND_NAME: ContextVar[str] = ContextVar("gw_work_command_name", default="")
-
-
-def _set_json_mode(ctx: typer.Context, param: typer.CallbackParam, value: bool) -> bool:
-    """The shared `--json` option callback: records this invocation's mode
-    and command path.
-
-    Click invokes an option's callback even when the option is absent,
-    passing the declared default -- so every command built with
-    `json_option()` sets this var, to `True` or to `False`. A command that
-    hand-rolls its own `--json` leaves it `None`, which `fail()` treats as a
-    programming error rather than a silent default.
-    """
-    _JSON_MODE.set(value)
-    _root_name, _, rest = ctx.command_path.partition(" ")
-    _COMMAND_NAME.set(rest)
-    return value
-
-
-def reset_json_mode() -> None:
-    """Reset the per-invocation JSON-mode var. Called from the root callback,
-    which Click runs before the subcommand's own option parsing -- so this
-    always executes before that command's `json_option()` callback."""
-    _JSON_MODE.set(None)
-    _COMMAND_NAME.set("")
-
-
-def json_option(help: str) -> bool:
-    """The one `--json` declaration every `gw work` command must use.
-
-    Replaces a hand-written `typer.Option(False, "--json", help=...)`: same
-    surface (default `False`, same help text), plus the mode-tracking
-    callback `fail()` depends on. Typed `bool` to match every call site's own
-    `json_output: bool = ...` annotation -- `typer.Option()` itself is typed
-    `Any` in typer's stubs.
-    """
-    return cast(bool, typer.Option(False, "--json", help=help, callback=_set_json_mode))
-
-
-def _envelope(*, reason: str, message: str, code: int, payload: object) -> dict[str, Any]:
-    """The single-key refusal document (D-004 §3.2), built by gw-wire."""
-    assert reason in REASONS, f"fail(): {reason!r} is not in the closed reason vocabulary"
-    return error_envelope(command=_COMMAND_NAME.get(), reason=reason, message=message, exit_code=code, payload=payload)
-
-
-def emit(payload: object) -> None:
-    """One JSON document on stdout, and nothing else."""
-    typer.echo(encode(payload))
 
 
 def fail(
@@ -101,24 +51,24 @@ def fail(
     cause: BaseException | None = None,
     payload: object | None = None,
 ) -> Never:
-    """Emit a `--json` refusal envelope (when in JSON mode), write the
-    human-facing error to stderr in every mode, and stop the current command.
+    """Stop the current command through `exit_error`: the `--json` refusal
+    envelope on stdout in JSON mode, the human `Error:` line on stderr otherwise.
 
     `reason` is required, not defaulted: a new exit site must name which of
     the closed vocabulary it is, so it can never silently fall through to a
-    catch-all. The stderr line and exit code are unchanged from before D-004;
-    the envelope is purely additive, and only appears on stdout.
+    catch-all. The exit code is unchanged from before D-004.
     """
-    mode = _JSON_MODE.get()
-    assert mode is not None, "gw work command reached fail() without declaring --json via json_option()"
-    if mode:
-        emit(_envelope(reason=reason, message=message, code=code, payload=payload))
-    exit_error(message, code=code, cause=cause)
+    assert reason in REASONS, f"fail(): {reason!r} is not in the closed reason vocabulary"
+    assert json_output.json_mode() is not None, (
+        "gw work command reached fail() without declaring --json via json_option()"
+    )
+    exit_error(message, code=code, cause=cause, reason=reason, payload=payload)
 
 
 def warn(message: str) -> None:
-    """One diagnostic line on stderr, in both human and JSON mode."""
-    typer.echo(f"[warn] {message}", err=True)
+    """One warning: `[warn] message` on stderr in human mode; under `--json`,
+    the bare *message* in the document's `warnings`, like the payloads' own."""
+    json_output.diagnostic(message if json_output.collecting() else f"[warn] {message}")
 
 
 Message = str | Callable[[Mapping[str, Any]], str]
@@ -236,7 +186,7 @@ def render_commit(commit: dict[str, Any] | None) -> None:
             "not-a-repo": "; initialize a Git repository to enable workspace commits",
             "git missing": "; install Git to enable workspace commits",
         }
-        typer.echo(f"[note] workspace not committed ({commit['reason']}){advice[commit['reason']]}", err=True)
+        json_output.diagnostic(f"[note] workspace not committed ({commit['reason']}){advice[commit['reason']]}")
 
 
 def render_next(result: NextResult, payload: dict[str, Any]) -> None:

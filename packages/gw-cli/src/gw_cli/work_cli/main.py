@@ -409,9 +409,9 @@ def next_stage(
 
     payload = wire_work.next_payload(result, bundle_root=layout.bundle_dir)
     if json_output:
-        rendering.emit(payload)
         for warning in result.warnings:
             rendering.warn(warning)
+        rendering.emit(payload)
     else:
         rendering.render_next(result, payload)
     if payload["blockers"]:
@@ -505,9 +505,8 @@ def advance(
         rendering.warn(warning)
 
     if json_output:
+        # `repo_note` rides in the payload; under --json it is not restated.
         rendering.emit(payload)
-        if payload["repo_note"]:
-            rendering.warn(payload["repo_note"])
         return
     if dry_run:
         typer.echo(result.outcome.plan.diff())
@@ -672,7 +671,7 @@ def orchestrate(
     several; without it such a workspace refuses rather than guess.
     """
     warn_if_stale_routing()
-    layout = resolve_workspace(workspace, json_mode=json_output, command="work orchestrate")
+    layout = resolve_workspace(workspace)
     try:
         result = run_orchestrate(layout, path, live=tuple(rendering.split_csv(live)), repo_name=repo_name or None)
     except WorkspaceError as exc:
@@ -685,8 +684,6 @@ def orchestrate(
     payload = wire_work.orchestrate_payload(result)
     if json_output:
         rendering.emit(payload)
-        for warning in payload["warnings"]:
-            rendering.warn(warning)
     else:
         rendering.render_orchestrate(payload)
 
@@ -713,7 +710,7 @@ def dispatch(
     --retry-of, the key's latest attempt is relaunched on its existing Task in the
     same computed worktree, verified but not refreshed.
     """
-    layout = resolve_workspace(workspace, json_mode=json_output, command="work dispatch")
+    layout = resolve_workspace(workspace)
     try:
         document = json.loads(sys.stdin.read() if plan == "-" else Path(plan).read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -764,7 +761,7 @@ def reroute(
     json_output: bool = rendering.json_option("Emit the reroute envelope as JSON."),
 ) -> None:
     """Supersede a settled Task and journal overrides for its next dispatch."""
-    layout = resolve_workspace(workspace, json_mode=json_output, command="work reroute")
+    layout = resolve_workspace(workspace)
     try:
         result = run_reroute(
             layout,
@@ -809,7 +806,7 @@ def wait(
     json_output: bool = rendering.json_option("Emit the wait result as JSON."),
 ) -> None:
     """Wait for a real coordinator event; heartbeats and duplicate completions never wake it."""
-    layout = resolve_workspace(workspace, json_mode=json_output, command="work wait")
+    layout = resolve_workspace(workspace)
     timeout_s, floor_warning = apply_wait_floor(timeout_s, exempt_zero=True, option="--timeout-s", default=600.0)
     try:
         result = run_wait(

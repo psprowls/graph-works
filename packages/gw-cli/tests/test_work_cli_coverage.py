@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import typer
-from gw_cli import exit_codes
+from gw_cli import exit_codes, json_output
 from gw_cli.work_cli import decision, main, reconcile, rendering
 from gw_kernel.workspace.errors import WorkspaceConfigError, WorkspaceError
 from gw_kernel.workspace.lint_repos import LintRepositories
@@ -20,13 +21,13 @@ LAYOUT = SimpleNamespace(bundle_dir=Path("/tmp/bundle"), repo_root=Path("/tmp/re
 def _json_mode_default() -> object:
     """These tests call command bodies directly, bypassing Click's own option
     parsing -- so `json_option()`'s `--json` callback never runs to set
-    `rendering._JSON_MODE`, and `fail()` would otherwise hit its own
+    `json_output._JSON_MODE`, and `fail()` would otherwise hit its own
     not-declared-json assert. Every refusal exercised here passes an explicit
     `json_output=False`, matching this default -- a case that wants the
     JSON-mode envelope sets the var itself."""
-    token = rendering._JSON_MODE.set(False)
+    token = json_output._JSON_MODE.set(False)
     yield
-    rendering._JSON_MODE.reset(token)
+    json_output._JSON_MODE.reset(token)
 
 
 def _exit_code(call) -> int:
@@ -227,7 +228,10 @@ def test_advance_output_policy_branches(monkeypatch: pytest.MonkeyPatch, capsys:
         json_output=True,
         expected_phase=None,
     )
-    assert "note" in capsys.readouterr().err
+    captured = capsys.readouterr()
+    # `repo_note` rides in the payload; under --json it is not restated on stderr.
+    assert json.loads(captured.out)["repo_note"] == "note"
+    assert "note" not in captured.err
     main.advance(
         path="work/a",
         effort="",

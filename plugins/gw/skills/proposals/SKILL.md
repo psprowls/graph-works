@@ -15,13 +15,13 @@ $proposals                      # Codex
 /gw:proposals adrs/0013-command-modules-are-libraries.md docs/explanations/byte-fidelity.md
 ```
 
-Without arguments: review every open (`page_status: proposed`) note. With arguments: just those. **An argument is a proposal's `target` path**, not the note's filename — that is what `approve` and `reject` resolve on. If the user gives you a filename, resolve it through `gw wiki proposals --json` and use the matching record's `target`.
+Without arguments: review every open (`page_status: proposed`) note. With arguments: just those. **An argument is a proposal's `target` path**, not the note's filename — that is what `approve` and `reject` resolve on. If the user gives you a filename, resolve it through `gw wiki proposals --json` (its records are under `items`) and use the matching record's `target`.
 
 ## Critical context
 
 **`gw wiki proposal approve` does NOT write the destination.** It flips the note's `page_status` to `approved` and appends one `verified[]` entry. Work types are filed through `gw work file`; other destination pages are authored by **fanning out one subagent per page, in parallel**. There is no `promote` command.
 
-A note carries `target`, `target_type`, `page_status` and `sources[]`. Fresh filing supports schemas under `.gw/schema/` with `x-okf-accept-proposals: true`; `false` is locked, an absent key is outside the pool, and any other value refuses the type. Before any authoring or filing, read `gw wiki proposals --json`: its resolved `type` is the canonical destination type or null, and `type_refusal` is null or `{path, kind, detail}`. Route on resolved `type`, not raw `target_type`. A legacy note without `target_type` can resolve when exactly one pool type owns its target directory. Stop on a non-null `type_refusal` or null `type`; report locked, refused or unknown types. Only an ambiguity asks the user which kind, then explicitly record the chosen `target_type` on the note before retrying resolution.
+A note carries `target`, `target_type`, `page_status` and `sources[]`. Fresh filing supports schemas under `.gw/schema/` with `x-okf-accept-proposals: true`; `false` is locked, an absent key is outside the pool, and any other value refuses the type. Before any authoring or filing, read `gw wiki proposals --json`: each record in its `items` carries a resolved `type`, which is the canonical destination type or null, and `type_refusal` is null or `{path, kind, detail}`. Route on resolved `type`, not raw `target_type`. A legacy note without `target_type` can resolve when exactly one pool type owns its target directory. Stop on a non-null `type_refusal` or null `type`; report locked, refused or unknown types. Only an ambiguity asks the user which kind, then explicitly record the chosen `target_type` on the note before retrying resolution.
 
 ## What happens
 

@@ -14,7 +14,7 @@ from gw_wiki.util.commands import run_log
 from gw_wire.util import log_payload
 
 from gw_cli.errors import exit_error
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.workspace_resolution import resolve_workspace
 
 
@@ -23,7 +23,7 @@ def log(
     title: str = typer.Option(..., "--title", help="The entry's headline."),
     detail: str = typer.Option("", "--detail", help="Optional trailing detail."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root; defaults to discovery."),
-    json_output: bool = typer.Option(False, "--json", help="Emit the result as JSON."),
+    json_output: bool = json_option("Emit the result as JSON."),
 ) -> None:
     """Append one timestamped entry to the wiki log."""
     layout = resolve_workspace(workspace)
@@ -33,7 +33,7 @@ def log(
         exit_error(str(exc), cause=exc)
 
     if json_output:
-        typer.echo(encode(log_payload(result)))
+        emit(log_payload(result))
     elif result.written:
         typer.echo(result.entry)
 

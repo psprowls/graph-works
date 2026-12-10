@@ -14,12 +14,12 @@ trustworthy than no field at all. D-030 amends D-001 rather than dropping it.
 from __future__ import annotations
 
 import importlib.metadata
-import json
 from typing import Any, cast
 
 import typer
 
 from gw_cli.introspection import TyperCommand, command_to_help_entry
+from gw_cli.json_output import emit, json_option
 
 SCHEMA_VERSION = 1
 CLI_NAME = "gw-cli"
@@ -68,12 +68,12 @@ def surface_payload() -> dict[str, Any]:
 
 
 def describe_surface(
-    json_output: bool = typer.Option(False, "--json", help="Emit the whole surface as JSON."),
+    json_output: bool = json_option("Emit the whole surface as JSON."),
 ) -> None:
     """Describe every command in the gw tree — the machine-readable surface freeze."""
     payload = surface_payload()
     if json_output:
-        typer.echo(json.dumps(payload, indent=2))
+        emit(payload)
         return
     for entry in payload["commands"]:
         typer.echo(" ".join(entry["path"]))

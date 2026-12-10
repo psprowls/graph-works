@@ -23,7 +23,7 @@ from gw_wire.repo import repo_add_payload, repo_adopt_payload, repo_advance_payl
 
 from gw_cli import exit_codes
 from gw_cli.errors import fail
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.repo_cli import rendering
 from gw_cli.workspace_resolution import resolve_workspace
 
@@ -74,7 +74,7 @@ def add(
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Resolve the commit and report planned writes; create no clone or checkout."
     ),
-    json_output: bool = typer.Option(False, "--json", help="Emit JSON instead of human text."),
+    json_output: bool = json_option("Emit JSON instead of human text."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root."),
 ) -> None:
     """Clone a repository at a pin, record its lane page, and optionally create a managed checkout."""
@@ -85,7 +85,7 @@ def add(
         )
     if checkout and not managed:
         raise typer.BadParameter("--checkout applies only with --managed", param_hint="--checkout")
-    layout = resolve_workspace(workspace, json_mode=json_output, command="repo add")
+    layout = resolve_workspace(workspace)
     result = run_repo_add(
         layout,
         url,
@@ -106,7 +106,10 @@ def add(
             command="repo add",
             payload=payload,
         )
-    typer.echo(encode(payload) if json_output else rendering.add_text(result))
+    if json_output:
+        emit(payload)
+    else:
+        typer.echo(rendering.add_text(result))
 
 
 @repo_app.command("restore")
@@ -115,11 +118,11 @@ def restore(
         list[str] | None, typer.Argument(help="Repositories to restore. Omit for every page in the lane.")
     ] = None,
     dry_run: bool = typer.Option(False, "--dry-run", help="Report clone and checkout outcomes; change nothing."),
-    json_output: bool = typer.Option(False, "--json", help="Emit JSON instead of human text."),
+    json_output: bool = json_option("Emit JSON instead of human text."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root."),
 ) -> None:
     """Restore pinned clones and any managed working checkouts. Writes no page."""
-    layout = resolve_workspace(workspace, json_mode=json_output, command="repo restore")
+    layout = resolve_workspace(workspace)
     result = run_repo_restore(layout, names or (), dry_run=dry_run)
     payload = repo_restore_payload(result)
     if result.refusal is not None:
@@ -130,7 +133,10 @@ def restore(
             command="repo restore",
             payload=payload,
         )
-    typer.echo(encode(payload) if json_output else rendering.restore_text(result))
+    if json_output:
+        emit(payload)
+    else:
+        typer.echo(rendering.restore_text(result))
     if not result.ok:
         raise typer.Exit(code=exit_codes.GENERIC)
 
@@ -142,13 +148,13 @@ def advance(
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Report the target commit, plus range and flagged pages for a reference; move nothing."
     ),
-    json_output: bool = typer.Option(False, "--json", help="Emit JSON instead of human text."),
+    json_output: bool = json_option("Emit JSON instead of human text."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root."),
 ) -> None:
     """Move a repository's pin forward: a reference repository records a snapshot, a changelog entry and
     proposals; a managed repository detaches at its track's tip and rescans.
     """
-    layout = resolve_workspace(workspace, json_mode=json_output, command="repo advance")
+    layout = resolve_workspace(workspace)
     result = run_repo_advance(
         layout, name, to=to or None, now=datetime.now(UTC), dry_run=dry_run, rescan=_structural_rescan(layout)
     )
@@ -161,7 +167,10 @@ def advance(
             command="repo advance",
             payload=payload,
         )
-    typer.echo(encode(payload) if json_output else rendering.advance_text(result))
+    if json_output:
+        emit(payload)
+    else:
+        typer.echo(rendering.advance_text(result))
 
 
 @repo_app.command("adopt")
@@ -171,11 +180,11 @@ def adopt(
         None, "--track", help="Branch for the working checkout; defaults to the checked-out branch."
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Report planned adoption; change nothing."),
-    json_output: bool = typer.Option(False, "--json", help="Emit JSON instead of human text."),
+    json_output: bool = json_option("Emit JSON instead of human text."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root."),
 ) -> None:
     """Move a declared checkout into okf/repositories/<name>/references/git as a managed repository."""
-    layout = resolve_workspace(workspace, json_mode=json_output, command="repo adopt")
+    layout = resolve_workspace(workspace)
     result = run_repo_adopt(layout, name, track=track, now=datetime.now(UTC), dry_run=dry_run)
     payload = repo_adopt_payload(result)
     if result.refusal is not None:
@@ -186,4 +195,7 @@ def adopt(
             command="repo adopt",
             payload=payload,
         )
-    typer.echo(encode(payload) if json_output else rendering.adopt_text(result))
+    if json_output:
+        emit(payload)
+    else:
+        typer.echo(rendering.adopt_text(result))

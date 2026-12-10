@@ -11,7 +11,7 @@ from gw_wire.util import read_index_payload
 
 from gw_cli import exit_codes
 from gw_cli.errors import exit_error
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.workspace_resolution import resolve_workspace
 
 
@@ -59,16 +59,19 @@ def read_index(
     ),
     rebuild: bool = typer.Option(False, "--rebuild", help="Delete the database and rebuild it."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root; defaults to discovery."),
-    json_output: bool = typer.Option(False, "--json", help="Emit the report as JSON."),
+    json_output: bool = json_option("Emit the report as JSON."),
 ) -> None:
     """Inspect, verify or rebuild the persisted read index."""
-    layout = resolve_workspace(workspace, json_mode=json_output, command="util read-index")
+    layout = resolve_workspace(workspace)
     try:
         report = run_read_index(layout, verify=verify, rebuild=rebuild)
     except ValueError as exc:
         exit_error(str(exc), code=exit_codes.GENERIC, cause=exc)
     except (OSError, sqlite3.Error) as exc:
         exit_error(str(exc), cause=exc)
-    typer.echo(encode(read_index_payload(report)) if json_output else _human(report))
+    if json_output:
+        emit(read_index_payload(report))
+    else:
+        typer.echo(_human(report))
     if report.drift:
         raise typer.Exit(exit_codes.STALE)

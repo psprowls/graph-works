@@ -62,7 +62,5 @@ def reconcile_context(
     payload = wire_work.reconcile_payload(context)
     if json_output:
         rendering.emit(payload)
-        for warning in payload["warnings"]:
-            rendering.warn(warning)
     else:
         rendering.render_reconcile(payload)

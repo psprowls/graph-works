@@ -90,13 +90,13 @@ loads everything (the walkers need that). The entries are:
 
 Every workspace-backed sub-app command takes `--workspace PATH` and calls
 `workspace_resolution.resolve_workspace()` first (D-002): explicit path -> `GRAPH_WORKS_DIR` env -> cwd git walk-up, all via
-`gw_kernel.workspace.discovery.resolve()`. A refusal there prints `Error: ...` to stderr and
-exits `exit_codes.NOT_INITIALIZED` — precedence and discovery logic live in core, never here.
+`gw_kernel.workspace.discovery.resolve()`. A refusal there goes through `errors.exit_error()` and
+exits `exit_codes.NOT_INITIALIZED`: `Error: ...` on stderr, or under `--json` a `workspace` envelope
+on stdout — precedence and discovery logic live in core, never here.
 `gw agent-config show --project PATH` is the deliberate read-only exception: it bypasses workspace
-resolution and reports that one directory directly. The five new archive/proposal mutation callbacks
-opt into a JSON workspace refusal envelope; their human behavior remains unchanged. Click/Typer
-parse-time failures (for example, missing required arguments and unknown flags) remain native parser
-errors, not JSON envelopes.
+resolution and reports that one directory directly. Click/Typer parse-time failures (for example,
+missing required arguments and unknown flags) stay native parser errors in human mode; under
+`--json` `cli.run()` turns them into a `usage` envelope (see below).
 
 ### `exit_codes.py` — the one numbering, CLI-wide (ADR 2026-08-13-command-modules rule 1)
 
@@ -108,19 +108,23 @@ checkout -> `STALE`, uncaught error -> `GENERIC`.
 
 ### Error-message convention — one shared writer (D-026)
 
-The CLI-wide convention is `Error: <message>` on stderr. `errors.echo_error()` owns the
+The CLI-wide human convention is `Error: <message>` on stderr. `errors.echo_error()` owns the
 prefix and restyles core's leading lowercase `error: `; `errors.exit_error()` adds the exit
-code and optional exception cause. `graph_cli._emit()` uses the writer alone because its
-result owns the exit code. All other human error exits delegate to `exit_error()`, including
-`work_cli.rendering.fail()` after its context-aware JSON refusal envelope is emitted.
+code and optional exception cause. Under `--json`, `exit_error()` writes the refusal envelope
+(below) to stdout instead — unless the command already emitted its document — and nothing to
+stderr; with no `reason=`, `errors.default_reason()` maps the exit code (`NOT_INITIALIZED` and
+`SCHEMA_MISMATCH` → `workspace`, `NOT_IN_GIT_REPO` → `not-a-repo`, `AMBIGUOUS` → `unresolved`,
+`2` → `usage`, anything else → `refused`). In human mode `graph_cli._emit()` uses the writer alone
+because its result owns the exit code; under `--json` it hands the error to `exit_error()` with that
+code. All other error exits delegate to `exit_error()`, including
+`work_cli.rendering.fail()`.
 `wiki_cli/errors.py` remains a re-export shim. JSON messages retain their original text.
 
-### The `--json` refusal envelope — explicit-mode commands (D-004/D-007)
+### The `--json` refusal envelope — every failure (D-004/D-007)
 
-A `--json` command that opts into the shared refusal helper still exits non-zero, but prints a
-structured document on stdout before it does, instead of leaving stdout empty. This covers `gw work`
-and the explicit archive/proposal verbs (`gw archive`, `gw wiki archive`, and `gw wiki proposal
-file|approve|reject`):
+Under `--json`, every failure still exits non-zero, but prints this one structured document
+(`gw_wire.errors.error_envelope`) on stdout before it does: `exit_error()` refusals, a missing
+workspace, Click usage errors, aborts and uncaught exceptions alike. There is no second error shape:
 
 ```json
 {
@@ -129,32 +133,54 @@ file|approve|reject`):
     "reason": "refused",
     "message": "archive refused; nothing was applied",
     "exit_code": 1,
-    "payload": { "...the verb payload the CLI already computed, or null..." }
+    "payload": { "...the verb payload the CLI already computed, or null..." },
+    "warnings": ["...present only when diagnostics were collected before the refusal..."]
   }
 }
 ```
 
 `work_cli/rendering.py`'s `fail()` remains the single choke point every `gw work` exit site routes
-through (65 call sites as of D-004); the explicit-mode helper takes a required `reason=` from a closed vocabulary
+through (65 call sites as of D-004), and `errors.fail()` is its CLI-wide twin; both take a required `reason=` from a closed vocabulary
 (`refused`, `incomplete-apply`, `conflict`, `incomplete`, `usage`, `workspace`, `unresolved`,
-`not-a-repo`, `io`) and an optional `payload=` — the verb payload already computed for a
+`not-a-repo`, `io`; `internal` is reserved for `cli.run()`) and an optional `payload=` — the verb payload already computed for a
 post-payload refusal, `None` for a pre-payload failure (an argument-parse or workspace-resolution
 error, where no payload was ever built). `"error" in doc` is the discriminator: no success
 projection in `gw_wire` carries a top-level `error` key or is a single-key object, so a
 refusal document can never be misread as a result.
 
-The `gw work` mechanism is a `ContextVar` (`rendering._JSON_MODE`, plus `_COMMAND_NAME` for the
-envelope's `command` field), set by `rendering.json_option()` — the one `--json` declaration every
-`gw work` command must use instead of hand-writing `typer.Option(False, "--json", ...)` — and reset
-by `cli.py`'s root callback before each subcommand's own option parsing runs. `fail()` asserts rather
-than defaults when the var was never set, so a command that skips `json_option()` fails loudly in its
-own test suite instead of silently never emitting an envelope; archive/proposal commands use the
-explicit-mode helper instead and do not participate in that ContextVar state.
+The mechanism is CLI-wide, in `json_output.py`: a `ContextVar` (`_JSON_MODE`, read through
+`json_mode()`, plus `_COMMAND_NAME`, read through `command_name()`, for the envelope's `command`
+field), set by `json_output.json_option()` — the one `--json` declaration every command must use
+instead of hand-writing `typer.Option(False, "--json", ...)`, re-exported as
+`rendering.json_option` — and reset by `cli.py`'s root callback before each subcommand's own option
+parsing runs. `work_cli.rendering.fail()` asserts rather than defaults when the var was never set,
+so a `gw work` command that skips `json_option()` fails loudly in its own test suite instead of
+silently never emitting an envelope; `errors.fail()`'s `json_mode=`/`command=` arguments are
+deprecated and ignored.
 
-This is scoped to the opted-in command families: `gw help --json`'s own `{"status": "error", ...}` failure
-shape (`cli.py`) predates this and is deliberately not converged onto it — `status` collides with
-`work_status`/`document_status` elsewhere in the work lane, and reconciling the two shapes is out of
-scope for this item.
+### Under `--json`, stderr carries only `-v`/`-vv` logging
+
+stdout carries exactly one document, and stderr carries no free text a caller would have to separate
+from it — without `-v`/`-vv`, a caller may merge the streams with `2>&1`. When `json_option()`'s
+callback sees `--json` it starts `stderr_capture`, which points `sys.stderr` and fd 2 (inherited by
+child processes) at a temp file until the command ends; `-v`/`-vv` handlers are
+retargeted at the real fd 2 and keep logging there. Warnings and notes go through
+`json_output.diagnostic()` (`work_cli.rendering.warn` and the provenance guard among its callers),
+which collects them while no document is out (an `exit_error()` that comes after the document is already out
+keeps its exit code, and its message is written nowhere — deliberately: the payload already carries the
+substance, and a second document or stray stderr line would break the one-document contract). `emit()` merges the collected lines, then whatever the
+capture caught, into the object document's `warnings` (created last when absent; a line already
+there is not repeated); a refusal's `exit_error()` puts them in the envelope's `error.warnings`
+instead. With nothing collected the payload is byte-identical, so the JSON goldens never move. A
+line nothing could merge (no document, an array document, a diagnostic after the document) is
+written to stderr when the command ends: warnings are never dropped. That is why a command whose
+projection is an array emits through `json_output.emit_items()` instead: `gw config list --json` and
+`gw wiki proposals --json` print `{"items": [...], "warnings": [...]}` (D-003), while the `gw_wire`
+projection, and gw-serve's use of it, stay the bare array. `gw version --json` prints `{"cli":
+"gw-cli", "version": "…"}` (`gw_wire.identity`) — the identity the plugin's SessionStart hook probes
+once per session.
+
+`cli.run()` (the body of the `gw` console script's `main()`) runs Typer in non-standalone mode and covers what no command body can: under `--json` (the recorded mode, or failing that the exact token `--json` before any `--` in argv), a Click usage error becomes a `usage` envelope with Click's exit code, an abort a `refused` envelope (`Aborted!`, exit 1), and an uncaught exception an `internal` envelope (exit 1, traceback in `payload.traceback`), or a traceback on stderr when the command already emitted its document. An interrupt (Ctrl-C, which Typer turns into exit 130) with no document out becomes a `refused` envelope (`Interrupted`, exit 130). In human mode it prints exactly what Typer's standalone mode would and re-raises uncaught exceptions. Each call first resets the JSON mode (`json_output.reset_json_mode()`), so an earlier in-process call cannot leak into a root-level usage error that fires before the root callback. It wraps the invocation in `json_output.deferred_cleanup()`, which owns the end of the command: the command context's close callback then does nothing, so lines collected or captured before a crash or interrupt still land in the envelope's `error.warnings` rather than spilling to stderr as the context closes mid-exception, and on exit `json_output.finish()` flushes what nothing merged and stops `stderr_capture` (which a usage error after `--json`'s callback would otherwise leave running). Without `run()` (an in-process `CliRunner` call) the close callback is the safety net and does the same `finish()`. `gw help --json` failures use the same envelope (reason `usage`, exit 2).
 
 ### Formatting — delegate for `graph`, bespoke everywhere else (D-003)
 
@@ -164,6 +190,10 @@ builder, and one `format_<kind>` per graph entity kind, built for exactly the `G
 (`build`/`describe`/`find`/`export`) delegate directly to that: each command resolves a `GraphTarget`,
 calls one core function, and routes the returned `output`/`error` strings to stdout/stderr before
 exiting `result.exit_code` — no behavior beyond routing (ADR 2026-08-13-command-modules rule 5).
+Under `--json` (`describe`, `find`) the same routing goes through the JSON machinery: `output`, core's
+compact single-line JSON, leaves through `json_output.emit_encoded()` (byte-for-byte unless lines were
+collected and the document is an object, then re-encoded compactly with them in `warnings`), and
+`error` becomes the refusal envelope on stdout through `exit_error()`, exit code unchanged.
 
 Every `--json` result is a projection from `gw_wire` (`work`, `wiki`, `config`, `util`),
 imported directly — never re-exported — and encoded by `json_output.encode` (`indent=2`). The
@@ -202,8 +232,9 @@ points it at; it was never wired to a write-side flag and there is nothing to bu
 
 ### The provenance guard (`provenance.py`)
 
-`warn_if_stale_routing()` warns, on stderr only, when the running `gw`'s routing code
-(`gw_kernel` / `work-tracker-okf`) was loaded from a different checkout than the one the
+`warn_if_stale_routing()` warns — through `json_output.diagnostic()`, so on stderr in human mode
+and in the document's `warnings` under `--json`, never on stdout — when the running `gw`'s routing
+code (`gw_kernel` / `work-tracker-okf`) was loaded from a different checkout than the one the
 current working directory belongs to *and* that other checkout's routing sources genuinely differ
 by git content (not just "is a different worktree" — that alone would fire on nearly every
 invocation and be filtered out as noise). It only fires at call sites that are actually
@@ -228,8 +259,10 @@ this package; tests patch the real `gw_kernel.workspace.discovery.resolve` via
 ### Verbose logging (`logging_config.py`)
 
 `-v`/`-vv` installs stderr-only logging handlers (INFO / DEBUG on the root logger), idempotently —
-stdout stays clean so `gw -v scan ... --json | jq` still works. The fan-out trace logger
-(`subagents_io.pool.trace`) gets its own handler with a bare `%(message)s` formatter and
-`propagate=False`, so live per-item completion lines during `gw scan`/orchestration stay
-byte-identical to what `gw util trace` renders from the JSONL file afterward — don't let a future
-formatter change on the root handler leak a level/name prefix into that stream.
+stdout stays clean so `gw -v scan ... --json | jq` still works. Under `--json` these handlers are
+the one thing that still writes to the real stderr: `stderr_capture` retargets them past its
+capture. The fan-out trace logger (`subagents_io.pool.trace`) gets its own handler with a bare
+`%(message)s` formatter and `propagate=False`, so live per-item completion lines during `gw
+scan`/orchestration stay byte-identical to what `gw util trace` renders from the JSONL file
+afterward — don't let a future formatter change on the root handler leak a level/name prefix into
+that stream.

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from typing import TextIO
 
 # Must match subagents_io.pool's own trace logger name (`__name__ + ".trace"`).
 _FANOUT_TRACE_LOGGER = "subagents_io.pool.trace"
@@ -59,6 +60,18 @@ def configure_verbose_logging(verbosity: int) -> None:
 
     for noisy in ("boto3", "botocore", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def retarget(stream: TextIO) -> None:
+    """Point every handler this module installed at *stream*.
+
+    `stderr_capture` uses this so `-v`/`-vv` logging keeps reaching the real
+    stderr while a `--json` command's own stderr is captured.
+    """
+    for name in ("", _FANOUT_TRACE_LOGGER):
+        for handler in logging.getLogger(name or None).handlers:
+            if getattr(handler, _HANDLER_FLAG, False) and isinstance(handler, logging.StreamHandler):
+                handler.setStream(stream)
 
 
 def _has_gw_handler(logger: logging.Logger) -> bool:

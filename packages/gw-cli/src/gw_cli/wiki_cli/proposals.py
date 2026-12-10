@@ -14,13 +14,13 @@ from gw_wire.wiki import proposal_decide_payload, proposal_file_payload, proposa
 from okf_ext.proposals import ApplyResult, Decision, Write
 
 from gw_cli.errors import fail, fail_on
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, emit_items, json_option
 from gw_cli.wiki_cli.errors import exit_error
 from gw_cli.workspace_resolution import resolve_workspace
 
 
 def proposals(
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """List open proposals."""
@@ -32,7 +32,9 @@ def proposals(
 
     payload = proposals_payload(found)
     if json_output:
-        typer.echo(encode(payload))
+        # `{items, warnings}`, not the bare array gw-serve returns: warnings
+        # collected under `--json` need a place in the document (D-003).
+        emit_items(payload)
         return
     if not payload:
         typer.echo("no open proposals")
@@ -51,7 +53,7 @@ def _report(
 ) -> None:
     """One success rendering for all three verbs."""
     if json_output:
-        typer.echo(encode(payload))
+        emit(payload)
         return
     members = [write.member for write in writes] if dry_run else ([] if result is None else list(result.written))
     if not members:
@@ -73,7 +75,7 @@ def _decide(
     note: str | None = None,
 ) -> None:
     """Record one human decision against a proposal target."""
-    layout = resolve_workspace(workspace, json_mode=json_output, command=command)
+    layout = resolve_workspace(workspace)
     try:
         run = run_proposal_decide(
             layout,
@@ -113,12 +115,12 @@ def file_proposal(
     rationale: str = typer.Option("", "--rationale"),
     evidence: list[str] | None = typer.Option(None, "--evidence"),  # noqa: B008 -- Typer CLI declaration
     dry_run: bool = typer.Option(False, "--dry-run", help="Plan without writing proposal files."),
-    json_output: bool = typer.Option(False, "--json", help="Print the proposal projection instead of text."),
+    json_output: bool = json_option("Print the proposal projection instead of text."),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """File or merge one source's proposal for a page of one type."""
     command = "wiki proposal file"
-    layout = resolve_workspace(workspace, json_mode=json_output, command=command)
+    layout = resolve_workspace(workspace)
     source: dict[str, Any] = {"id": identifier, "resource": resource}
     if rationale:
         source["rationale"] = rationale
@@ -156,7 +158,7 @@ def approve(
     target: str = typer.Argument(...),
     note: str = typer.Option("", "--note", help="Reviewer note recorded on the verified entry."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Plan without writing proposal files."),
-    json_output: bool = typer.Option(False, "--json", help="Print the proposal projection instead of text."),
+    json_output: bool = json_option("Print the proposal projection instead of text."),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Approve the proposal identified by TARGET."""
@@ -175,7 +177,7 @@ def reject(
     target: str = typer.Argument(...),
     note: str = typer.Option("", "--note", help="Reviewer note recorded on the verified entry."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Plan without writing proposal files."),
-    json_output: bool = typer.Option(False, "--json", help="Print the proposal projection instead of text."),
+    json_output: bool = json_option("Print the proposal projection instead of text."),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Reject the proposal identified by TARGET."""
@@ -195,7 +197,7 @@ def supersede(
     by_page: str = typer.Option(..., "--by-page", help="Bundle path of the page or proposal target that replaces it."),
     note: str = typer.Option("", "--note", help="Reviewer note recorded on the verified entry."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Plan without writing proposal files."),
-    json_output: bool = typer.Option(False, "--json", help="Print the proposal projection instead of text."),
+    json_output: bool = json_option("Print the proposal projection instead of text."),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Supersede the proposal identified by TARGET with another page."""

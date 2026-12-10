@@ -19,7 +19,7 @@ from gw_wire.util import surface_page_payload
 from gw_cli import exit_codes
 from gw_cli.errors import exit_error
 from gw_cli.introspection import TyperCommand, command_to_help_entry
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.util_cli.describe import walk_registered
 from gw_cli.workspace_resolution import resolve_workspace
 
@@ -39,7 +39,7 @@ def surface_page_sections() -> str:
 def surface_page(
     apply: bool = typer.Option(False, "--apply", help="Write the page when it is stale; without it, only report."),
     workspace: str = typer.Option("", "--workspace", help="Workspace root; defaults to discovery."),
-    json_output: bool = typer.Option(False, "--json", help="Emit the plan as JSON."),
+    json_output: bool = json_option("Emit the plan as JSON."),
 ) -> None:
     """Report (or with --apply, fix) drift in the generated gw CLI surface reference page."""
     layout = resolve_workspace(workspace)
@@ -50,7 +50,7 @@ def surface_page(
         exit_error(str(exc), cause=exc)
 
     if json_output:
-        typer.echo(encode(surface_page_payload(plan, applied=applied)))
+        emit(surface_page_payload(plan, applied=applied))
     elif plan.status == "refused":
         typer.echo(f"refused: {plan.detail}")
     elif plan.status == "current":

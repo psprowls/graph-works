@@ -230,7 +230,7 @@ def test_log_json_still_reports_a_refused_write(monkeypatch: pytest.MonkeyPatch,
     assert result.exit_code != 0
     payload = json.loads(result.stdout)
     assert payload["written"] is False
-    assert "log entry was not written" in result.stderr
+    assert result.stderr == ""
 
 
 def test_log_forwards_a_nonempty_detail_unchanged(monkeypatch: pytest.MonkeyPatch, initialized_workspace: Path) -> None:

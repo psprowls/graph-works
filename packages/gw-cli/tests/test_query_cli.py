@@ -425,20 +425,24 @@ def test_query_real_bedrock_adapter_logs_rejections_without_uncaught_error(
     result = runner.invoke(
         app, ["query", "--query", "word", "--backend", backend, "--json", "--workspace", str(initialized_workspace)]
     )
-    assert "Error raised by inference endpoint" in result.stderr
-    assert "Traceback" in result.stderr  # Logged by the provider, not an uncaught CLI exception.
+    # Under --json the provider's stderr logging moves into the document's warnings.
+    assert result.stderr == ""
+    doc = json.loads(result.stdout)
     assert len(calls[0]) == 32_000
     if persistent:
         assert result.exit_code == 1
         assert isinstance(result.exception, SystemExit)
-        assert result.stdout == ""
-        assert "Error: Page large: Embedding input token limit" in result.stderr
+        assert "Page large: Embedding input token limit" in doc["error"]["message"]
+        logged = "\n".join(doc["error"]["warnings"])
         assert len(calls) == 15 and len(calls[-1]) == 1
     else:
         assert result.exit_code == 0, result.output
         assert result.exception is None
-        assert json.loads(result.stdout)["top_pages"][0]["path"] == "large"
+        assert doc["top_pages"][0]["path"] == "large"
         assert [len(t) for t in calls] == [32_000, 16_000, 4]
+        logged = "\n".join(doc["warnings"])
+    assert "Error raised by inference endpoint" in logged
+    assert "Traceback" in logged  # Logged by the provider, not an uncaught CLI exception.
 
 
 def _concepts(root: Path) -> None:
@@ -498,7 +502,7 @@ def test_query_embedding_failure_is_a_lexical_brief_with_a_warning(
     payload = json.loads(result.stdout)
     assert payload["retrieval"] == "lexical"
     assert payload["warnings"] == ["embedding unavailable: RuntimeError: no credentials"]
-    assert "Warning: embedding unavailable" in result.stderr
+    assert result.stderr == ""
 
 
 def test_query_unknown_page_is_an_error_exit(monkeypatch: pytest.MonkeyPatch, initialized_workspace: Path) -> None:

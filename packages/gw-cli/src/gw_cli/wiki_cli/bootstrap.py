@@ -11,7 +11,7 @@ from gw_kernel import InitError, apply_init, plan_init
 from gw_kernel.workspace.discovery import resolve_root
 from gw_wire.wiki import bootstrap_payload, bootstrap_plan_payload
 
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.wiki_cli.errors import exit_error
 
 
@@ -20,7 +20,7 @@ def bootstrap(
     workspace: str = typer.Option("", "--workspace"),
     repo_root: str = typer.Option("", "--repo-root"),
     dry_run: bool = typer.Option(False, "--dry-run"),
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
 ) -> None:
     """Create a graph-works workspace if it has not been initialized yet."""
     # `--repo-root` reaches `plan_init` unvalidated: the path need not exist and
@@ -39,14 +39,14 @@ def bootstrap(
 
     if dry_run:
         if json_output:
-            typer.echo(encode(bootstrap_plan_payload(plan)))
+            emit(bootstrap_plan_payload(plan))
         else:
             typer.echo(plan.diff() or "nothing to do")
         return
 
     result = apply_init(plan)
     if json_output:
-        typer.echo(encode(bootstrap_payload(result)))
+        emit(bootstrap_payload(result))
     else:
         typer.echo(result.diff() or "nothing to do")
     if not result.ok:

@@ -137,7 +137,7 @@ def test_lint_mechanical_errors_remain_machine_readable_but_fail(
 
     assert result.exit_code == exit_codes.GENERIC
     assert json.loads(result.stdout)["ok"] is False
-    assert "lint failed" in result.stderr
+    assert result.stderr == ""
 
 
 def test_lint_runtime_errors_exit_cleanly(monkeypatch: pytest.MonkeyPatch, initialized_workspace: Path) -> None:
@@ -256,5 +256,5 @@ def test_lint_refuses_a_missing_repository_checkout(initialized_workspace: Path)
     result = runner.invoke(app, ["wiki", "lint", "--json", "--workspace", str(initialized_workspace)])
 
     assert result.exit_code == exit_codes.GENERIC
-    assert result.stdout == ""
-    assert "repositories.code" in result.stderr
+    assert result.stderr == ""
+    assert "repositories.code" in json.loads(result.stdout)["error"]["message"]

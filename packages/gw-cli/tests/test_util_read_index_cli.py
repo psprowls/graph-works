@@ -153,9 +153,14 @@ def test_unsettled_new_members_exit_nonzero_without_clean_report(
         patch.setattr(readindex, "reconcile", capture)
         result = invoke(initialized_workspace, *flags)
     assert result.exit_code == exit_codes.GENERIC, result.output
-    assert result.stdout == ""
-    assert result.stderr.startswith("Error: ")
-    assert all(mid in result.stderr for mid in new_ids)
+    if json_mode:
+        assert result.stderr == ""
+        reported = json.loads(result.stdout)["error"]["message"]
+    else:
+        assert result.stdout == ""
+        assert result.stderr.startswith("Error: ")
+        reported = result.stderr
+    assert all(mid in reported for mid in new_ids)
     assert len(indexes) == 1
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         indexes[0].connection.execute("SELECT 1")
@@ -196,8 +201,8 @@ def test_maintenance_error_uses_shared_helper(
     monkeypatch.setattr(module, "run_read_index", boom)
     result = invoke(initialized_workspace, flag, "--json")
     assert result.exit_code == exit_codes.GENERIC
-    assert result.stdout == ""
-    assert "Error: maintenance refused" in result.stderr
+    assert result.stderr == ""
+    assert json.loads(result.stdout)["error"]["message"] == "maintenance refused"
 
 
 @pytest.mark.parametrize("json_mode", [False, True])

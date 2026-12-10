@@ -169,7 +169,8 @@ def test_incomplete_or_malformed_dep_is_refused_before_core(workspace: Path, spe
     assert result.exit_code == exit_codes.GENERIC
     doc = json.loads(result.stdout)
     assert set(doc) == {"error"} and doc["error"]["reason"] == "usage"
-    assert spec in result.stderr
+    assert spec in doc["error"]["message"]
+    assert result.stderr == ""
 
 
 def test_file_refusal_emits_the_envelope(workspace: Path) -> None:
@@ -196,7 +197,8 @@ def test_file_refusal_emits_the_envelope(workspace: Path) -> None:
     assert set(doc) == {"error"}
     assert doc["error"]["reason"] == "refused"
     assert doc["error"]["payload"]["refusal"] == "invalid-effort"
-    assert "refused" in result.stderr
+    assert "refused" in doc["error"]["message"]
+    assert result.stderr == ""
 
 
 @pytest.mark.parametrize("json_mode", [False, True])
@@ -230,7 +232,10 @@ def test_file_incomplete_apply_names_the_blocking_member_not_the_item(workspace:
     )
 
     assert result.exit_code != 0
-    last_line = [line for line in result.stderr.splitlines() if line.strip()][-1]
+    if json_mode:
+        last_line = json.loads(result.stdout)["error"]["message"]
+    else:
+        last_line = [line for line in result.stderr.splitlines() if line.strip()][-1]
     assert "log.md" in last_line
     assert "feature-second-item" not in last_line
 
@@ -242,7 +247,7 @@ def test_file_incomplete_apply_names_the_blocking_member_not_the_item(workspace:
         assert error["payload"]["failures"]
 
 
-def test_file_json_keeps_warnings_on_stderr(workspace: Path) -> None:
+def test_file_json_carries_warnings_in_the_payload(workspace: Path) -> None:
     result = runner.invoke(
         app,
         [
@@ -259,8 +264,9 @@ def test_file_json_keeps_warnings_on_stderr(workspace: Path) -> None:
             "--json",
         ],
     )
-    assert result.exit_code == 0 and json.loads(result.stdout)["warnings"]
-    assert "words kept" in result.stderr
+    assert result.exit_code == 0
+    assert any("words kept" in warning for warning in json.loads(result.stdout)["warnings"])
+    assert result.stderr == ""
 
 
 def test_filing_a_child_without_affects_warns_and_succeeds(workspace: Path) -> None:
@@ -285,7 +291,7 @@ def test_filing_a_child_without_affects_warns_and_succeeds(workspace: Path) -> N
     )
     assert result.exit_code == 0, result.output
     assert any("no `affects` declared" in warning for warning in json.loads(result.stdout)["warnings"])
-    assert "no `affects` declared" in result.stderr
+    assert result.stderr == ""
 
 
 def test_advance_applies_by_default_and_accepts_released_at(workspace: Path) -> None:
@@ -321,7 +327,7 @@ def test_advance_from_plan_reports_affects_drift_and_succeeds(workspace: Path, d
         "affects drift: the plan names 1 path(s) outside `affects`: packages/b/x.py. Suggested widening: packages/b"
     )
     assert payload["warnings"] == [warning]
-    assert warning in result.stderr
+    assert result.stderr == ""
     assert _fm(workspace, path)["phase"] == ("plan" if dry_run else "execute")
 
 
@@ -348,7 +354,8 @@ def test_invalid_date_emits_a_usage_envelope(workspace: Path) -> None:
     doc = json.loads(result.stdout)
     assert set(doc) == {"error"}
     assert doc["error"]["reason"] == "usage" and doc["error"]["payload"] is None
-    assert "expected YYYY-MM-DD" in result.stderr
+    assert "expected YYYY-MM-DD" in doc["error"]["message"]
+    assert result.stderr == ""
 
 
 def test_reparent_live_apply_leaves_lane_indexes_untouched(workspace: Path) -> None:
@@ -504,7 +511,7 @@ def test_incomplete_path_apply_emits_the_envelope(workspace: Path, monkeypatch: 
     assert set(doc) == {"error"}
     assert doc["error"]["reason"] == "incomplete-apply"
     assert doc["error"]["payload"]["failures"] == ["stale snapshot"]
-    assert "stale snapshot" in result.stderr
+    assert doc["error"]["warnings"] == ["stale snapshot"]
 
 
 def test_adopt_live_apply_leaves_lane_indexes_untouched(workspace: Path) -> None:
@@ -614,7 +621,7 @@ def test_archive_incomplete_apply_emits_the_envelope(workspace: Path, monkeypatc
     assert set(doc) == {"error"}
     assert doc["error"]["reason"] == "incomplete-apply"
     assert doc["error"]["payload"]["failures"] == ["stale lane index"]
-    assert "stale lane index" in result.stderr
+    assert doc["error"]["warnings"] == ["stale lane index"]
 
 
 def test_every_advance_refusal_family_and_an_unknown_next_path_exit_nonzero(workspace: Path) -> None:
@@ -647,7 +654,8 @@ def test_every_advance_refusal_family_and_an_unknown_next_path_exit_nonzero(work
     for args, expected_fragment in cases:
         result = runner.invoke(app, args)
         assert result.exit_code != 0, (args, result.output)
-        assert expected_fragment in result.stderr, (args, result.stderr)
+        assert result.stderr == "", (args, result.stderr)
+        assert expected_fragment in json.loads(result.stdout)["error"]["message"], (args, result.stdout)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="exercises a Windows exclusive file handle (C4)")
@@ -724,7 +732,8 @@ def test_return_refuses_an_item_that_is_not_at_finish(workspace: Path) -> None:
     path = file_item(workspace, "Beta")
     result = runner.invoke(app, ["work", "advance", path, "--return", "--workspace", str(workspace), "--json"])
     assert result.exit_code != 0
-    assert "return-not-available" in result.stderr
+    assert "return-not-available" in json.loads(result.stdout)["error"]["message"]
+    assert result.stderr == ""
 
 
 @pytest.mark.parametrize(
@@ -775,7 +784,8 @@ def test_return_scope_without_return_uses_the_core_refusal(workspace: Path) -> N
     error = json.loads(result.stdout)["error"]
     assert error["reason"] == "refused"
     assert error["payload"]["refusal"]["reason"] == "return-scope-invalid"
-    assert "return-scope-invalid" in result.stderr
+    assert "return-scope-invalid" in error["message"]
+    assert result.stderr == ""
     assert page.read_bytes() == before
 
 
@@ -860,8 +870,10 @@ def test_touch_active_work_degraded_write_warns_and_exits_zero(
 
     result = runner.invoke(app, ["work", "touch-active-work", path, "--json", "--workspace", str(workspace)])
     assert result.exit_code == 0
-    assert json.loads(result.stdout)["pointer_path"] is None
-    assert "active-work pointer was not written" in result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["pointer_path"] is None
+    assert any("active-work pointer was not written" in warning for warning in payload["warnings"])
+    assert result.stderr == ""
 
 
 def test_touch_active_work_human_mode_reports_the_phase_on_success(workspace: Path) -> None:
@@ -968,7 +980,8 @@ def test_advance_skip_gate_bypasses_one_refusal_and_reports_it(workspace: Path) 
     base = ["work", "advance", path, "--workspace", str(workspace), "--json"]
     refused = runner.invoke(app, [*base, "--skip-gate", "worktree-missing"])
     assert refused.exit_code != 0
-    assert "gate-bypass-invalid" in refused.stderr
+    assert "gate-bypass-invalid" in json.loads(refused.stdout)["error"]["message"]
+    assert refused.stderr == ""
     bypassed = runner.invoke(app, [*base, "--skip-gate", "worktree-missing", "--reason", "r", "--actor", "pat"])
     assert bypassed.exit_code == 0, bypassed.output
     payload = json.loads(bypassed.stdout)

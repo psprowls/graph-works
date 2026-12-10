@@ -236,9 +236,10 @@ def test_drift_only_is_rejected_under_the_claude_code_default_backend(
     )
 
     assert result.exit_code == 1
-    assert result.stdout == ""
-    assert "--only" in result.stderr
-    assert "claude_code" in result.stderr
+    assert result.stderr == ""
+    message = json.loads(result.stdout)["error"]["message"]
+    assert "--only" in message
+    assert "claude_code" in message
 
 
 def test_drift_reports_pipeline_runtime_errors_without_a_traceback(

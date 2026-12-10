@@ -25,7 +25,7 @@ from okf_ext.tags import VOCABULARY_FILENAME
 from okf_ext.tags import inventory as tag_inventory
 
 from gw_cli import exit_codes
-from gw_cli.json_output import encode
+from gw_cli.json_output import diagnostic, emit, json_option
 from gw_cli.wiki_cli.errors import exit_error
 from gw_cli.workspace_resolution import resolve_workspace
 
@@ -34,7 +34,7 @@ tags_app = typer.Typer(name="tags", help="Tag inventory, retention policy, and g
 
 @tags_app.command(name="inventory")
 def inventory_command(
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Report every tag the vault carries, with its page count."""
@@ -46,7 +46,7 @@ def inventory_command(
 
     payload = tag_inventory_payload(result)
     if json_output:
-        typer.echo(encode(payload))
+        emit(payload)
         return
 
     typer.echo(f"{payload['total_tags']} distinct tags across {payload['tagged_pages']} tagged pages")
@@ -129,7 +129,7 @@ def apply_command(
             exit_error(str(exc), cause=exc)
         typer.echo(f"{phase}: wrote {len(result.written)} pages")
         for failure in result.failed:
-            typer.echo(f"  {failure.path}: {failure.kind}: {failure.error}", err=True)
+            diagnostic(f"  {failure.path}: {failure.kind}: {failure.error}")
         incomplete = incomplete or not result.ok
 
     if incomplete:
@@ -138,7 +138,7 @@ def apply_command(
 
 @tags_app.command(name="gate")
 def gate_command(
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Exit non-zero if the vault carries a tag the vocabulary does not know."""
@@ -149,7 +149,7 @@ def gate_command(
         exit_error(str(exc), cause=exc)
 
     if json_output:
-        typer.echo(encode(tags_undeclared_payload(missing)))
+        emit(tags_undeclared_payload(missing))
     elif missing:
         for tag in missing:
             typer.echo(tag)

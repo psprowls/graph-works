@@ -16,6 +16,7 @@ The interface band's shared projection layer. Band: interface (above
 | `outcome` | `Verdict`, `Outcome`, `classify()` — the one outcome classifier both interfaces map. |
 | `util` | `log_payload`, `log_read_payload`, `platform_payload`, `surface_page_payload`, `tokens_payload`, `line_endings_payload`. |
 | `repo` | `repo_add_payload`, `repo_restore_payload`, `repo_advance_payload`. |
+| `identity` | `version_payload` — an interface's own name and version (`gw version --json`). |
 | `events` | Identity-only change-event and sequenced batch projections for SSE. |
 | `jsonable` | `jsonable()`, the `default=str` rule applied before encoding. |
 

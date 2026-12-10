@@ -462,6 +462,8 @@ test-plugin: preflight
     bash tests/test-execute-return-docs.sh
     echo "--- test-no-stage-artifact-literals"
     bash tests/test-no-stage-artifact-literals.sh
+    echo "--- test-no-identity-preamble"
+    bash tests/test-no-identity-preamble.sh
     echo "--- codex/test-marketplace-manifest"
     bash tests/codex/test-marketplace-manifest.sh
     echo "--- codex/test-package-codex-plugin"

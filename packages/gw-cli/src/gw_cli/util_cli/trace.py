@@ -27,6 +27,7 @@ from subagents_io.trace import (
 )
 
 from gw_cli.errors import exit_error
+from gw_cli.json_output import diagnostic
 
 
 def _render_warning(warning: TraceWarning) -> str:
@@ -83,7 +84,7 @@ def trace(
         exit_error(str(exc), cause=exc)
 
     for warning in trace_file.warnings:
-        typer.echo(_render_warning(warning), err=True)
+        diagnostic(_render_warning(warning))
 
     records: Sequence[Mapping[str, Any]] = trace_file.records
     if expand:

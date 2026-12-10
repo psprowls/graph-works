@@ -14,15 +14,13 @@ repo's `.claude/settings.local.json`; `gw` is the sole writer of those.
 
 ## Ground rules
 
-- Run `gw` from the repo. `gw` being on PATH doesn't prove it's this repo's build —
-  a stale entry point can own the name. Verify identity, not presence: `gw util
-  describe-surface --json >/dev/null 2>&1 || echo "gw is not gw-cli —
-  use: uv run --package gw-cli gw ..."`.
+- Run `gw` from the repo.
 - When step 0 finds no workspace, Q1–Q3 and the apply step are required — that's the
   creation path, not a toggle. The feature questions after it (Q4) are optional: "No"
   runs nothing and moves on.
-- If a `gw` command errors, show the user the exact stderr and stop that step — do
-  not improvise file edits.
+- If a `gw` command errors, show the user the exact error — its stderr, or under
+  `--json` the `error` envelope on stdout — and stop that step; do not improvise
+  file edits.
 - Never commit anything except the one `AGENTS.md` pathspec commit in Describe the
   workspace. `gw` writes working-tree files only.
 

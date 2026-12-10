@@ -121,7 +121,8 @@ def test_refused_decision_emits_the_envelope(workspace: tuple[Path, str, str]) -
     doc = json.loads(result.stdout)
     assert set(doc) == {"error"}
     assert doc["error"]["reason"] == "refused"
-    assert "refused" in result.stderr
+    assert "refused" in doc["error"]["message"]
+    assert result.stderr == ""
 
 
 def test_overturn_files_a_path_native_follow_up(workspace: tuple[Path, str, str]) -> None:

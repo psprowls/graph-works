@@ -11,13 +11,13 @@ from gw_kernel.workspace.lint_repos import lint_repositories
 from gw_wiki.lint_drift.lint import run_lint
 from gw_wire.wiki import lint_payload
 
-from gw_cli.json_output import encode
+from gw_cli.json_output import emit, json_option
 from gw_cli.wiki_cli.errors import exit_error
 from gw_cli.workspace_resolution import resolve_workspace
 
 
 def lint(
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: bool = json_option(),
     workspace: str = typer.Option("", "--workspace"),
 ) -> None:
     """Run the workspace's mechanical and semantic lint pipeline.
@@ -38,7 +38,7 @@ def lint(
         exit_error(str(exc), cause=exc)
 
     if json_output:
-        typer.echo(encode(lint_payload(report)))
+        emit(lint_payload(report))
     else:
         typer.echo(report.render())
     if not report.ok:

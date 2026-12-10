@@ -25,7 +25,7 @@ Frontmatter, as `okf_ext.proposals` reads and writes it:
 
 Create-vs-update is **derived** from whether `target` is a member right now. Fresh filing supports every type in the proposal pool: each schema under `.gw/schema/` that sets `x-okf-accept-proposals: true`. A type set to `false` is locked and can never be targeted; an absent key is outside the pool, and any other value refuses the type. Preserve legacy recorded targets unless a retarget is explicitly reviewed.
 
-Before any authoring or filing, read `gw wiki proposals --json` and check `type_refusal` (null or `{path, kind, detail}`), then route on resolved `type` (the canonical destination type or null), not raw `target_type`. Legacy notes can resolve through a uniquely owned target directory. Stop on a non-null `type_refusal` or null `type`; report locked, refused or unknown types. Only an ambiguity asks which kind: explicitly record the chosen `target_type` on the note before retrying resolution.
+Before any authoring or filing, read `gw wiki proposals --json` (records under `items`, collected diagnostics under `warnings`) and check each record's `type_refusal` (null or `{path, kind, detail}`), then route on resolved `type` (the canonical destination type or null), not raw `target_type`. Legacy notes can resolve through a uniquely owned target directory. Stop on a non-null `type_refusal` or null `type`; report locked, refused or unknown types. Only an ambiguity asks which kind: explicitly record the chosen `target_type` on the note before retrying resolution.
 
 Bodies come in two shapes, and both are legitimate:
 
@@ -56,7 +56,7 @@ Set `export GRAPH_WORKS_DIR=<workspace>` first.
 | Archive spent notes | `gw wiki archive` |
 | Verify | `gw wiki lint` |
 
-**The argument is the `target`, not the filename.** `approve` and `reject` resolve their argument by normalized target path — `adrs/0013-some-page.md`, `docs/explanations/byte-fidelity.md` — never by the note's own slug. If the user hands you a filename, resolve it first: read `gw wiki proposals --json`, find the record whose `member` matches, and call the command with that record's exact `target`.
+**The argument is the `target`, not the filename.** `approve` and `reject` resolve their argument by normalized target path — `adrs/0013-some-page.md`, `docs/explanations/byte-fidelity.md` — never by the note's own slug. If the user hands you a filename, resolve it first: read `gw wiki proposals --json`, find the record in `items` whose `member` matches, and call the command with that record's exact `target`.
 
 ## Step-by-step
 

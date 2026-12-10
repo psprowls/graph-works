@@ -230,7 +230,7 @@ def test_ask_write_failures_have_json_envelopes(
             "payload": None,
         }
     }
-    assert result.stderr == f"Error: {error}\n"
+    assert result.stderr == ""
 
 
 def test_dry_run_human_output_writes_nothing(workspace: Path) -> None:

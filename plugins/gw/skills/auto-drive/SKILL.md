@@ -29,11 +29,6 @@ handle and goes back down through `reply --id` (see §4.3); an `escalation`
 through `send --to dispatch:<id>` instead (see §4.4) — `reply` on that
 handle reaches a passive mailbox, not the worker.
 
-`gw` being on PATH doesn't prove it's this repo's build — a stale entry point can
-own the name. Verify identity, not presence: `gw util describe-surface --json
->/dev/null 2>&1 || echo "gw is not gw-cli — use: uv run --package
-gw-cli gw …"`.
-
 ## 0. Preconditions
 
 Check once at the start of the session. Any failure stops with a plain
@@ -50,10 +45,10 @@ explanation — no degraded mode, no partial loop:
    on every orchestration command whose output this skill reads by field
    name. An older Orca rejects `--full` as an unknown flag; stop and tell the
    user to upgrade Orca.
-3. `gw` resolvable **as this repo's build**: `gw util describe-surface --json
-   >/dev/null 2>&1` exits 0. If it doesn't — absent from PATH, or present but
-   naming a different CLI — fall back to `uv run --package gw-cli gw
-   --help` from the workspace's repo root.
+3. `gw` resolvable **as this repo's build**: if this session's context
+   carries a SessionStart line starting `WARNING: the gw on PATH is` (the
+   `not gw-cli` line, or the `an older gw-cli` one), use
+   `uv run --package gw-cli gw …` for every gw call; do not probe again.
 4. Workspace resolves: `GRAPH_WORKS_DIR` is set, or discovery from cwd
    succeeds. `gw work status` fails loudly if not — treat that failure as a
    precondition failure, not a mid-loop error.

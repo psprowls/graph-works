@@ -185,7 +185,7 @@ def test_ingest_refusal_prints_its_payload_then_exits_one(
 
     assert result.exit_code == exit_codes.GENERIC
     assert json.loads(result.stdout)["refusals"] == ["sources/demo.md: target-exists: already ingested"]
-    assert "ingest was refused" in result.stderr
+    assert result.stderr == ""
 
 
 def test_ingest_reports_optional_degradation_without_failing(
@@ -223,7 +223,7 @@ def test_ingest_reports_optional_degradation_without_failing(
     assert "suggestion phase degraded: planner unavailable" in result.stderr
 
 
-def test_ingest_reports_apply_time_suggestion_degradation_in_json_and_stderr(
+def test_ingest_reports_apply_time_suggestion_degradation_in_json_not_stderr(
     monkeypatch: pytest.MonkeyPatch, initialized_workspace: Path, tmp_path: Path
 ) -> None:
     """Optional proposal write failures must be visible without failing ingest."""
@@ -268,7 +268,7 @@ def test_ingest_reports_apply_time_suggestion_degradation_in_json_and_stderr(
     ]
     assert result.exit_code == 0
     assert json.loads(result.stdout)["warnings"] == expected
-    assert result.stderr == "".join(f"Warning: {warning}\n" for warning in expected)
+    assert result.stderr == ""
 
 
 @pytest.mark.parametrize(

@@ -30,8 +30,7 @@ directions.
 
 ## Rider: brainstorming
 
-**What it carries.** `--project-dir <workspace>` for the visual companion, plus
-the spec STOP line.
+**What it carries.** `--project-dir <workspace>` for the visual companion, the never-skip and never-build lines, and the spec STOP line with its approval clause.
 
 Stock's `--project-dir <path>` stores companion session files under
 `<path>/.superpowers/brainstorm/`. Passing the workspace keeps them there
@@ -51,8 +50,14 @@ carries the flag; the stock companion document resolves the path.
 > files in the graph-works workspace instead of `/tmp`, where they are swept
 > away between sessions.
 >
+> **This dispatch is an explicit request for brainstorming.** Never offer to skip it or "just dive in".
+>
+> **This stage never builds.** It always ends in a design doc at the brief's `artifact.path`: a short one for a small change, the full one for a project. That holds even when the request reads like a quick, clear task. Never write product code here.
+>
 > STOP after writing the spec — do not invoke writing-plans. This is a single
 > pipeline stage; the workflow skill advances the item.
+>
+> Writing the spec includes the builder check (for a project) and the approval of the doc. That approval is the human's when one is attending. In an unattended stage it is your own call, recorded as the dispatch tail says.
 >
 > An exit-advance refusal is an escalation to the human or coordinator; do not alter a valid design artifact to silence citation lint.
 

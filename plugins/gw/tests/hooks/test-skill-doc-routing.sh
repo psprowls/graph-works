@@ -333,6 +333,18 @@ assert_output \
     "present" "gw config sync" \
     "$out"
 
+# Superpowers v7 brainstorming has no Spike/Bounded/Architectural triage and
+# no clarifying-questions phase: it sizes the work at its Size the Work step
+# (work/tech-debt-brainstorming-v7-alignment, D-001). The v6 vocabulary is
+# asserted absent so it cannot creep back.
+assert_output \
+    "namespaced brainstorming: auto-file clause uses v7 sizing, not v6 paths" \
+    "nested" "required" \
+    "sized as a project${US}Size the Work${US}A quick task or a small change files nothing" \
+    "Architectural${US}clarifying questions" \
+    "present" "gw config sync" \
+    "$out"
+
 # --- 3c. no stage-artifact filename in the injected context -----------------
 # Filenames are configured (pipeline.artifacts); the hook names the stage and
 # points at gw work next instead (epic ledger D-016). The owned directory is

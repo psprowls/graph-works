@@ -256,7 +256,7 @@ another stage, same as the stock skill it replaces.
 
 | Skill | Stage | Carries |
 |---|---|---|
-| `brainstorming` | design | `--project-dir <workspace>` for the visual companion, plus the spec STOP line |
+| `brainstorming` | design | `--project-dir <workspace>` for the visual companion, never-skip and never-build lines, plus the spec STOP line |
 | `systematic-debugging` | design (bug) | A self-sufficient stop before stock Phase 4 (implementation) |
 | `writing-plans` | plan | A self-sufficient Execution-Handoff stop |
 | `planning-epics` | plan (epic) | Its STOP line |

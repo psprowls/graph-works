@@ -239,6 +239,12 @@ assert_skill_dir "epic-design" \
 # a session quietly not filing anything.
 assert_contains "skills/file/SKILL.md" "## Auto-file mode (hook-triggered)" \
     "the file skill carries the section the hook's auto-file clause names"
+# Auto-file follows superpowers v7 brainstorming's sizing
+# (work/tech-debt-brainstorming-v7-alignment, D-001).
+assert_contains "skills/file/SKILL.md" "Auto-file applies only to work brainstorming sizes as **a project**" \
+    "gw:file auto-file is scoped to v7 projects"
+assert_contains "skills/file/SKILL.md" "at the Size the Work step" \
+    "gw:file files at v7's Size the Work step"
 
 # The grace-period protocol doc is referenced by GRACE_PERIOD_TAIL and must
 # document the key CLI calls that workers use to implement it.
@@ -431,6 +437,10 @@ assert_not_matches "skills/workflow/SKILL.md" 'Archive `<work-path>` now\?' \
     "workflow's Terminal handling asks no archive question"
 assert_not_matches "skills/workflow/references/editing-work-items.md" 'offer `/gw:archive' \
     "the editing guide does not tell a model to offer /gw:archive"
+# Superpowers v7 brainstorming has no Spike/Bounded/Architectural triage
+# (work/tech-debt-brainstorming-v7-alignment, D-001).
+assert_not_matches "skills/file/SKILL.md" "Architectural|clarifying questions" \
+    "gw:file carries no v6 brainstorming vocabulary"
 assert_contains "skills/workflow/SKILL.md" 'This skill never runs `/gw:archive`' \
     "workflow's Terminal handling points at /gw:archive without running it"
 assert_contains "skills/workflow/SKILL.md" "/gw:archive <work-path>" \
@@ -628,6 +638,22 @@ assert_contains "skills/ingest/SKILL.md" "never fall through to the single-file 
 assert_contains "skills/workflow/references/brief-riders.md" \
     "An exit-advance refusal is an escalation to the human or coordinator" \
     "design riders escalate exit refusals instead of altering valid artifacts"
+# Superpowers v7 brainstorming (work/tech-debt-brainstorming-v7-alignment, D-002, D-003).
+assert_contains "skills/workflow/references/brief-riders.md" \
+    "> **This dispatch is an explicit request for brainstorming.**" \
+    "brainstorming rider forbids v7's skip offer"
+assert_contains "skills/workflow/references/brief-riders.md" \
+    "> **This stage never builds.**" \
+    "brainstorming rider forbids building in the design stage"
+assert_contains "skills/workflow/references/brief-riders.md" \
+    "Writing the spec includes the builder check" \
+    "brainstorming rider's STOP waits for the builder check and approval"
+assert_contains "skills/workflow/references/brief-riders.md" \
+    "In an unattended stage it is your own call" \
+    "brainstorming rider never demands a human in an unattended stage"
+assert_contains "skills/workflow/references/brief-riders.md" \
+    "> STOP after writing the spec — do not invoke writing-plans. This is a single" \
+    "brainstorming rider STOP literal is unchanged"
 assert_contains "skills/workflow/SKILL.md" "**Out-of-scope findings.**" \
     "workflow step 3 carries the universal findings instruction"
 assert_contains "skills/workflow/SKILL.md" 'Never pass `--parent-path` naming this item or any ancestor' \

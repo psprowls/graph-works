@@ -34,7 +34,8 @@ _ATTEND_BASE = (
     "This is an attended stage: the human answers its questions in this terminal. Ask them here, "
     "the ordinary way, even where your Orca preamble says to use `orca orchestration ask` -- do "
     "not route this stage's questions through the coordinator, and do not use `gw work ask`. "
-    "Before your first question, send exactly one notice: `orca orchestration send --from "
+    "Before your first message that waits on the human, send exactly one notice: "
+    "`orca orchestration send --from "
     '<your --from> --dispatch-capability <yours> --type escalation --subject "Needs you at '
     '<your --from handle>" --body "{path} {phase}: waiting for the human in this terminal." '
     "--task-id <yours> --dispatch-id <yours>`."

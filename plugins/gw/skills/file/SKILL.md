@@ -73,15 +73,17 @@ anchor points.
 **Mode check.** If the brainstorming invocation carries a work-item brief (a
 title / kind / summary block) or the line *"STOP after writing the spec"*, a work
 item already exists and the pipeline is driving. Do not auto-file; do nothing
-here at all. Auto-file applies to the **Architectural** path only — a Spike or a
-Bounded task writes no spec document and files nothing.
+here at all.
+Auto-file applies only to work brainstorming sizes as **a project**. A quick
+task (no doc) or a small change (short doc) files nothing.
 
 ### Anchor 1 — file now, on one confirm
 
 Unlike the interactive flow above, auto-file does not prompt field by field. It
 **derives** title, kind, summary, stable name, `affects` and effort from the
-opening request and presents them in a single confirm, after exploring project
-context and before asking the clarifying questions:
+conversation so far and presents them in a single confirm,
+at the Size the Work step, once the work is sized as a project and before the
+full written design:
 
 > "I'll track this as a work item — **title** / **kind** / **summary** / name:
 > **stable words** / affects / effort. Good, or adjust? (or say 'don't file')"
@@ -106,14 +108,17 @@ Run it with `--dry-run` first; on a `repo unresolved:` warning, ask for the
 repository in the same confirm and add `--repo <name>`.
 
 Read `path` from the JSON result and announce: *"Auto-filed as `<work-path>`."*
-Then continue the ordinary brainstorming flow — clarifying questions, approaches,
-sectioned design — unchanged.
+Then continue the ordinary brainstorming flow — the written design, the builder
+check, approval — unchanged.
 
 **Error fallback:** if `gw work file` fails (a duplicate path, a validation
 error), report the error verbatim and fall back to plain brainstorming with no
 work item. Do not block the session.
 
 ### The Epic/Release hand-off
+
+When brainstorming finds the work is really several independent projects,
+propose `Epic` as the kind in the confirm.
 
 **When the confirmed kind is `Epic` or `Release`, stop after filing.** Do not
 continue the brainstorming flow. Emit exactly:

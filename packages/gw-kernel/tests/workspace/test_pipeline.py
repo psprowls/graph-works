@@ -317,3 +317,10 @@ def test_notify_line_names_no_vendor_and_only_the_path_placeholder() -> None:
     for word in ("Codex", "Claude", "write_stdin", "yield_ms", "Orca"):
         assert word not in line
     assert re.findall(r"\{(\w+)\}", line) == ["path", "path"]
+
+
+def test_attend_tail_pings_before_first_waiting_message() -> None:
+    # Superpowers v7 brainstorming may open with a short design awaiting
+    # approval rather than a question (work/tech-debt-brainstorming-v7-alignment, D-004).
+    assert "Before your first message that waits on the human, send exactly one notice" in pipeline.ATTEND_TAIL
+    assert "Before your first question" not in pipeline.ATTEND_TAIL

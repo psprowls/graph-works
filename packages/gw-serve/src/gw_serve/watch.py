@@ -23,9 +23,10 @@ import watchfiles
 from config_io import PROJECTION_FILENAME
 from gw_kernel.events import Change, ChangeEvent, EventKind, classify
 from gw_kernel.workspace.discovery import resolve
-from gw_kernel.workspace.dispatch_config import load_dispatch_config
+from gw_kernel.workspace.dispatch_config import dispatch_document_paths
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
+from gw_kernel.workspace.loadouts import loadouts_dir
 
 from gw_serve.coalesce import build_batch, net_changes
 from gw_serve.hub import Hub
@@ -35,7 +36,7 @@ STEP_MS = 300
 DEBOUNCE_MS = 800
 BACKOFF_START = 1.0
 BACKOFF_MAX = 30.0
-_REWATCH_TOKENS = frozenset({"manifest", "manifest-local"})
+_REWATCH_TOKENS = frozenset({"manifest", "manifest-local", "loadout-folder"})
 
 RawBatch = set[tuple[watchfiles.Change, str]]
 AwatchFn = Callable[..., AsyncIterator[RawBatch]]
@@ -51,24 +52,31 @@ class WatchSets:
     config_dirs: tuple[Path, ...]
     config_paths: frozenset[Path]
     dispatch_documents: tuple[Path, Path] | None
+    loadouts_dir: Path
 
 
 def watch_sets(layout: WorkspaceLayout, dispatch_documents: tuple[Path, Path] | None) -> WatchSets:
     paths = {layout.cache_dir / PROJECTION_FILENAME, layout.manifest_path, layout.local_manifest_path}
     if dispatch_documents is not None:
         paths.update(dispatch_documents)
+    folder = loadouts_dir(layout)
+    # The folder's own creation or removal shows in its parent, which is always watched.
+    dirs = {path.parent for path in paths} | {folder.parent}
+    if folder.is_dir():
+        dirs.add(folder)
     return WatchSets(
         bundle_dir=layout.bundle_dir,
-        config_dirs=tuple(sorted({path.parent for path in paths})),
+        config_dirs=tuple(sorted(dirs)),
         config_paths=frozenset(paths),
         dispatch_documents=dispatch_documents,
+        loadouts_dir=folder,
     )
 
 
 def load_state(root: Path) -> tuple[WorkspaceLayout, WatchSets]:
     layout = resolve(workspace=root)
-    dispatch = load_dispatch_config(layout)
-    return layout, watch_sets(layout, (dispatch.shared_path, dispatch.local_path))
+    # Only the paths: a broken rule file or loadout must not stop the watch, or fixing it goes unnoticed.
+    return layout, watch_sets(layout, dispatch_document_paths(layout))
 
 
 def bundle_filter(bundle_dir: Path) -> Callable[[watchfiles.Change, str], bool]:
@@ -84,9 +92,14 @@ def bundle_filter(bundle_dir: Path) -> Callable[[watchfiles.Change, str], bool]:
     return keep
 
 
-def config_filter(paths: frozenset[Path]) -> Callable[[watchfiles.Change, str], bool]:
+def config_filter(paths: frozenset[Path], loadouts: Path | None = None) -> Callable[[watchfiles.Change, str], bool]:
     def keep(change: watchfiles.Change, path: str) -> bool:
-        return Path(path) in paths
+        candidate = Path(path)
+        if candidate in paths:
+            return True
+        if loadouts is None:
+            return False
+        return candidate == loadouts or (candidate.parent == loadouts and candidate.suffix == ".md")
 
     return keep
 
@@ -99,7 +112,7 @@ def path_exists(path: str) -> bool:
 
 
 def _classify(layout: WorkspaceLayout, sets: WatchSets, path: PurePath, change: Change) -> ChangeEvent | None:
-    return classify(layout, path, change, dispatch_documents=sets.dispatch_documents)
+    return classify(layout, path, change, dispatch_documents=sets.dispatch_documents, loadouts_dir=sets.loadouts_dir)
 
 
 async def flush(
@@ -209,7 +222,13 @@ async def watch_workspace(
                     loop(state.sets.bundle_dir, keep=bundle_filter(state.sets.bundle_dir), recursive=True)
                 )
                 if config_dirs:
-                    group.create_task(loop(*config_dirs, keep=config_filter(state.sets.config_paths), recursive=False))
+                    group.create_task(
+                        loop(
+                            *config_dirs,
+                            keep=config_filter(state.sets.config_paths, state.sets.loadouts_dir),
+                            recursive=False,
+                        )
+                    )
                 await inner.wait()
         except* Exception as group_error:
             first = group_error.exceptions[0]

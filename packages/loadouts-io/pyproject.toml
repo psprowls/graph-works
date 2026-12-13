@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "loadouts-io"
+version = "0.1.0"
+description = "Loadouts: read a folder of agent launch profiles (shared and local layers) into a listing of loadouts with their findings."
+authors = [
+  { name = "Patrick Sprowls", email = "psprowls@gmail.com" },
+]
+readme = "README.md"
+requires-python = ">=3.12"
+# Exactly one runtime dependency: frontmatter is read with ruamel.yaml in safe
+# mode (a loadout file is not an OKF concept, so okf-io is not used). A second
+# is a scope decision, made deliberately in tests/test_package.py. The floor
+# matches config-io's and okf-io's.
+dependencies = [
+  "ruamel.yaml>=0.18",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/loadouts_io"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

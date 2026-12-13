@@ -117,8 +117,23 @@ write_projection() {
             else
                 printf '        "exists": true,\n        "sha256": "%s"\n' "$input_sha"
             fi
-            if [ "$name" = "local" ]; then printf '      }\n'; else printf '      },\n'; fi
+            if [ "$name" = "local" ] && [ -z "${LOADOUT_INPUTS:-}" ]; then printf '      }\n'; else printf '      },\n'; fi
         done
+        # LOADOUT_INPUTS: newline-separated "<file>|<path>|<sha or ->" extra records.
+        if [ -n "${LOADOUT_INPUTS:-}" ]; then
+            local rows=() row i
+            while IFS= read -r row; do rows+=("$row"); done <<< "$LOADOUT_INPUTS"
+            for i in "${!rows[@]}"; do
+                IFS='|' read -r lo_file lo_path lo_sha <<< "${rows[$i]}"
+                printf '      "loadout:%s": {\n        "path": "%s",\n' "$lo_file" "$lo_path"
+                if [ "$lo_sha" = "-" ]; then
+                    printf '        "exists": false,\n        "sha256": null\n'
+                else
+                    printf '        "exists": true,\n        "sha256": "%s"\n' "$lo_sha"
+                fi
+                if [ "$i" -eq $((${#rows[@]} - 1)) ]; then printf '      }\n'; else printf '      },\n'; fi
+            done
+        fi
         printf '    }\n'
         printf '  }\n'
         printf '}\n'
@@ -419,6 +434,26 @@ assert_output \
     "$ws_fresh/okf/<work-path>/references/" "" \
     "absent" "" \
     "$out"
+
+# Extra loadout input records are checked like the four fixed ones.
+ws_lo="$(make_workspace ws_lo)"
+mkdir -p "$ws_lo/loadouts"
+printf -- '---\nagent: claude\n---\n' > "$ws_lo/loadouts/fast.md"
+lo_sha="$(sha256_of "$ws_lo/loadouts/fast.md")"
+LOADOUT_INPUTS="fast.md|$ws_lo/loadouts/fast.md|$lo_sha
+fast.local.md|$ws_lo/loadouts/fast.local.md|-" \
+    write_projection "$ws_lo" "$(sha256_of "$ws_lo/workspace.yaml")"
+out="$(run_hook "$TEST_ROOT" "$MATCHING_PAYLOAD" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" GRAPH_WORKS_DIR="$ws_lo")"
+assert_output "loadout inputs unchanged: no staleness notice" "nested" "required" "" "gw config sync" "absent" "" "$out"
+printf -- '---\nagent: claude\nmodel: haiku\n---\n' > "$ws_lo/loadouts/fast.md"
+out="$(run_hook "$TEST_ROOT" "$MATCHING_PAYLOAD" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" GRAPH_WORKS_DIR="$ws_lo")"
+assert_output "edited loadout file: staleness notice names it" "nested" "required" \
+    "" "" "present" "graph-works-config-stale${US}loadouts/fast.md${US}gw config sync" "$out"
+printf -- '---\nagent: claude\n---\n' > "$ws_lo/loadouts/fast.md"
+printf -- '---\nagent: claude\n---\n' > "$ws_lo/loadouts/fast.local.md"
+out="$(run_hook "$TEST_ROOT" "$MATCHING_PAYLOAD" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" GRAPH_WORKS_DIR="$ws_lo")"
+assert_output "added local loadout file: staleness notice names it" "nested" "required" \
+    "" "" "present" "graph-works-config-stale${US}fast.local.md${US}gw config sync" "$out"
 
 # A missing source fingerprint now requires refresh while routing still injects.
 ws_nullsha="$(make_workspace ws_nullsha)"

@@ -9,13 +9,14 @@ The interface band's shared projection layer. Band: interface (above
 
 | Module | Holds |
 |---|---|
-| `work` | `gw work` projections (`next_payload`, `advance_payload`, `item_payload`, …) plus `next_blockers` and the private fragments they share. |
+| `work` | `gw work` projections (`next_payload`, `advance_payload`, `item_payload`, …) plus `next_blockers` and the private fragments they share. Loadout keys: `loadout` on `next_payload` (`NextResult.loadout`, present only when a loadout is in force: name, content hash, dropped parts, warnings), on each `orchestrate_payload` dispatch (null when none), on `dispatch_payload`'s result (`applied` or `unconfirmed`, detail, warnings) and, inside a dispatch profile, as the loadout name with provenance reason `loadout`; never an `env` value. |
 | `wiki` | bootstrap, scan, ingest, query, lint, drift, stats, proposal, tag and `page_payload` projections. |
 | `config` | `resolved_payload`, `resolved_list_payload`, `hooks_payload`, `projection_payload`. |
 | `errors` | `REASONS` and `error_envelope()` — the refusal envelope both interfaces emit. |
 | `outcome` | `Verdict`, `Outcome`, `classify()` — the one outcome classifier both interfaces map. |
 | `util` | `log_payload`, `log_read_payload`, `platform_payload`, `surface_page_payload`, `tokens_payload`, `line_endings_payload`. |
 | `repo` | `repo_add_payload`, `repo_restore_payload`, `repo_advance_payload`. |
+| `loadout` | `loadout_list_payload`, `loadout_show_payload`, `resolved_loadout_payload`, `source_payload`, `finding_payload`, `launch_material_payload`, `loadout_resolve_payload`, `loadout_resolve_refusal_payload`, `loadout_launch_preview_payload` (a launch dry run: program, arguments, settings and process `env` with every value masked as `<set>`, warnings, hash, folder) — a loadouts listing, a resolution (resolved loadout or failing findings), a source and a loadout finding; one section per verb. |
 | `identity` | `version_payload` — an interface's own name and version (`gw version --json`). |
 | `events` | Identity-only change-event and sequenced batch projections for SSE. |
 | `jsonable` | `jsonable()`, the `default=str` rule applied before encoding. |

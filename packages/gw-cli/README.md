@@ -189,9 +189,27 @@ line. `--file` defaults to `auto` (`references/guidance-<phase>.md` under the
 item's owned directory); pass a path to write elsewhere, or `--file ""` to
 skip the write. Guidance warnings never change the exit code.
 
+## Loadouts: launch and resume
+
+`gw loadout launch <name>` starts the loadout's agent (Claude or Codex) in this terminal and folder. Every launch saves a snapshot of the loadout as it resolved (values, plugins, settings, model, effort), keyed by its content hash, and prints to standard error, after any warnings and before the agent starts, the command that reopens the session: `gw loadout resume <start of the hash>` (at least 8 characters, and only as many more as it takes to match one snapshot at that moment). `--model`, `--effort` and `--prompt` override the loadout for this launch (`--prompt ""` starts with no prompt). `--dry-run [--json]` shows the program, arguments, settings (every `env` value as `<set>`) and warnings the launch would use, writes and starts nothing, and needs neither a terminal nor the agent on `PATH`. `--worktree <folder> [--focus] [--json]` instead opens the session in a new Orca terminal in that existing folder (`.` for here; no worktree is created), in the background unless `--focus` switches to it, and prints the terminal's handle (`--json` prints it as JSON); `--focus` needs `--worktree`, and `--json` needs `--dry-run` or `--worktree`.
+
+`gw loadout resume <loadout or hash> [<conversation>] [--prompt TEXT] [--dry-run] [--json]` reopens a past conversation with the plugins, settings, model and effort it was launched with, even after the loadout file has changed. A loadout name uses its most recently saved snapshot, whoever launched it, and prints its hash and when it was saved; a hash, or the start of one (8 or more characters) that matches only one snapshot, picks that snapshot, and a start that matches several is refused with the matches listed. A name wins over a hash. With no snapshot, a name resolves the current loadout file, saves a snapshot and warns; a hash is refused and nothing starts. With a conversation the agent goes straight to it; without one the agent's own picker opens (Claude `--resume`, Codex `resume`). gw keeps no list of conversations. A conversation that starts with `-` is refused (usage error, exit 2) before anything is written or started, because the agent would read it as an option. The loadout's own initial prompt is never sent; `--prompt` is sent as the next message and needs a conversation. `--model` and `--effort` are not accepted. `--dry-run` shows the command and writes nothing. With `--worktree <folder> [--focus] [--json]` it reopens the conversation in a new Orca terminal in that existing folder, on exactly the snapshot chosen; a `--prompt` is handed to the terminal in a private, owner-only file in the workspace cache that the new session reads once and deletes before the agent starts (it never appears in a command given to Orca, and is deleted if the terminal cannot be opened); `--dry-run` writes no such file.
+
+Known limits:
+
+- A name means the latest launch of that loadout, not the launch that started a particular conversation; use the hash to pin one.
+- Orca resuming a terminal tab by itself restarts the agent without the loadout's plugins, settings, model and effort; `gw loadout resume` is the way back to them.
+- Claude's picker lists the conversations of the current folder, so run `gw loadout resume` from the folder the session was started in.
+- Two launches that differ only in an `env` value share a hash, and the later one's values are kept.
+- Nothing prunes old snapshots or settings files from the cache.
+
 ## Platform
 
 The CLI supports POSIX and Windows. `gw agent-config show` injects the current
 POSIX user ID to resolve Claude's ownership-sensitive local settings location;
 Windows uses Claude's starting-directory location and does not call `os.getuid`.
 Run `gw util platform` for the live per-capability platform report.
+
+`gw-claude` (a second console command, not a `gw` verb) is the one platform difference in launching: on POSIX it replaces its own process with `claude` (`os.execv`); on Windows a process cannot replace itself, so it runs `claude` as a child and passes on its exit code. It imports only the standard library until it has found a workspace, and any failure starts `claude` with the original arguments. `gw_cli/__init__.py` must stay free of imports, because a console script imports its module's parent packages before its own code runs.
+
+`gw loadout launch` and `gw loadout resume` share that process handling: on POSIX it replaces `gw` with `claude` (or `codex`, with the loadout's `env` laid over the environment); on Windows it runs the agent as a child and passes on its exit code. It needs a terminal on standard input and output, and refuses (naming `--worktree` and `--dry-run`) before writing anything when it has none. Unlike `gw-claude`, any failure is an error and nothing starts. With `--worktree <folder>` it needs no terminal: it opens the session in a new Orca terminal in that existing folder instead, and the command typed into that terminal (shell-quoted with POSIX rules, so Windows shells are a known limit) needs `gw` on the terminal's `PATH`.

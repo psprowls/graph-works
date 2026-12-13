@@ -97,12 +97,7 @@ Do not replace the expectation with a fresh phase to make a stale action pass.
   or no `--descend` was requested, report the blocker, list the open children
   from `child_rollup.open_paths` suggesting `/gw:workflow <child-path>` for
   each, and **stop** (nothing to advance).
-- Otherwise announce the dispatch: item title, kind, phase, and the stage skill
-  from `action.skill`. Also report `dispatch.profile`'s selected agent, model,
-  and reasoning effort (`default` for null), with their winning entries from
-  `dispatch.provenance`. This is reporting only: an attended workflow cannot
-  change the current session's agent, model, effort, or permissions, and must
-  not present a notice as if it performed a reroute.
+- Otherwise announce the dispatch: item title, kind, phase, and the stage skill from `action.skill`. Also report `dispatch.profile`'s selected agent, model, and reasoning effort (`default` for null) and its `loadout` (`none` for null), with their winning entries from `dispatch.provenance`. This is reporting only: an attended workflow cannot change the current session's agent, model, effort, or permissions, and must not present a notice as if it performed a reroute.
 
 ### 2. Apply the dispatch transition (when present)
 

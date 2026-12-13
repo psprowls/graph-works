@@ -176,6 +176,7 @@ if [ -f "$PROJECTION" ]; then
         /^    "dispatch_inputs": \{/ { inside=1; next }
         inside && /^    }/ { inside=0 }
         inside && /^      "(manifest|manifest_local|shared|local)": \{/ { name=$0; path=""; exists=""; hash=""; count++ }
+        inside && /^      "loadout:[a-z0-9.-]+": \{/ { name=$0; path=""; exists=""; hash="" }
         inside && /"path":/ { path=$0; sub(/^ *"path": "/,"",path); sub(/",?$/,"",path) }
         inside && /"exists":/ { exists=$0; sub(/^ *"exists": /,"",exists); sub(/,$/,"",exists) }
         inside && /"sha256":/ { hash=$0; sub(/^ *"sha256": /,"",hash); gsub(/[",]/,"",hash) }

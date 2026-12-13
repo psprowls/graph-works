@@ -107,6 +107,13 @@ ROOT_REGISTRY: tuple[RootEntry, ...] = (
         "repo_app",
     ),
     RootEntry(
+        "loadout",
+        "group",
+        "Agent launch profiles (loadouts) kept in this workspace's loadouts folder.",
+        "gw_cli.loadout_cli.main",
+        "loadout_app",
+    ),
+    RootEntry(
         "util",
         "group",
         "Diagnostics: platform/log/line-endings/read-index/tokens/trace and the surface freeze.",

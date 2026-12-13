@@ -109,6 +109,11 @@ ALLOWLIST = {
     ): "Stray convention documents, one shallow config-dir directory",
     ("packages/gw-kernel/src/gw_kernel/read_session/location.py", "prune_siblings", "glob"): "Read-index cache files",
     (
+        "packages/gw-kernel/src/gw_kernel/workspace/launch_snapshots.py",
+        "list_launch_snapshots",
+        "glob",
+    ): "Launch snapshot cache files, one shallow cache directory",
+    (
         "packages/gw-pipeline/src/gw_pipeline/transactions.py",
         "_fsync_entry",
         "iterdir",

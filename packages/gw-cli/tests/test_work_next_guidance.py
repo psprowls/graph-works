@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from click.testing import Result
 from gw_cli.cli import app
-from gw_pipeline.guidance import assembly
+from gw_pipeline.guidance import assembly, render
 from gw_work.commands import OFF_WARNING
 from typer.testing import CliRunner
 
@@ -89,7 +89,7 @@ def test_text_mode_prints_one_summary_line(workspace: Path) -> None:
     target = _seed(workspace)
     result = _run(workspace)
     assert result.exit_code == 0
-    assert "guidance: 1 entries, " in result.stdout and f"→ {target}" in result.stdout
+    assert "guidance: 1 ledger decision, " in result.stdout and f"→ {target}" in result.stdout
 
 
 def test_text_mode_none(workspace: Path) -> None:
@@ -127,9 +127,15 @@ def test_a_claim_matching_the_design_is_selected_at_plan(workspace: Path) -> Non
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["guidance_warnings"] == []
-    assert [(e["kind"], e["id"], e["why"]) for e in payload["guidance"]] == [("claim", "C1", "text match")]
-    assert payload["guidance_file"] == str(target) and "**C1** The walker parses tokens." in target.read_text(
-        encoding="utf-8"
+    assert [(e["kind"], e["id"], e["why"], e["score"]) for e in payload["guidance"]] == [
+        ("claim", "C1", "text match", None)
+    ]
+    assert payload["guidance_judged"] is False
+    assert payload["guidance_file"] == str(target)
+    packet = target.read_text(encoding="utf-8")
+    assert packet.startswith(f"# Guidance packet: plan: {ITEM}\n\n## Selected claims and decisions\n\n")
+    assert packet.endswith(
+        f"{render.NOT_JUDGED_SENTENCE}\n\n- The walker parses tokens. ([Overview](/explanations/walker.md), C1)\n"
     )
 
 
@@ -160,7 +166,7 @@ def test_the_text_line_leaves_out_an_unknown_token_figure(workspace: Path, monke
     monkeypatch.setattr(assembly, "count_tokens", no_tokenizer)
     result = _run(workspace)
     assert result.exit_code == 0, result.output
-    assert f"guidance: 1 entries → {target}" in result.stdout
+    assert f"guidance: 1 ledger decision → {target}" in result.stdout
     assert "tokens →" not in result.stdout
 
 
@@ -171,6 +177,7 @@ def test_off_by_default_json(workspace: Path) -> None:
     payload = json.loads(result.stdout)
     assert payload["guidance"] == []
     assert payload["guidance_warnings"] == ["guidance off (workflow.guidance)"]
+    assert "guidance_judged" in payload and payload["guidance_judged"] is None
     assert payload["guidance_warnings"] == [OFF_WARNING]
     assert payload["guidance_file"] is None
     assert not target.exists()

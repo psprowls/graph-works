@@ -106,7 +106,12 @@ def test_a_claim_matching_the_design_is_selected_end_to_end(tmp_path: Path) -> N
     assert result.guidance is not None and result.guidance.warnings == ()
     assert [(e.kind, e.id, e.why) for e in result.guidance.entries] == [("claim", "C1", "text match")]
     assert result.guidance.selection is not None and len(result.guidance.selection.candidates) == 2
-    assert result.guidance_file is not None and "**C1**" in result.guidance_file.read_text(encoding="utf-8")
+    assert result.guidance.judged is False
+    assert result.guidance_file is not None
+    packet = result.guidance_file.read_text(encoding="utf-8")
+    assert packet.startswith(f"# Guidance packet: plan: {CHILD}\n")
+    assert "## Selected claims and decisions" in packet
+    assert "- The walker parses tokens. ([Overview](/explanations/walker.md), C1)\n" in packet
 
 
 def test_none_target_returns_entries_and_writes_nothing(tmp_path: Path) -> None:

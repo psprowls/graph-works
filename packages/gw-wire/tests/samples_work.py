@@ -112,11 +112,13 @@ def next_result(*, full: bool) -> object:
                         path="/adrs/x.md",
                         id="D1",
                         why="package directory packages/a",
-                        text="- **D1** x",
+                        text="- x ([X](/adrs/x.md), D1)",
                         tokens=5,
+                        score=None,
                     ),
                 ),
                 warnings=("no graph",),
+                judged=False,
             )
             if full
             else None

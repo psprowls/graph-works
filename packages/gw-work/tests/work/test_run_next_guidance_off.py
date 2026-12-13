@@ -71,6 +71,7 @@ def test_off_by_default_returns_the_empty_shape(tmp_path: Path) -> None:
     assert result.guidance.phase == "design"
     assert result.guidance.entries == ()
     assert result.guidance.warnings == (OFF_WARNING,)
+    assert result.guidance.judged is None
     assert result.guidance.rendered == "" and result.guidance.tokens == 0
     assert result.guidance_file is None
 

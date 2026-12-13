@@ -84,6 +84,7 @@ def test_render_next_uses_path_and_work_status(capsys: pytest.CaptureFixture[str
         "guidance": [],
         "guidance_warnings": [],
         "guidance_file": None,
+        "guidance_judged": None,
         "repository_notes": [],
         "blockers": [],
         "carried_context": {"slots": {}, "warnings": []},
@@ -105,7 +106,7 @@ def test_render_commit_handles_missing_sha_and_silent_skips(capsys: pytest.Captu
 
 
 def test_render_next_guidance_line_when_assembled_but_not_written(capsys: pytest.CaptureFixture[str]) -> None:
-    entry = {"path": "/adrs/x.md", "id": "D1", "kind": "claim", "why": "w", "tokens": 5}
+    entry = {"path": "/adrs/x.md", "id": "D1", "kind": "claim", "why": "w", "tokens": 5, "score": None}
     payload = {
         "selected_path": "work/feature-a",
         "kind": "Feature",
@@ -120,12 +121,13 @@ def test_render_next_guidance_line_when_assembled_but_not_written(capsys: pytest
         "guidance": [entry, entry],
         "guidance_warnings": [],
         "guidance_file": None,
+        "guidance_judged": None,
         "repository_notes": [],
         "blockers": [],
         "carried_context": {"slots": {}, "warnings": []},
     }
     rendering.render_next(SimpleNamespace(warnings=(), guidance=SimpleNamespace(tokens=12)), payload)
-    assert "  guidance: 2 entries, 12 tokens → not written\n" in capsys.readouterr().out
+    assert "  guidance: 2 selected (not judged), 12 tokens → not written\n" in capsys.readouterr().out
 
 
 def test_render_next_prints_repository_notes_after_warnings(capsys: pytest.CaptureFixture[str]) -> None:
@@ -143,6 +145,7 @@ def test_render_next_prints_repository_notes_after_warnings(capsys: pytest.Captu
         "guidance": [],
         "guidance_warnings": ["no graph"],
         "guidance_file": None,
+        "guidance_judged": None,
         "repository_notes": ["repository demo: advance pin"],
         "carried_context": {"slots": {}, "warnings": []},
         "blockers": [],
@@ -200,6 +203,7 @@ def test_dense_human_renderers_cover_every_optional_group(capsys: pytest.Capture
             "guidance": [{"path": "/adrs/x.md", "id": "D1", "kind": "claim", "why": "w", "tokens": 5}],
             "guidance_warnings": ["no graph"],
             "guidance_file": "/tmp/guidance-design.md",
+            "guidance_judged": False,
             "repository_notes": [],
             "carried_context": {"slots": {}, "warnings": []},
             "blockers": ["one\ntwo"],
@@ -313,7 +317,7 @@ def test_dense_human_renderers_cover_every_optional_group(capsys: pytest.Capture
     assert "workspace-prepare" not in captured.out
     assert "CONTRADICTION" in captured.out
     assert "partial" in captured.err
-    assert "  guidance: 1 entries, 2,870 tokens → /tmp/guidance-design.md\n" in captured.out
+    assert "  guidance: 1 selected (not judged), 2,870 tokens → /tmp/guidance-design.md\n" in captured.out
     assert "no graph" in captured.err
 
 
@@ -427,6 +431,7 @@ def _next_payload(carried: dict[str, object]) -> dict[str, object]:
         "guidance": [],
         "guidance_warnings": [],
         "guidance_file": None,
+        "guidance_judged": None,
         "repository_notes": [],
         "blockers": [],
         "carried_context": carried,
@@ -594,3 +599,40 @@ def test_check_envelope_reason_is_the_verdict(verdict: Verdict, capsys: pytest.C
         )
     error = json.loads(capsys.readouterr().out)["error"]
     assert (error["reason"], error["message"], error["payload"]) == (verdict, f"{verdict}-message", {"a": 1})
+
+
+def _summary(entries: list[dict[str, object]], *, judged: bool | None, file: str | None = "/g.md") -> dict[str, object]:
+    return {"guidance": entries, "guidance_judged": judged, "guidance_file": file}
+
+
+LEDGER_ENTRY = {"path": "/l.md", "id": "D-001", "kind": "ledger", "why": "own ledger", "tokens": 3, "score": None}
+CLAIM_ENTRY = {"path": "/a.md", "id": "C1", "kind": "claim", "why": "text match", "tokens": 3, "score": None}
+ADR_ENTRY = {"path": "/adrs/a.md", "id": "D1", "kind": "decision", "why": "text match", "tokens": 3, "score": None}
+
+
+@pytest.mark.parametrize(
+    ("entries", "judged", "tokens", "line"),
+    [
+        ([LEDGER_ENTRY, LEDGER_ENTRY], None, 640, "2 ledger decisions, 640 tokens → /g.md"),
+        ([LEDGER_ENTRY], None, 5, "1 ledger decision, 5 tokens → /g.md"),
+        ([CLAIM_ENTRY, ADR_ENTRY, CLAIM_ENTRY], False, 812, "3 selected (not judged), 812 tokens → /g.md"),
+        (
+            [LEDGER_ENTRY, LEDGER_ENTRY, CLAIM_ENTRY, ADR_ENTRY, CLAIM_ENTRY],
+            False,
+            1812,
+            "2 ledger decisions, 3 selected (not judged), 1,812 tokens → /g.md",
+        ),
+        ([LEDGER_ENTRY, CLAIM_ENTRY], True, 9, "1 ledger decision, 1 selected (judged), 9 tokens → /g.md"),
+        ([LEDGER_ENTRY, CLAIM_ENTRY], False, None, "1 ledger decision, 1 selected (not judged) → /g.md"),
+    ],
+)
+def test_the_guidance_line_counts_ledger_decisions_and_selected_entries_apart(
+    entries: list[dict[str, object]], judged: bool | None, tokens: int | None, line: str
+) -> None:
+    assert rendering._guidance_summary(_summary(entries, judged=judged), tokens) == line
+
+
+def test_the_guidance_line_names_an_unwritten_packet() -> None:
+    assert rendering._guidance_summary(_summary([LEDGER_ENTRY], judged=None, file=None), None) == (
+        "1 ledger decision → not written"
+    )

@@ -1,6 +1,7 @@
 """Deterministic guidance assembly for `gw work next` (epic decision 8).
 
-Two streams, claims then answered ledger decisions. Claims are selected at
+Two streams, the answered ledger decisions that bind the item, then the
+selected claims and ADR decisions, in packet order. Claims are selected at
 plan and execute only: the three that best match the item's text
 (`guidance.selection`). Every ledger decision that binds the item is delivered
 (`guidance.ledger`). Nothing here raises for a content reason, a read failure
@@ -31,7 +32,6 @@ from gw_pipeline.guidance.render import (
     Candidate,
     GuidanceEntry,
     claim_block,
-    page_heading,
     render_guidance,
 )
 from gw_pipeline.guidance.selection import SELECTING_STAGES, TEXT_MATCH, Selection, select, stage_query
@@ -89,6 +89,9 @@ class Guidance:
     rendered: str  # the file body; "" when entries is empty
     tokens: int | None  # count_tokens(rendered); None when counting failed
     selection: Selection | None = None  # None when the stage selects nothing or selection was skipped
+    #: None when selection did not run; False when it ran and no judge's result
+    #: was used, even if nothing was admitted; True only when one was (D-003).
+    judged: bool | None = None
 
 
 def build_guidance(
@@ -98,12 +101,13 @@ def build_guidance(
     item_path: str,
     warnings: Sequence[str] = (),
     selection: Selection | None = None,
+    judged: bool | None = None,
     count: TokenCounter | None = None,
 ) -> Guidance:
     """The guidance for *candidates*. When *count* has failed, here or while
     the candidates were sized, every count is dropped and one warning added."""
     count = count if count is not None else TokenCounter()
-    rendered = render_guidance(phase, item_path, candidates)
+    rendered = render_guidance(phase, item_path, candidates, judged=judged)
     tokens = count(rendered) if rendered else 0
     entries = tuple(candidate.entry for candidate in candidates)
     notes = tuple(warnings)
@@ -118,6 +122,7 @@ def build_guidance(
         rendered=rendered,
         tokens=tokens,
         selection=selection,
+        judged=judged,
     )
 
 
@@ -141,15 +146,15 @@ def _title(document: Document | None, fallback: str) -> str:
 
 
 def selected_candidates(selection: Selection, count: TokenCounter | None = None) -> list[Candidate]:
-    """The admitted claims of *selection*, in rank order."""
+    """The admitted claims and ADR decisions of *selection*, in rank order, unscored."""
     count = count if count is not None else TokenCounter()
     candidates: list[Candidate] = []
     for chosen in selection.admitted:
         row = chosen.row
         path = _member_link(row.page)
-        text = claim_block(row.id, row.claim, row.constrains)
+        text = claim_block(row.id, row.claim, row.constrains, title=chosen.title, path=path)
         entry = GuidanceEntry(row.kind, path, row.id, TEXT_MATCH, text, count(text))
-        candidates.append(Candidate("claims", page_heading(chosen.title, path), entry))
+        candidates.append(Candidate("selected", None, entry))
     return candidates
 
 
@@ -235,7 +240,7 @@ def assemble_guidance(
     *,
     phase: str,
 ) -> Guidance:
-    """Selected claims and the answered ledger decisions that bind *item* at *phase*.
+    """The answered ledger decisions that bind *item* at *phase*, then the selected claims.
     Never raises for a content reason, a read failure or a tokenizer failure.
 
     Claims are selected at plan and execute (`_select_claims`); the item's
@@ -247,10 +252,15 @@ def assemble_guidance(
     """
     count = TokenCounter()
     selection, warnings = _select_claims(layout, bundle, items, item, phase)
-    candidates = selected_candidates(selection, count) if selection is not None else []
     ledger, ledger_warnings = ledger_candidates(bundle.root, items, item, stage=phase, count=count)
-    candidates += ledger
+    candidates = ledger + (selected_candidates(selection, count) if selection is not None else [])
     warnings.extend(ledger_warnings)
     return build_guidance(
-        candidates, phase=phase, item_path=item.path, warnings=warnings, selection=selection, count=count
+        candidates,
+        phase=phase,
+        item_path=item.path,
+        warnings=warnings,
+        selection=selection,
+        judged=None if selection is None else False,
+        count=count,
     )

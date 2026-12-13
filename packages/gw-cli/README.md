@@ -182,12 +182,17 @@ removal-only and defers sync until cleanup is complete. See the
 and the explicit cutover procedure; no command translates old routing choices.
 
 `gw work next` (and `gw next`) also always requests guidance assembly for a
-usable dispatch: the JSON carries `guidance` (admitted entries as `{path, id,
-kind, why, tokens}`), `guidance_warnings` and `guidance_file`, and text mode
-prints one `guidance: N entries, T tokens → <file>` (or `guidance: none`)
-line. `--file` defaults to `auto` (`references/guidance-<phase>.md` under the
-item's owned directory); pass a path to write elsewhere, or `--file ""` to
-skip the write. Guidance warnings never change the exit code.
+usable dispatch (it runs only while `workflow.guidance` is on): the JSON always
+carries four keys, `guidance` (admitted entries in packet order, ledger
+decisions first, as `{path, id, kind, why, tokens, score}`; `score` is null
+until a judge scores an entry), `guidance_warnings`, `guidance_file` and
+`guidance_judged` (null when selection did not run, false when it ran with no
+judge, true when a judge's result was used). Text mode prints one
+`guidance: N ledger decisions, M selected (not judged), T tokens → <file>`
+line, leaving out a kind with no entries and the token figure when tokens
+could not be counted (or `guidance: none`). `--file` defaults to `auto`
+(`references/guidance-<phase>.md` under the item's owned directory); pass a
+path to write elsewhere, or `--file ""` to skip the write. Guidance warnings never change the exit code.
 
 ## Loadouts: launch and resume
 

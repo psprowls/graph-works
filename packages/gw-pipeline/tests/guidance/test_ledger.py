@@ -98,7 +98,7 @@ def test_entries_keep_ledger_order_and_render_the_answer(tmp_path: Path) -> None
     root, items, leaf = _load(tmp_path, LEAF)
     got, _ = gl.ledger_candidates(root, items, leaf, stage="plan", count=_count)
     assert [c.entry.id for c in got] == ["D-002", "D-001"]
-    assert got[1].entry.text == "- **D-001** First? — Done."
+    assert got[1].entry.text == "- **D-001** First? **Answer:** Done."
     assert got[0].stream == "ledger" and got[0].entry.kind == "ledger"
     assert got[0].group == f"### [T {LEAF}](/{LEAF}/references/00-decisions.md)"
 

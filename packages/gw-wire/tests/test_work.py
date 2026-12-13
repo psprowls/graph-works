@@ -910,8 +910,16 @@ def test_finish_target_projection_is_explicit_and_ordered() -> None:
 def test_next_payload_projects_assembled_guidance_without_text() -> None:
     payload = work.next_payload(next_result(full=True), bundle_root=BUNDLE)
     assert payload["guidance"] == [
-        {"path": "/adrs/x.md", "id": "D1", "kind": "claim", "why": "package directory packages/a", "tokens": 5}
+        {
+            "path": "/adrs/x.md",
+            "id": "D1",
+            "kind": "claim",
+            "why": "package directory packages/a",
+            "tokens": 5,
+            "score": None,
+        }
     ]
+    assert payload["guidance_judged"] is False
     assert payload["guidance_warnings"] == ["no graph"]
     assert payload["guidance_file"] == str(Path("/ws/okf/work/a/references/guidance-design.md"))
     json.dumps(payload)
@@ -928,7 +936,17 @@ def test_next_payload_projects_null_token_counts() -> None:
 def test_next_payload_always_carries_the_empty_guidance_form() -> None:
     payload = work.next_payload(next_result(full=False), bundle_root=BUNDLE)
     assert (payload["guidance"], payload["guidance_warnings"], payload["guidance_file"]) == ([], [], None)
+    assert "guidance_judged" in payload and payload["guidance_judged"] is None
     json.dumps(payload)
+
+
+def test_next_payload_projects_a_judge_score_and_judged_true() -> None:
+    result = next_result(full=True)
+    result.guidance.entries[0].score = 0.75  # a SimpleNamespace sample
+    result.guidance.judged = True
+    payload = work.next_payload(result, bundle_root=BUNDLE)
+    assert payload["guidance"][0]["score"] == 0.75 and payload["guidance_judged"] is True
+    assert json.loads(json.dumps(payload))["guidance"][0]["score"] == 0.75
 
 
 def test_next_payload_always_carries_repository_notes() -> None:

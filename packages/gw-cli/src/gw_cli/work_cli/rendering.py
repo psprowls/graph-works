@@ -205,6 +205,25 @@ def render_commit(commit: dict[str, Any] | None) -> None:
         json_output.diagnostic(f"[note] workspace not committed ({commit['reason']}){advice[commit['reason']]}")
 
 
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+def _guidance_summary(payload: dict[str, Any], tokens: int | None) -> str:
+    """`N ledger decisions, M selected (not judged), T tokens → <file>`; a kind
+    with no entries and a null token figure are left out (D-004)."""
+    ledger = sum(1 for entry in payload["guidance"] if entry["kind"] == "ledger")
+    selected = len(payload["guidance"]) - ledger
+    parts = []
+    if ledger:
+        parts.append(_plural(ledger, "ledger decision"))
+    if selected:
+        parts.append(f"{selected} selected ({'judged' if payload['guidance_judged'] else 'not judged'})")
+    if tokens is not None:
+        parts.append(f"{tokens:,} tokens")
+    return f"{', '.join(parts)} → {payload['guidance_file'] or 'not written'}"
+
+
 def render_next(result: NextResult, payload: dict[str, Any]) -> None:
     normalized = payload["normalized"]
     if normalized:
@@ -227,9 +246,7 @@ def render_next(result: NextResult, payload: dict[str, Any]) -> None:
         typer.echo(f"  artifact: {payload['artifact']['path']}")
     if payload["guidance"]:
         tokens = result.guidance.tokens if result.guidance is not None else None
-        where = payload["guidance_file"] or "not written"
-        size = f", {tokens:,} tokens" if tokens is not None else ""
-        typer.echo(f"  guidance: {len(payload['guidance'])} entries{size} → {where}")
+        typer.echo(f"  guidance: {_guidance_summary(payload, tokens)}")
     else:
         typer.echo("  guidance: none")
     for warning in payload["guidance_warnings"]:

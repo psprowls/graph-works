@@ -11,7 +11,7 @@ from gw_kernel.workspace.errors import WorkspaceConfigError
 from gw_kernel.workspace.init import apply_init, plan_init
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_pipeline.guidance import assembly as ga
-from gw_pipeline.guidance.render import Candidate, GuidanceEntry, page_heading
+from gw_pipeline.guidance.render import NOT_JUDGED_SENTENCE, Candidate, GuidanceEntry
 from gw_pipeline.guidance.selection import select
 from okf_io import load_bundle
 from tokens_io import count_tokens
@@ -19,10 +19,8 @@ from work_tracker_okf.items import IGNORE, load_items
 
 
 def _cand(entry_id: str, words: int, page: str = "/a.md") -> Candidate:
-    text = "- **" + entry_id + "** " + " ".join(["word"] * words)
-    return Candidate(
-        "claims", page_heading("A", page), GuidanceEntry("claim", page, entry_id, "w", text, count_tokens(text))
-    )
+    text = "- " + " ".join(["word"] * words) + f" ([A]({page}), {entry_id})"
+    return Candidate("selected", None, GuidanceEntry("claim", page, entry_id, "w", text, count_tokens(text)))
 
 
 def test_a_small_packet_is_delivered_whole() -> None:
@@ -96,12 +94,12 @@ def test_selected_candidates_are_the_admitted_claims_in_rank_order() -> None:
     got = ga.selected_candidates(selection)
     assert [(c.entry.kind, c.entry.id) for c in got] == [("decision", "D1"), ("claim", "C1")]
     first = got[0]
-    assert first.stream == "claims"
-    assert first.group == "### [Walk](/adrs/walk.md)"
+    assert first.stream == "selected" and first.group is None
     assert first.entry.path == "/adrs/walk.md"
     assert first.entry.why == "text match"
-    assert first.entry.text == "- **D1** walk walk _(constrains: `a.py`)_"
-    assert got[1].group == "### [gone/p](/gone/p.md)"
+    assert first.entry.text == "- walk walk _(constrains: `a.py`)_ ([Walk](/adrs/walk.md), D1)"
+    assert got[1].entry.text == "- walk the graph ([gone/p](/gone/p.md), C1)"
+    assert {c.entry.score for c in got} == {None}
 
 
 # -- Task 4: the answered-ledger stream ---------------------------------------
@@ -242,10 +240,11 @@ def test_the_claim_matching_the_design_is_selected_without_a_code_graph(tmp_path
     _design(layout)
     _claims(layout, ("C1", "The walker parses tokens."), ("C2", "Unrelated cheese."))
     g = _assemble(layout, phase)
-    assert [(e.kind, e.path, e.id, e.why) for e in g.entries[:1]] == [
+    assert [(e.kind, e.path, e.id, e.why) for e in g.entries[2:]] == [
         ("claim", "/explanations/a.md", "C1", "text match")
     ]
-    assert [e.kind for e in g.entries] == ["claim", "ledger", "ledger"]
+    assert [e.kind for e in g.entries] == ["ledger", "ledger", "claim"]
+    assert g.judged is False and {e.score for e in g.entries} == {None}
     assert _notes(g) == ()
     assert g.selection is not None
     assert g.selection.query.endswith("\n" + WALK)
@@ -261,6 +260,7 @@ def test_design_and_finish_select_nothing_and_still_send_ledgers(tmp_path: Path,
     _claims(layout, ("C1", "The walker parses tokens."))
     g = _assemble(layout, phase)
     assert g.selection is None and _notes(g) == ()
+    assert g.judged is None
     assert [e.kind for e in g.entries] == ["ledger", "ledger"]
     assert _claims_cache_untouched(layout)
 
@@ -474,7 +474,7 @@ def test_malformed_claim_entries_are_counted_in_one_warning(tmp_path: Path) -> N
     )
     g = _assemble(layout)
     assert _notes(g) == (ga.SKIPPED_CLAIMS_WARNING.format(count=1),)
-    assert g.entries[0].id == "C1"
+    assert g.entries[-1].id == "C1"
 
 
 def test_two_runs_are_byte_identical(tmp_path: Path) -> None:
@@ -502,9 +502,9 @@ def test_without_a_token_counter_guidance_is_sent_with_no_counts(
 
     monkeypatch.setattr(ga, "count_tokens", no_tokenizer)
     g = _assemble(layout)
-    assert [e.kind for e in g.entries] == ["claim", "ledger", "ledger"]
+    assert [e.kind for e in g.entries] == ["ledger", "ledger", "claim"]
     assert {e.tokens for e in g.entries} == {None} and g.tokens is None
-    assert g.rendered and "**C1**" in g.rendered
+    assert g.rendered and ", C1)" in g.rendered
     assert _notes(g) == (ga.TOKENS_UNAVAILABLE_WARNING.format(cause="ProxyError"),)
     assert len(calls) == 1  # no further count is tried once one failed
 
@@ -573,3 +573,59 @@ def test_a_ledger_that_cannot_be_read_drops_only_that_ledger(tmp_path: Path) -> 
     assert len(unreadable) == 1
     assert unreadable[0].startswith(f"decision ledger /{LEAF}/references/00-decisions.md unreadable: ")
     assert [(e.kind, e.why) for e in g.entries] == [("ledger", "ancestor ledger")]
+
+
+# -- judged and the written packet --------------------------------------------
+
+
+def test_judged_is_null_whenever_selection_did_not_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _claims(layout, ("C1", "The walker parses tokens."))
+    assert _assemble(layout).judged is None  # no design or plan
+    _design(layout)
+    monkeypatch.setattr(ga, "_item_repo", lambda *a: (None, None))
+    assert _assemble(layout).judged is None  # no repository
+    monkeypatch.undo()
+
+    def boom(*a, **k):
+        raise OSError("cache ro")
+
+    monkeypatch.setattr(ga, "refresh_claims", boom)
+    assert _assemble(layout).judged is None  # claims index unavailable
+
+
+def test_judged_is_false_when_selection_ran_and_admitted_nothing(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _design(layout)
+    _claims(layout, ("C1", "Unrelated cheese."))
+    g = _assemble(layout)
+    assert g.selection is not None and not g.selection.admitted
+    assert g.judged is False and g.entries == ()
+
+
+def test_build_guidance_passes_judged_to_the_packet() -> None:
+    g = ga.build_guidance([_cand("C1", 3)], phase="plan", item_path="work/a", judged=False)
+    assert g.judged is False and NOT_JUDGED_SENTENCE in g.rendered
+    assert ga.build_guidance([], phase="plan", item_path="work/a").judged is None
+
+
+def test_the_written_plan_packet_has_the_settled_shape(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout)
+    _claims(layout, ("C1", "The walker parses tokens."), ("C2", "Unrelated cheese."))
+    target = layout.bundle_dir / LEAF / "references" / "guidance-plan.md"
+    assert ga.write_guidance(_assemble(layout), target) == target
+    assert target.read_text(encoding="utf-8") == (
+        f"# Guidance packet: plan: {LEAF}\n\n"
+        "## Decisions that apply to this item\n\n"
+        "These were decided for this item or an ancestor. Follow them.\n\n"
+        f"### [T {LEAF}](/{LEAF}/references/00-decisions.md)\n\n"
+        "- **D-001** Own? **Answer:** Yes.\n\n"
+        f"### [T {EPIC}](/{EPIC}/references/00-decisions.md)\n\n"
+        "- **D-001** Epic? **Answer:** Yes.\n\n"
+        "## Selected claims and decisions\n\n"
+        f"{NOT_JUDGED_SENTENCE}\n\n"
+        "- The walker parses tokens. ([A](/explanations/a.md), C1)\n"
+    )

@@ -172,6 +172,43 @@ def test_where_a_process_cannot_replace_itself_claude_runs_as_a_child(stand_in: 
     assert json.loads(record.read_text(encoding="utf-8"))["args"] == ["--x", "1"]
 
 
+def test_a_program_other_than_claude_is_found_and_started_under_its_own_name_and_environment(
+    stand_in: Path, tmp_path: Path
+) -> None:
+    (stand_in / "codex").write_bytes((stand_in / "claude").read_bytes())
+    (stand_in / "codex").chmod(0o755)
+    record = tmp_path / "record.json"
+    driver = (
+        "import os, sys\n"
+        "from gw_cli import claude_launch\n"
+        "assert claude_launch.find_program('nothing-by-this-name') is None\n"
+        "codex = claude_launch.find_program('codex')\n"
+        "env = {**os.environ, 'STAND_IN_EXTRA': 'laid-over'}\n"
+        "sys.exit(claude_launch.start(codex, sys.argv[1:], replace=False, name='codex', env=env))\n"
+    )
+    done = _run(tmp_path, [stand_in], ["--x"], record, command=[sys.executable, "-c", driver])
+    assert done.returncode == 0
+    seen = json.loads(record.read_text(encoding="utf-8"))
+    assert seen["args"] == ["--x"]
+    assert seen["env"]["STAND_IN_EXTRA"] == "laid-over"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="exec")
+def test_becoming_a_program_gives_it_the_given_environment(stand_in: Path, tmp_path: Path) -> None:
+    record = tmp_path / "record.json"
+    driver = (
+        "import os, sys\n"
+        "from gw_cli import claude_launch\n"
+        "env = {**os.environ, 'STAND_IN_EXTRA': 'laid-over'}\n"
+        f"claude_launch.start({str(stand_in / 'claude')!r}, ['a'], replace=True, name='codex', env=env)\n"
+    )
+    done = _run(tmp_path, [stand_in], [], record, command=[sys.executable, "-c", driver])
+    assert done.returncode == 0
+    seen = json.loads(record.read_text(encoding="utf-8"))
+    assert seen["args"] == ["a"]
+    assert seen["env"]["STAND_IN_EXTRA"] == "laid-over"
+
+
 def _third_party_loaded(workspace: Path | None, tmp_path: Path) -> list[str]:
     code = (
         "import json, os, sys\n"
@@ -180,9 +217,12 @@ def _third_party_loaded(workspace: Path | None, tmp_path: Path) -> list[str]:
         "std = set(sys.stdlib_module_names) | {'gw_cli', '__main__'}\n"
         "print(json.dumps(sorted(m for m in sys.modules if m.split('.')[0] not in std and not m.startswith('_'))))\n"
     )
+    # An inherited Orca handle makes the wrapper treat the start as a worker's and import the loadout code.
+    environment = {key: value for key, value in os.environ.items() if key != claude_launch.HANDLE_VARIABLE}
     done = subprocess.run(
         [sys.executable, "-c", code],
         cwd=workspace or tmp_path,
+        env=environment,
         capture_output=True,
         text=True,
         encoding="utf-8",

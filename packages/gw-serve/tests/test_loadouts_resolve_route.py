@@ -51,6 +51,15 @@ def test_without_a_hash_it_resolves_writes_a_snapshot_and_replies_with_material_
     assert body["snapshot_hash"] == body["resolved"]["content_hash"]
 
 
+def test_an_empty_initial_prompt_renders_no_prompt(client: TestClient, workspace: WorkspaceLayout) -> None:
+    _write(workspace, "reviewer.md", "---\nagent: claude\nmodel: opus\ninitial_prompt: old\n---\n")
+
+    response = client.post(PATH, json={"name": "reviewer", "initial_prompt": ""})
+
+    assert response.status_code == 200
+    assert response.json()["launch"]["args"] == ["--model", "opus"]
+
+
 def test_a_hash_with_a_snapshot_does_not_depend_on_the_loadout_file(
     client: TestClient, workspace: WorkspaceLayout
 ) -> None:

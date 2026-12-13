@@ -36,6 +36,7 @@ from gw_kernel.workspace.loadouts import run_loadout_resolve_for_launch
 from loadouts_io import (
     SettingsArgumentError,
     insert_arguments,
+    loadout_arguments,
     merge_settings,
     parse_settings_object,
     take_settings_argument,
@@ -78,15 +79,13 @@ def apply_note(layout: WorkspaceLayout, worktree: Path, note: LoadoutNote, argv:
     orca_settings = _read_orca_settings(orca_value)
     merged = merge_settings(orca_settings, material.settings)
 
-    extra: list[str] = []
-    for directory in material.plugin_dirs:
-        extra.extend(("--plugin-dir", directory))
+    settings_path: str | None = None
     if merged or orca_value is not None:
         try:
-            private = write_private_settings(layout, worktree, merged)
+            settings_path = str(write_private_settings(layout, worktree, merged))
         except OSError:
             raise _Failed("the private settings file could not be written") from None
-        extra.extend(("--settings", str(private)))
+    extra = loadout_arguments(material.plugin_dirs, settings_path)
     return Applied(insert_arguments(rest, extra), resolved.content_hash, material.warnings)
 
 

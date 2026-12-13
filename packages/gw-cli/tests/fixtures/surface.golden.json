@@ -962,12 +962,136 @@
       "arguments": [],
       "options": [],
       "commands": [
+        "launch",
         "list",
+        "resume",
         "show",
         "validate"
       ],
       "path": [
         "loadout"
+      ]
+    },
+    {
+      "name": "gw loadout launch",
+      "help": "Start the loadout's agent (Claude or Codex) in this terminal and folder with everything the loadout sets.\n\nAny problem is an error and nothing starts. Needs a terminal, except with --dry-run, which shows what would\nrun (every environment value as <set>) and writes and starts nothing, and with --worktree, which opens the\nsession in a new Orca terminal (in the background unless --focus) and prints its handle.",
+      "short_help": "Start the loadout's agent (Claude or Codex) in this terminal and folder with everything the loadout sets.",
+      "usage": [
+        "[OPTIONS]",
+        "{name}"
+      ],
+      "arguments": [
+        {
+          "name": "name",
+          "required": true,
+          "nargs": 1
+        }
+      ],
+      "options": [
+        {
+          "name": "model",
+          "opts": [
+            "--model"
+          ],
+          "secondary_opts": [],
+          "help": "Override the loadout's model for this launch.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "effort",
+          "opts": [
+            "--effort"
+          ],
+          "secondary_opts": [],
+          "help": "Override the loadout's effort for this launch.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "initial_prompt",
+          "opts": [
+            "--prompt"
+          ],
+          "secondary_opts": [],
+          "help": "Replace the loadout's initial prompt; an empty value starts with no prompt.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "dry_run",
+          "opts": [
+            "--dry-run"
+          ],
+          "secondary_opts": [],
+          "help": "Show the program, arguments, settings and warnings of the launch; change nothing.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        },
+        {
+          "name": "worktree",
+          "opts": [
+            "--worktree"
+          ],
+          "secondary_opts": [],
+          "help": "Open the session in a new Orca terminal in this existing folder (`.` for here); creates no worktree.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "focus",
+          "opts": [
+            "--focus"
+          ],
+          "secondary_opts": [],
+          "help": "With --worktree: switch to the new terminal.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        },
+        {
+          "name": "snapshot",
+          "opts": [
+            "--snapshot"
+          ],
+          "secondary_opts": [],
+          "help": "Start from this launch snapshot (what a --worktree terminal runs).",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "workspace",
+          "opts": [
+            "--workspace"
+          ],
+          "secondary_opts": [],
+          "help": "Workspace path (default: GRAPH_WORKS_DIR, then cwd discovery).",
+          "required": false,
+          "default": "",
+          "is_flag": false
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit machine-readable JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
+      "commands": [],
+      "path": [
+        "loadout",
+        "launch"
       ]
     },
     {
@@ -1006,6 +1130,112 @@
       "path": [
         "loadout",
         "list"
+      ]
+    },
+    {
+      "name": "gw loadout resume",
+      "help": "Reopen a past conversation with the plugins, settings, model and effort it was launched with.\n\nA loadout name means its latest launch, whoever made it; a hash (or its start) means that launch exactly, even\nafter the loadout file changed. The loadout's own initial prompt is never sent. Needs a terminal, except with\n--dry-run, which writes and starts nothing, and with --worktree, which reopens the conversation in a new Orca\nterminal (in the background unless --focus) on that exact snapshot and prints its handle.",
+      "short_help": "Reopen a past conversation with the plugins, settings, model and effort it was launched with.",
+      "usage": [
+        "[OPTIONS]",
+        "{target}",
+        "[conversation]"
+      ],
+      "arguments": [
+        {
+          "name": "target",
+          "required": true,
+          "nargs": 1
+        },
+        {
+          "name": "conversation",
+          "required": false,
+          "nargs": 1
+        }
+      ],
+      "options": [
+        {
+          "name": "initial_prompt",
+          "opts": [
+            "--prompt"
+          ],
+          "secondary_opts": [],
+          "help": "Send this as the next message; needs a conversation.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "dry_run",
+          "opts": [
+            "--dry-run"
+          ],
+          "secondary_opts": [],
+          "help": "Show the program, arguments, settings and warnings of the resume; change nothing.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        },
+        {
+          "name": "worktree",
+          "opts": [
+            "--worktree"
+          ],
+          "secondary_opts": [],
+          "help": "Reopen it in a new Orca terminal in this existing folder (`.` for here); creates no worktree.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "focus",
+          "opts": [
+            "--focus"
+          ],
+          "secondary_opts": [],
+          "help": "With --worktree: switch to the new terminal.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        },
+        {
+          "name": "prompt_file",
+          "opts": [
+            "--prompt-file"
+          ],
+          "secondary_opts": [],
+          "help": "Read the next message from this file, once (what a tab runs).",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "workspace",
+          "opts": [
+            "--workspace"
+          ],
+          "secondary_opts": [],
+          "help": "Workspace path (default: GRAPH_WORKS_DIR, then cwd discovery).",
+          "required": false,
+          "default": "",
+          "is_flag": false
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit machine-readable JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
+      "commands": [],
+      "path": [
+        "loadout",
+        "resume"
       ]
     },
     {
@@ -1049,10 +1279,10 @@
         {
           "name": "initial_prompt",
           "opts": [
-            "--initial-prompt"
+            "--prompt"
           ],
           "secondary_opts": [],
-          "help": "Replace the loadout's initial prompt.",
+          "help": "Replace the loadout's initial prompt; an empty value means no prompt.",
           "required": false,
           "default": null,
           "is_flag": false

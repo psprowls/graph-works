@@ -510,6 +510,27 @@ class OrcaCliPort:
         """Type *text* and Enter into a live terminal: a prompt for an idle agent, queued for a busy one."""
         self._call_top(("terminal", "send", "--terminal", terminal, "--text", text, "--enter"))
 
+    def terminal_create(self, folder: str, *, command: str, title: str, focus: bool = False) -> str:
+        """Open a terminal tab in an existing folder running *command*, and return its handle.
+
+        The tab opens in the background unless *focus*. Orca types *command* into the tab's shell, so the caller
+        quotes it.
+        """
+        argv = ["terminal", "create", "--worktree", f"path:{folder}", "--title", title, "--command", command]
+        if focus:
+            argv.append("--focus")
+        result = self._call_top(argv)
+        handle = _string(_object(result.get("terminal")).get("handle"))
+        if not handle:
+            raise OrcaCliError(
+                ("orca", *argv, "--json"),
+                returncode=0,
+                stderr="",
+                message="terminal create returned no handle",
+                receipt={"ok": True, "result": result},
+            )
+        return handle
+
     def terminal_send_enter(self, terminal: str) -> None:
         self.terminal_send_text(terminal, "")
 

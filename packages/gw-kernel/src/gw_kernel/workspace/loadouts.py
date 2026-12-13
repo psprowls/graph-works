@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Literal
 
 from loadouts_io import (
     Finding,
@@ -26,7 +27,13 @@ from loadouts_io import (
     validate_loadouts,
 )
 
-from gw_kernel.workspace.launch_snapshots import read_launch_snapshot, write_launch_snapshot
+from gw_kernel.workspace.launch_snapshots import (
+    SnapshotEntry,
+    latest_launch_snapshot,
+    match_snapshot_prefix,
+    read_launch_snapshot,
+    write_launch_snapshot,
+)
 from gw_kernel.workspace.layout import WorkspaceLayout
 
 LOADOUTS_DIRNAME = "loadouts"
@@ -130,14 +137,61 @@ def run_loadout_resolve_for_launch(
     return LaunchResolution(resolved, material, resolution.findings)
 
 
+def run_loadout_preview_launch(
+    layout: WorkspaceLayout, name: str, overrides: Overrides | None = None
+) -> LaunchResolution:
+    """What `run_loadout_resolve_for_launch` would return for `name`, with nothing written (no snapshot)."""
+    resolution = resolve_loadout(loadouts_dir(layout), name, overrides)
+    resolved = resolution.resolved
+    if resolved is None:
+        return LaunchResolution(None, None, resolution.findings)
+    return LaunchResolution(resolved, render_launch(resolved), resolution.findings)
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotLookup:
+    """What the text given to `resume` names.
+
+    `kind` is `snapshot` (`entry`: the one to resume), `name` (a loadout with no snapshot yet: `name`, to be
+    resolved from its file), `ambiguous` (`matches`: every snapshot the start of a hash fits) or `missing`.
+    """
+
+    kind: Literal["snapshot", "name", "ambiguous", "missing"]
+    entry: SnapshotEntry | None = None
+    name: str | None = None
+    matches: tuple[SnapshotEntry, ...] = ()
+
+
+def run_loadout_find_snapshot(layout: WorkspaceLayout, text: str) -> SnapshotLookup:
+    """Find what `resume` should reopen from a loadout name, a snapshot hash or the start of one (8+ characters).
+
+    A name wins over a hash: the latest snapshot of that name, or else the loadout file of that name. Never writes
+    and does not change which snapshot is latest.
+    """
+    latest = latest_launch_snapshot(layout, text)
+    if latest is not None:
+        return SnapshotLookup("snapshot", entry=latest)
+    if run_loadout_list(layout).get(text) is not None:
+        return SnapshotLookup("name", name=text)
+    matches = match_snapshot_prefix(layout, text)
+    if len(matches) == 1:
+        return SnapshotLookup("snapshot", entry=matches[0])
+    if matches:
+        return SnapshotLookup("ambiguous", matches=tuple(matches))
+    return SnapshotLookup("missing")
+
+
 __all__ = [
     "LOADOUTS_DIRNAME",
     "LaunchResolution",
     "LoadoutShow",
     "Overrides",
+    "SnapshotLookup",
     "is_content_hash",
     "loadouts_dir",
+    "run_loadout_find_snapshot",
     "run_loadout_list",
+    "run_loadout_preview_launch",
     "run_loadout_resolve_for_launch",
     "run_loadout_show",
     "run_loadout_validate",

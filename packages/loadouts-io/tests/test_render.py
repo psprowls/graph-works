@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from loadout_files import loadout
-from loadouts_io import LaunchMaterial, ResolvedLoadout, render_launch, resolve_loadout
+from loadouts_io import LaunchMaterial, Overrides, ResolvedLoadout, render_launch, resolve_loadout
 
 
 def _resolve(folder: Path, name: str = "a") -> ResolvedLoadout:
@@ -264,6 +264,42 @@ def test_a_prompt_not_starting_with_a_dash_has_no_double_dash(tmp_path: Path, ag
     loadout(tmp_path, "a.md", f"agent: {agent}", "initial_prompt: do it")
 
     assert render_launch(_resolve(tmp_path)).args == ("do it",)
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_an_empty_prompt_in_a_file_renders_no_positional_and_no_double_dash(tmp_path: Path, agent: str) -> None:
+    loadout(tmp_path, "a.md", f"agent: {agent}", "model: m", "initial_prompt: ''")
+
+    material = render_launch(_resolve(tmp_path))
+
+    assert "" not in material.args
+    assert "--" not in material.args
+    assert material.prompt_args == ()
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_an_empty_prompt_override_renders_no_positional_and_no_double_dash(tmp_path: Path, agent: str) -> None:
+    loadout(tmp_path, "a.md", f"agent: {agent}", "model: m", "initial_prompt: do it")
+    resolved = resolve_loadout(tmp_path, "a", Overrides(initial_prompt="")).resolved
+    assert resolved is not None
+
+    material = render_launch(resolved)
+
+    assert material.args == ("--model", "m")
+    assert material.prompt_args == ()
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_prompt_args_is_the_positional_tail_of_args(tmp_path: Path, agent: str) -> None:
+    loadout(tmp_path, "a.md", f"agent: {agent}", "model: m", "initial_prompt: go")
+    plain = render_launch(_resolve(tmp_path))
+    loadout(tmp_path, "b.md", f"agent: {agent}", "model: m", "initial_prompt: '-x'")
+    dashed = render_launch(_resolve(tmp_path, "b"))
+
+    assert plain.prompt_args == ("go",)
+    assert plain.args[-1:] == ("go",)
+    assert dashed.prompt_args == ("--", "-x")
+    assert dashed.args[-2:] == ("--", "-x")
 
 
 def test_a_codex_effort_is_a_escaped_toml_basic_string(tmp_path: Path) -> None:

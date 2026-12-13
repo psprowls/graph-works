@@ -6,7 +6,7 @@ from pathlib import Path
 
 from gw_kernel.workspace.launch_snapshots import snapshots_dir
 from gw_kernel.workspace.layout import layout_for
-from gw_kernel.workspace.loadouts import run_loadout_resolve_for_launch
+from gw_kernel.workspace.loadouts import run_loadout_preview_launch, run_loadout_resolve_for_launch
 from loadouts_io import Overrides
 
 
@@ -32,6 +32,31 @@ def test_without_a_hash_it_resolves_writes_the_snapshot_and_renders(tmp_path: Pa
     assert result.material.args == ("--model", "opus", "--effort", "high", "go")
     assert result.snapshot_hash is not None
     assert _snapshot_files(tmp_path) == [f"{result.snapshot_hash}.json"]
+
+
+def test_a_preview_gives_the_launch_resolution_and_writes_nothing(tmp_path: Path) -> None:
+    layout = layout_for(tmp_path)
+    _write(tmp_path / "loadouts" / "reviewer.md", "---\nagent: claude\nmodel: opus\n---\n")
+    before = sorted(tmp_path.rglob("*"))
+
+    preview = run_loadout_preview_launch(layout, "reviewer", Overrides(effort="high", initial_prompt="go"))
+    real = run_loadout_resolve_for_launch(layout, "reviewer", Overrides(effort="high", initial_prompt="go"))
+
+    assert preview.material == real.material
+    assert preview.snapshot_hash == real.snapshot_hash
+    assert sorted(tmp_path.rglob("*")) != before  # the real launch wrote; the preview alone did not
+    other = tmp_path / "other"
+    _write(other / "loadouts" / "reviewer.md", "---\nagent: claude\n---\n")
+    before = sorted(other.rglob("*"))
+    run_loadout_preview_launch(layout_for(other), "reviewer")
+    assert sorted(other.rglob("*")) == before
+
+
+def test_a_preview_of_a_loadout_that_cannot_resolve_has_findings_and_no_material(tmp_path: Path) -> None:
+    result = run_loadout_preview_launch(layout_for(tmp_path), "nope")
+    assert not result.ok
+    assert result.material is None
+    assert result.findings
 
 
 def test_a_hash_with_a_snapshot_renders_from_it_without_reading_the_loadout_file(tmp_path: Path) -> None:

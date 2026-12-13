@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import pytest
 from loadouts_io import (
+    LaunchMaterial,
     SettingsArgumentError,
     insert_arguments,
+    join_launch,
+    loadout_arguments,
     merge_settings,
     parse_settings_object,
     take_settings_argument,
@@ -81,3 +84,26 @@ def test_settings_text_parses_to_an_object_or_to_none() -> None:
     assert parse_settings_object('{"a": 1}') == {"a": 1}
     for bad in ("", "{", "[1]", "3", "null", '{"a": "secret-value"'):
         assert parse_settings_object(bad) is None
+
+
+def test_loadout_arguments_name_each_plugin_dir_then_the_settings_file() -> None:
+    assert loadout_arguments(["/a", "/b"], "/s.json") == [
+        "--plugin-dir",
+        "/a",
+        "--plugin-dir",
+        "/b",
+        "--settings",
+        "/s.json",
+    ]
+    assert loadout_arguments([], None) == []
+    assert loadout_arguments(["/a"], None) == ["--plugin-dir", "/a"]
+
+
+def test_a_launch_puts_every_loadout_flag_before_the_prompt_and_before_any_double_dash() -> None:
+    plain = LaunchMaterial(args=("--model", "m", "go"), plugin_dirs=("/p",), prompt_args=("go",))
+    assert join_launch(plain, "/s.json") == ["--model", "m", "--plugin-dir", "/p", "--settings", "/s.json", "go"]
+    dashed = LaunchMaterial(args=("--model", "m", "--", "-x"), prompt_args=("--", "-x"))
+    assert join_launch(dashed, "/s.json") == ["--model", "m", "--settings", "/s.json", "--", "-x"]
+    bare = LaunchMaterial(args=("--model", "m"))
+    assert join_launch(bare, None) == ["--model", "m"]
+    assert join_launch(LaunchMaterial(args=("go",), prompt_args=("go",)), None) == ["go"]

@@ -36,6 +36,8 @@ EXPECTED: set[str] = {
     "loadout.source_payload",
     "loadout.loadout_validate_payload",
     "loadout.launch_material_payload",
+    "loadout.loadout_launch_preview_payload",
+    "loadout.loadout_tab_payload",
     "loadout.loadout_resolve_payload",
     "loadout.loadout_resolve_refusal_payload",
     "repo.repo_adopt_payload",

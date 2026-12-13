@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import shlex
+from collections.abc import Mapping, Sequence
 
 import typer
 from gw_kernel.workspace.loadouts import LoadoutShow
 from gw_wire.loadout import loadout_list_payload, loadout_show_payload, loadout_validate_payload
 from loadouts_io import Finding, LoadoutListing, Source
 
-from gw_cli.json_output import emit
+from gw_cli.json_output import emit, encode
 
 # --- list -------------------------------------------------------------------------
 
@@ -81,6 +82,43 @@ def _source_text(source: Source) -> str:
         return "override"
     where = f"{source.file} ({source.layer})"
     return f"{where} via {source.parent}" if source.kind == "parent" else where
+
+
+# --- launch -----------------------------------------------------------------------
+
+
+def launch_refusal_text(name: str, findings: Sequence[Finding]) -> str:
+    """Why a launch did not start: the loadout could not be resolved, with each finding beneath."""
+    return "\n".join([f"cannot launch loadout {name!r}:", *(_finding_line(finding) for finding in findings)])
+
+
+def preview_report(preview: Mapping[str, object], *, json_output: bool) -> None:
+    """Write a launch preview (`loadout_launch_preview_payload`) as JSON, or as the text of the same content."""
+    if json_output:
+        emit(dict(preview))
+    else:
+        typer.echo(preview_text(preview))
+
+
+def preview_text(preview: Mapping[str, object]) -> str:
+    """Program, arguments, settings, environment names, folder and warnings: every value already masked."""
+    args = preview["args"]
+    settings = preview["settings"]
+    env = preview["env"]
+    warnings = preview["warnings"]
+    assert isinstance(args, list)
+    assert isinstance(env, dict)
+    assert isinstance(warnings, list)
+    lines = [f"program: {preview['program']}", f"args: {shlex.join(args)}"]
+    if settings:
+        lines.append(f"settings: {encode(settings)}")
+    if env:
+        lines.append(f"env: {', '.join(f'{name}={value}' for name, value in env.items())}")
+    if preview["folder"] is not None:
+        lines.append(f"folder: {preview['folder']}")
+    lines.append(f"hash: {preview['snapshot_hash']}")
+    lines.extend(f"warning: {warning}" for warning in warnings)
+    return "\n".join(lines)
 
 
 # --- validate ---------------------------------------------------------------------

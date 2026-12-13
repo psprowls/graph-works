@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from loadouts_io.fields import unsupported_fields, unsupported_message
 from loadouts_io.resolve import ResolvedLoadout
@@ -21,11 +21,15 @@ from loadouts_io.resolve import ResolvedLoadout
 #: The `SessionStart` matcher and timeout (seconds) of every context-script hook entry.
 SESSION_START_MATCHER = "startup"
 CONTEXT_SCRIPT_TIMEOUT_SECONDS = 30
+#: Claude's flag, and Codex's subcommand, that reopen a past conversation.
+RESUME_FLAG = "--resume"
+CODEX_RESUME = "resume"
+END_OF_OPTIONS = "--"
 
 
 @dataclass(frozen=True, slots=True)
 class LaunchMaterial:
-    """What a launch needs, in five parts the caller combines for its own launch path."""
+    """What a launch needs, in five parts the caller combines for its own launch path (plus `prompt_args`)."""
 
     #: Command-line arguments after the agent's executable: flags, then the initial prompt.
     args: tuple[str, ...] = ()
@@ -37,6 +41,8 @@ class LaunchMaterial:
     env: dict[str, str] = field(default_factory=dict)
     #: Everything rendering noticed, as plain sentences.
     warnings: tuple[str, ...] = ()
+    #: The trailing positional part of `args` (`("go",)`, `("--", "-x")` or `()`): where a joiner stops inserting flags.
+    prompt_args: tuple[str, ...] = ()
 
 
 def render_launch(resolved: ResolvedLoadout) -> LaunchMaterial:
@@ -45,6 +51,39 @@ def render_launch(resolved: ResolvedLoadout) -> LaunchMaterial:
     if renderer is None:
         return LaunchMaterial(warnings=(f"no launch rendering exists yet for agent {resolved.agent!r}",))
     return renderer(resolved)
+
+
+def render_resume(resolved: ResolvedLoadout, conversation: str | None, prompt: str | None) -> LaunchMaterial:
+    """The launch material that reopens a past conversation with `resolved`'s plugins, settings, model and effort.
+
+    The loadout's own initial prompt is never sent. Without a `conversation` the agent's own picker opens (Claude
+    `--resume`, Codex `resume`); `prompt` is the next message and is only sent when there is a conversation.
+    Pure, like `render_launch`.
+    """
+    values = {key: value for key, value in resolved.values.items() if key != "initial_prompt"}
+    launch = render_launch(replace(resolved, values=values))
+    flags = launch.args[: len(launch.args) - len(launch.prompt_args)]
+    message = prompt if conversation and prompt else None
+    resumer = _RESUMERS.get(resolved.agent)
+    if resumer is None:
+        return launch
+    return resumer(launch, flags, conversation, message)
+
+
+def _resume_claude(
+    launch: LaunchMaterial, flags: tuple[str, ...], conversation: str | None, message: str | None
+) -> LaunchMaterial:
+    conversation_args = (RESUME_FLAG, *((conversation,) if conversation else ()))
+    tail = _prompt_tail(message)
+    return replace(launch, args=(*flags, *conversation_args, *tail), prompt_args=tail)
+
+
+def _resume_codex(
+    launch: LaunchMaterial, flags: tuple[str, ...], conversation: str | None, message: str | None
+) -> LaunchMaterial:
+    positionals = tuple(item for item in (conversation, message) if item)
+    tail = (END_OF_OPTIONS, *positionals) if any(item.startswith("-") for item in positionals) else positionals
+    return replace(launch, args=(CODEX_RESUME, *flags, *tail), prompt_args=tail)
 
 
 def _render_claude(resolved: ResolvedLoadout) -> LaunchMaterial:
@@ -56,7 +95,7 @@ def _render_claude(resolved: ResolvedLoadout) -> LaunchMaterial:
         value = values.get(key)
         if isinstance(value, str):
             args.extend((flag, value))
-    _append_prompt(args, values.get("initial_prompt"))
+    tail = _prompt_tail(values.get("initial_prompt"))
 
     plugin_dirs: list[str] = []
     enabled: dict[str, object] = {}
@@ -101,11 +140,12 @@ def _render_claude(resolved: ResolvedLoadout) -> LaunchMaterial:
     _lay_over(settings, modelled, warnings)
 
     return LaunchMaterial(
-        args=tuple(args),
+        args=(*args, *tail),
         plugin_dirs=tuple(plugin_dirs),
         settings=settings,
         env={},
         warnings=tuple(warnings),
+        prompt_args=tail,
     )
 
 
@@ -119,12 +159,12 @@ def _render_codex(resolved: ResolvedLoadout) -> LaunchMaterial:
     effort = values.get("effort")
     if isinstance(effort, str):
         args.extend(("-c", f"model_reasoning_effort={_toml_string(effort)}"))
-    _append_prompt(args, values.get("initial_prompt"))
+    tail = _prompt_tail(values.get("initial_prompt"))
 
     env = values.get("env")
     launch_env = {str(name): _env_text(value) for name, value in env.items()} if isinstance(env, Mapping) else {}
     warnings = tuple(unsupported_message("codex", name) for name in unsupported_fields("codex", values))
-    return LaunchMaterial(args=tuple(args), env=launch_env, warnings=warnings)
+    return LaunchMaterial(args=(*args, *tail), env=launch_env, warnings=warnings, prompt_args=tail)
 
 
 def _lay_over(base: dict[str, object], modelled: Mapping[str, object], warnings: list[str]) -> None:
@@ -149,12 +189,14 @@ def _lay_over(base: dict[str, object], modelled: Mapping[str, object], warnings:
             base[key] = value
 
 
-def _append_prompt(args: list[str], prompt: object) -> None:
-    """Append the initial prompt as the positional argument; `--` first when it could pass for a flag."""
-    if isinstance(prompt, str):
-        if prompt.startswith("-"):
-            args.append("--")
-        args.append(prompt)
+def _prompt_tail(prompt: object) -> tuple[str, ...]:
+    """The initial prompt as positional arguments; `--` first when it could pass for a flag.
+
+    An empty prompt means no prompt: no positional argument and no `--`.
+    """
+    if not isinstance(prompt, str) or not prompt:
+        return ()
+    return ("--", prompt) if prompt.startswith("-") else (prompt,)
 
 
 _TOML_ESCAPES = {"\\": "\\\\", '"': '\\"', "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r"}
@@ -188,4 +230,15 @@ _RENDERERS: dict[str, Callable[[ResolvedLoadout], LaunchMaterial]] = {
     "codex": _render_codex,
 }
 
-__all__ = ["CONTEXT_SCRIPT_TIMEOUT_SECONDS", "SESSION_START_MATCHER", "LaunchMaterial", "render_launch"]
+_RESUMERS: dict[str, Callable[[LaunchMaterial, tuple[str, ...], str | None, str | None], LaunchMaterial]] = {
+    "claude": _resume_claude,
+    "codex": _resume_codex,
+}
+
+__all__ = [
+    "CONTEXT_SCRIPT_TIMEOUT_SECONDS",
+    "SESSION_START_MATCHER",
+    "LaunchMaterial",
+    "render_launch",
+    "render_resume",
+]

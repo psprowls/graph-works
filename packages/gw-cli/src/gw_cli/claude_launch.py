@@ -101,17 +101,26 @@ def _own_paths() -> set[str]:
     return own
 
 
-def find_claude(path: str | None = None) -> str | None:
-    """The first `claude` on *path* (default `PATH`) that is not this program."""
+def find_program(name: str, path: str | None = None) -> str | None:
+    """The first program called *name* on *path* (default `PATH`) that is not this program.
+
+    Shared with `gw loadout launch`, so it stays standard library only. A candidate that resolves to
+    `gw-claude` is never returned, whatever *name* it is found under.
+    """
     search = os.environ.get("PATH", os.defpath) if path is None else path
     own = _own_paths()
     for directory in search.split(os.pathsep):
         if not directory:
             continue
-        found = shutil.which(CLAUDE, path=directory)
+        found = shutil.which(name, path=directory)
         if found and not _is_self(found, own):
             return found
     return None
+
+
+def find_claude(path: str | None = None) -> str | None:
+    """The first `claude` on *path* (default `PATH`) that is not this program."""
+    return find_program(CLAUDE, path)
 
 
 def _arguments(argv: Sequence[str]) -> list[str]:
@@ -124,15 +133,28 @@ def _arguments(argv: Sequence[str]) -> list[str]:
         return list(argv)
 
 
-def start(claude: str, args: Sequence[str], *, replace: bool | None = None) -> int:
-    """Become `claude` (POSIX) or run it as a child and return its exit code (Windows)."""
+def start(
+    claude: str,
+    args: Sequence[str],
+    *,
+    replace: bool | None = None,
+    name: str = CLAUDE,
+    env: Mapping[str, str] | None = None,
+) -> int:
+    """Become the program at *claude* (POSIX) or run it as a child and return its exit code (Windows).
+
+    *name* is the program's own `argv[0]`; *env* is its whole environment (default: the caller's).
+    """
     if replace is None:
         replace = os.name == "posix"
     sys.stdout.flush()
     sys.stderr.flush()
     if replace:
-        os.execv(claude, [CLAUDE, *args])
-    return subprocess.run([claude, *args], check=False).returncode
+        if env is None:
+            os.execv(claude, [name, *args])
+        else:
+            os.execve(claude, [name, *args], dict(env))
+    return subprocess.run([claude, *args], env=None if env is None else dict(env), check=False).returncode
 
 
 def main(argv: Sequence[str] | None = None) -> int:

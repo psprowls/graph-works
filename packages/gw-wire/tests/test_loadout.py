@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from gw_wire import loadout
@@ -206,6 +207,54 @@ def test_loadout_resolve_refusal_payload_carries_the_findings() -> None:
     assert loadout.loadout_resolve_refusal_payload((error,)) == {
         "ok": False,
         "findings": [{"severity": "error", "message": "no loadout named 'x'", "file": str(_SHARED)}],
+    }
+
+
+def test_launch_preview_payload_shape_masks_every_env_value_and_keeps_the_names() -> None:
+    payload = loadout.loadout_launch_preview_payload(
+        program="claude",
+        args=["--model", "m", "--settings", "/s.json", "go"],
+        settings={"outputStyle": "x", "env": {"A": "marker-a", "B": "marker-b"}},
+        env_names=["Z"],
+        warnings=["w"],
+        snapshot_hash="f" * 64,
+        folder="/work",
+    )
+
+    assert payload == {
+        "ok": True,
+        "program": "claude",
+        "args": ["--model", "m", "--settings", "/s.json", "go"],
+        "settings": {"outputStyle": "x", "env": {"A": "<set>", "B": "<set>"}},
+        "env": {"Z": "<set>"},
+        "warnings": ["w"],
+        "snapshot_hash": "f" * 64,
+        "folder": "/work",
+    }
+    assert "marker" not in json.dumps(payload)
+
+
+def test_launch_preview_payload_defaults_to_no_folder_and_empty_parts() -> None:
+    payload = loadout.loadout_launch_preview_payload(
+        program="codex", args=[], settings={}, env_names=[], warnings=[], snapshot_hash="a" * 64
+    )
+    assert payload["folder"] is None
+    assert payload["settings"] == {}
+    assert payload["env"] == {}
+
+
+def test_tab_payload_carries_the_handle_the_folder_the_title_and_the_warnings() -> None:
+    payload = loadout.loadout_tab_payload(
+        handle="term_1", folder="/work", title="Reviewer", snapshot_hash="f" * 64, warnings=["w"]
+    )
+
+    assert payload == {
+        "ok": True,
+        "handle": "term_1",
+        "folder": "/work",
+        "title": "Reviewer",
+        "snapshot_hash": "f" * 64,
+        "warnings": ["w"],
     }
 
 

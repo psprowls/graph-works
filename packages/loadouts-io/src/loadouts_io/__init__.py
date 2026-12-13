@@ -7,6 +7,8 @@ from loadouts_io.findings import Finding, Severity
 from loadouts_io.launch_arguments import (
     SettingsArgumentError,
     insert_arguments,
+    join_launch,
+    loadout_arguments,
     merge_settings,
     parse_settings_object,
     take_settings_argument,
@@ -20,7 +22,7 @@ from loadouts_io.loadout import (
     Loadout,
     LoadoutListing,
 )
-from loadouts_io.render import LaunchMaterial, render_launch
+from loadouts_io.render import LaunchMaterial, render_launch, render_resume
 from loadouts_io.resolve import (
     Overrides,
     Resolution,
@@ -53,10 +55,13 @@ __all__ = [
     "canonical_form",
     "insert_arguments",
     "is_content_hash",
+    "join_launch",
     "load_loadouts",
+    "loadout_arguments",
     "merge_settings",
     "parse_settings_object",
     "render_launch",
+    "render_resume",
     "resolve_loadout",
     "restore_snapshot",
     "snapshot_data",

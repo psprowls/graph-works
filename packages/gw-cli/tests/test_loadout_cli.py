@@ -78,6 +78,35 @@ def test_show_json_is_the_wire_projection_of_the_kernel_resolution(workspace: Pa
     assert expected["ok"] is True
 
 
+def test_show_prompt_replaces_the_initial_prompt_and_names_the_override_as_its_source(workspace: Path) -> None:
+    _write(workspace, "reviewer.md", "---\nagent: claude\ninitial_prompt: old\n---\n")
+
+    result = _invoke(workspace, "show", "reviewer", "--prompt", "hi", "--json")
+
+    assert result.exit_code == 0, result.output
+    resolved = json.loads(result.stdout)["resolved"]
+    assert resolved["values"]["initial_prompt"] == "hi"
+    assert resolved["sources"]["initial_prompt"]["kind"] == "override"
+
+
+def test_show_prompt_may_be_empty(workspace: Path) -> None:
+    _write(workspace, "reviewer.md", "---\nagent: claude\ninitial_prompt: old\n---\n")
+
+    result = _invoke(workspace, "show", "reviewer", "--prompt", "", "--json")
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["resolved"]["values"]["initial_prompt"] == ""
+
+
+def test_show_initial_prompt_is_an_unknown_option(workspace: Path) -> None:
+    _write(workspace, "reviewer.md", "---\nagent: claude\n---\n")
+
+    result = _invoke(workspace, "show", "reviewer", "--initial-prompt", "x")
+
+    assert result.exit_code == 2
+    assert "No such option" in result.output
+
+
 def test_show_json_masks_env_values_and_keeps_the_names(workspace: Path) -> None:
     _write(workspace, "reviewer.md", "---\nagent: claude\nenv:\n  TOKEN: s3cret\n---\n")
 

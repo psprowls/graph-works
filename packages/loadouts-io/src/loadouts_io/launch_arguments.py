@@ -14,8 +14,10 @@ import copy
 import json
 from collections.abc import Mapping, Sequence
 
+from loadouts_io.render import END_OF_OPTIONS, LaunchMaterial
+
 SETTINGS_FLAG = "--settings"
-END_OF_OPTIONS = "--"
+PLUGIN_DIR_FLAG = "--plugin-dir"
 #: The settings key whose lists (events, each a list of matcher entries) are kept from both sides.
 HOOKS_KEY = "hooks"
 
@@ -80,6 +82,30 @@ def insert_arguments(argv: Sequence[str], extra: Sequence[str]) -> list[str]:
     return [*arguments[:position], *extra, *arguments[position:]]
 
 
+def loadout_arguments(plugin_dirs: Sequence[str], settings_path: str | None) -> list[str]:
+    """The flags a loadout adds to a Claude command line: one `--plugin-dir` per directory, then `--settings`.
+
+    No settings path means no `--settings` flag.
+    """
+    extra: list[str] = []
+    for directory in plugin_dirs:
+        extra.extend((PLUGIN_DIR_FLAG, directory))
+    if settings_path is not None:
+        extra.extend((SETTINGS_FLAG, settings_path))
+    return extra
+
+
+def join_launch(material: LaunchMaterial, settings_path: str | None) -> list[str]:
+    """`material.args` with the loadout's flags inserted ahead of its trailing positional part.
+
+    Every inserted flag lands before the prompt and before any `--` that guards it.
+    """
+    arguments = list(material.args)
+    position = len(arguments) - len(material.prompt_args)
+    extra = loadout_arguments(material.plugin_dirs, settings_path)
+    return [*arguments[:position], *extra, *arguments[position:]]
+
+
 def parse_settings_object(text: str) -> dict[str, object] | None:
     """The JSON object in `text`, or `None` when it is not valid JSON or not an object. Never raises."""
     try:
@@ -92,6 +118,8 @@ def parse_settings_object(text: str) -> dict[str, object] | None:
 __all__ = [
     "SettingsArgumentError",
     "insert_arguments",
+    "join_launch",
+    "loadout_arguments",
     "merge_settings",
     "parse_settings_object",
     "take_settings_argument",

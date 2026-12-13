@@ -16,7 +16,7 @@ The interface band's shared projection layer. Band: interface (above
 | `outcome` | `Verdict`, `Outcome`, `classify()` — the one outcome classifier both interfaces map. |
 | `util` | `log_payload`, `log_read_payload`, `platform_payload`, `surface_page_payload`, `tokens_payload`, `line_endings_payload`. |
 | `repo` | `repo_add_payload`, `repo_restore_payload`, `repo_advance_payload`. |
-| `loadout` | `loadout_list_payload`, `loadout_show_payload`, `resolved_loadout_payload`, `source_payload`, `finding_payload`, `launch_material_payload`, `loadout_resolve_payload`, `loadout_resolve_refusal_payload` — a loadouts listing, a resolution (resolved loadout or failing findings), a source and a loadout finding; one section per verb. |
+| `loadout` | `loadout_list_payload`, `loadout_show_payload`, `resolved_loadout_payload`, `source_payload`, `finding_payload`, `launch_material_payload`, `loadout_resolve_payload`, `loadout_resolve_refusal_payload`, `loadout_launch_preview_payload` (a launch dry run: program, arguments, settings and process `env` with every value masked as `<set>`, warnings, hash, folder) — a loadouts listing, a resolution (resolved loadout or failing findings), a source and a loadout finding; one section per verb. |
 | `identity` | `version_payload` — an interface's own name and version (`gw version --json`). |
 | `events` | Identity-only change-event and sequenced batch projections for SSE. |
 | `jsonable` | `jsonable()`, the `default=str` rule applied before encoding. |

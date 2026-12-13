@@ -137,13 +137,75 @@ def loadout_resolve_refusal_payload(findings: Sequence[Finding]) -> dict[str, ob
     return {"ok": False, "findings": [finding_payload(finding) for finding in findings]}
 
 
+# --- launch preview ---------------------------------------------------------------
+
+
+def _masked_settings(settings: Mapping[str, object]) -> dict[str, object]:
+    """The settings object as plain data, each value of its `env` replaced by `MASKED_ENV_VALUE`."""
+    plain = {key: jsonable(value) for key, value in settings.items()}
+    env = plain.get("env")
+    if isinstance(env, dict):
+        plain["env"] = dict.fromkeys(env, MASKED_ENV_VALUE)
+    return plain
+
+
+def loadout_launch_preview_payload(
+    *,
+    program: str,
+    args: Sequence[str],
+    settings: Mapping[str, object],
+    env_names: Sequence[str],
+    warnings: Sequence[str],
+    snapshot_hash: str,
+    folder: str | None = None,
+) -> dict[str, object]:
+    """What a launch would run, with every environment value masked: the settings' `env` and the process `env`.
+
+    `folder` is where a terminal would open (`--worktree`), or `None` for this terminal and folder.
+    """
+    return {
+        "ok": True,
+        "program": program,
+        "args": list(args),
+        "settings": _masked_settings(settings),
+        "env": dict.fromkeys(env_names, MASKED_ENV_VALUE),
+        "warnings": list(warnings),
+        "snapshot_hash": snapshot_hash,
+        "folder": folder,
+    }
+
+
+def loadout_tab_payload(
+    *,
+    handle: str,
+    folder: str,
+    title: str,
+    snapshot_hash: str,
+    warnings: Sequence[str],
+) -> dict[str, object]:
+    """The new Orca terminal a launch (or resume) opened: its handle, folder and title, and the launch's warnings.
+
+    Carries no command, prompt or environment value: the tab's command names only the workspace and the snapshot.
+    """
+    return {
+        "ok": True,
+        "handle": handle,
+        "folder": folder,
+        "title": title,
+        "snapshot_hash": snapshot_hash,
+        "warnings": list(warnings),
+    }
+
+
 __all__ = [
     "finding_payload",
     "launch_material_payload",
+    "loadout_launch_preview_payload",
     "loadout_list_payload",
     "loadout_resolve_payload",
     "loadout_resolve_refusal_payload",
     "loadout_show_payload",
+    "loadout_tab_payload",
     "loadout_validate_payload",
     "resolved_loadout_payload",
     "source_payload",

@@ -62,6 +62,28 @@ LOADOUT: dict[str, tuple[Callable[[], object], ...]] = {
             LaunchMaterial(("--model", "m"), ("/p",), {"outputStyle": "terse"}, {"A": "b"}, ("w",))
         ),
     ),
+    "loadout.loadout_launch_preview_payload": (
+        lambda: loadout.loadout_launch_preview_payload(
+            program="claude", args=[], settings={}, env_names=[], warnings=[], snapshot_hash="0" * 64
+        ),
+        lambda: loadout.loadout_launch_preview_payload(
+            program="claude",
+            args=["--model", "m"],
+            settings={"env": {"A": "x"}},
+            env_names=["B"],
+            warnings=["w"],
+            snapshot_hash="0" * 64,
+            folder="/work",
+        ),
+    ),
+    "loadout.loadout_tab_payload": (
+        lambda: loadout.loadout_tab_payload(
+            handle="term_1", folder="/work", title="a", snapshot_hash="0" * 64, warnings=[]
+        ),
+        lambda: loadout.loadout_tab_payload(
+            handle="term_2", folder="/work", title="b", snapshot_hash="0" * 64, warnings=["w"]
+        ),
+    ),
     "loadout.loadout_resolve_payload": (
         lambda: loadout.loadout_resolve_payload(_RESOLVED, LaunchMaterial(), restored=False),
         lambda: loadout.loadout_resolve_payload(

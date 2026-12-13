@@ -162,6 +162,8 @@ All `GET`, read-only, token-guarded like the other reads.
 | `/v1/work/affecting` | Active work items in a repository whose `affects` meet a path. |
 | `/v1/wiki/proposal/checks` | Mechanical review checks for one proposal. |
 | `/v1/wiki/proposal/preview` | The would-be page a promotion produces, with its diff. |
+| `/v1/loadouts` | Every loadout with its findings, the `gw loadout list --json` projection; reads the files on each call (no memo). The config watch covers the loadouts folder (or its parent while the folder does not exist), so a change to a loadout `.md` file emits a `config` event with path `loadout`, and the folder's creation or removal emits one with path `loadout-folder` and re-arms the watch sets; a broken or missing loadout does not stop the watch. |
+| `POST /v1/loadouts/resolve` | Not a plan/apply mutation (a thirteenth POST: no digest, no lock, no `as_of`; same guard, JSON body only). Body: `name`, optional `model`, `effort`, `initial_prompt`, `snapshot_hash`. Delegates to `run_loadout_resolve_for_launch` (restore by hash, else resolve, write the snapshot, render). Reply: `launch` (`args`, `plugin_dirs`, `settings`, `env`, `warnings`), `resolved`, `snapshot_hash`, `restored`. An unknown or broken loadout is 422 with the findings in `error.payload` and writes nothing; a bad body or a `snapshot_hash` that is not 64 lowercase hex digits is 400 and writes nothing, non-JSON 415; `resolved` masks `env` values (`launch` carries the real ones); an unwritable cache is a 500 `io` envelope. |
 
 Advance takes no placement parameters (`worktree`, `branch` are refused as unknown). Archive uses `wiki_slugs=()`;
 omitted or `null` paths mean sweep, while an empty paths list is `400`.

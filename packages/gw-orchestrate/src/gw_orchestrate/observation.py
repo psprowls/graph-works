@@ -8,7 +8,7 @@ is read once per run; the reading is not atomic across owners.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -19,6 +19,7 @@ from gw_kernel.workspace.dispatch_artifacts import routing_items
 from gw_kernel.workspace.dispatch_config import DispatchConfig, load_dispatch_config
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
+from gw_kernel.workspace.loadout_dispatch import workspace_reaches
 from gw_kernel.workspace.manifest import checked_bool, checked_int
 from gw_kernel.workspace.provenance import default_base
 from gw_kernel.workspace.repos import ItemRepo, resolve_item_repo
@@ -60,6 +61,9 @@ class Places:
     workspace: str
     worktrees_dir: str
     default_base: str
+    #: Whether the launch wrapper, started in a worktree, finds this workspace (a read of manifest
+    #: existence only). `None` means every worktree is reachable.
+    reaches: Callable[[Path], bool] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +138,7 @@ def observe(
             workspace=str(layout.root),
             worktrees_dir=str(layout.worktrees_dir.resolve()),
             default_base=base,
+            reaches=lambda worktree: workspace_reaches(layout, worktree),
         ),
         repositories=repositories,
         finish_plans=_finish_plans(layout, items, subtree, live_finishes, repositories.contexts),

@@ -61,6 +61,7 @@ _UPWARD_PLUGIN = (
 #: to tests/guards/<package>/.
 EXEMPT: dict[str, dict[str, str]] = {
     "packages/config-io/tests/test_boundaries.py": {"packages/*": _NAMES_ONLY},
+    "packages/loadouts-io/tests/test_boundaries.py": {"packages/*": _NAMES_ONLY},
     "packages/models-io/tests/test_boundaries.py": {"packages/*": _NAMES_ONLY},
     "packages/plugin-fork-io/tests/test_boundaries.py": {"packages/*": _NAMES_ONLY},
     "packages/repositories-okf/tests/test_repositories_okf_boundaries.py": {"packages/*": _NAMES_ONLY},

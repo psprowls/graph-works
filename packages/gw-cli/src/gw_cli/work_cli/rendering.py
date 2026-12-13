@@ -140,11 +140,27 @@ def _render_dispatch(profile: dict[str, Any], provenance: dict[str, Any]) -> Non
         f"  agent={profile['agent']} model={profile['model'] or 'default'} "
         f"effort={profile['reasoning_effort'] or 'default'}"
     )
+    loadout = profile.get("loadout")
+    if loadout:
+        # `gw work next` names the loadout; an orchestrate entry carries its identity as an object.
+        typer.echo(f"  loadout={loadout['name'] if isinstance(loadout, dict) else loadout}")
     for field, origin in provenance.items():
         rule = origin["rule"]
-        typer.echo(
-            f"    {field}: {rule['source']} rule {rule['index']} ({rule['name'] or 'unnamed'}): {origin['reason']}"
-        )
+        reason = origin["reason"]
+        if origin.get("loadout"):
+            reason = (
+                f"{reason} (loadout {origin['loadout']})" if field == "loadout" else f"from loadout {origin['loadout']}"
+            )
+        typer.echo(f"    {field}: {rule['source']} rule {rule['index']} ({rule['name'] or 'unnamed'}): {reason}")
+
+
+def _render_loadout(loadout: dict[str, Any] | None) -> None:
+    """The loadout's content hash and every warning dispatch would give for it."""
+    if not loadout:
+        return
+    typer.echo(f"  loadout hash={loadout['content_hash']}")
+    for warning in loadout["warnings"]:
+        warn(warning)
 
 
 def render_migrate_placement(payload: dict[str, Any]) -> None:
@@ -206,6 +222,7 @@ def render_next(result: NextResult, payload: dict[str, Any]) -> None:
         typer.echo(f"  dispatch: {payload['action']['skill']} — {payload['action']['reason']}")
     if payload["dispatch"]:
         _render_dispatch(payload["dispatch"]["profile"], payload["dispatch"]["provenance"])
+    _render_loadout(payload.get("loadout"))
     if payload["artifact"]:
         typer.echo(f"  artifact: {payload['artifact']['path']}")
     if payload["guidance"]:
@@ -418,6 +435,7 @@ def render_orchestrate(payload: dict[str, Any]) -> None:
     typer.echo(header)
     for dispatch in payload["dispatches"]:
         _render_dispatch(dispatch, dispatch["provenance"])
+        _render_loadout(dispatch["loadout"])
         typer.echo(
             f"  dispatch {dispatch['key']}: {dispatch['skill']} mode={dispatch['mode']} "
             f"model={dispatch['model']} {_placement_text(dispatch)}"

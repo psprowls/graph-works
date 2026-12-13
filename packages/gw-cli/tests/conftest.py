@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -36,3 +37,31 @@ def workspace(tmp_path: Path) -> Path:
     root = _initialized_workspace(tmp_path / "works")
     (root / ".gw" / "tags.yaml").unlink()
     return root
+
+
+_STAND_IN = f"""#!{sys.executable}
+import json, os, sys
+record = {{
+    "argv0": sys.argv[0],
+    "args": sys.argv[1:],
+    "cwd": os.getcwd(),
+    "env": {{k: v for k, v in os.environ.items() if k.startswith("STAND_IN_")}},
+    "stdin": sys.stdin.read(),
+}}
+with open(os.environ["STAND_IN_RECORD"], "w", encoding="utf-8", newline="\\n") as handle:
+    json.dump(record, handle)
+sys.stdout.write("out:" + os.environ.get("STAND_IN_SAY", "") + "\\n")
+sys.stderr.write("err\\n")
+sys.exit(int(os.environ.get("STAND_IN_EXIT", "0")))
+"""
+
+
+@pytest.fixture
+def stand_in(tmp_path: Path) -> Path:
+    """A directory holding a `claude` that records how it was started."""
+    directory = tmp_path / "bin"
+    directory.mkdir()
+    claude = directory / "claude"
+    claude.write_text(_STAND_IN, encoding="utf-8", newline="\n")
+    claude.chmod(0o755)
+    return directory

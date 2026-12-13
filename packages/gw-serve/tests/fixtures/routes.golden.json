@@ -201,6 +201,61 @@
     },
     {
       "method": "GET",
+      "path": "/v1/loadouts",
+      "summary": "Every loadout (name, label, description, icon, color, agent, layer, findings); reads the files on each call.",
+      "params": [],
+      "response": "json"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/loadouts/resolve",
+      "summary": "Resolve a loadout for a launch (or restore it by snapshot hash): launch material, values with sources, hash.",
+      "params": [
+        {
+          "name": "name",
+          "type": "str",
+          "required": true,
+          "default": null,
+          "location": "body",
+          "summary": "Loadout name."
+        },
+        {
+          "name": "model",
+          "type": "str",
+          "required": false,
+          "default": null,
+          "location": "body",
+          "summary": "Override the loadout's model."
+        },
+        {
+          "name": "effort",
+          "type": "str",
+          "required": false,
+          "default": null,
+          "location": "body",
+          "summary": "Override the loadout's effort."
+        },
+        {
+          "name": "initial_prompt",
+          "type": "str",
+          "required": false,
+          "default": null,
+          "location": "body",
+          "summary": "Override the loadout's initial prompt."
+        },
+        {
+          "name": "snapshot_hash",
+          "type": "str",
+          "required": false,
+          "default": null,
+          "location": "body",
+          "summary": "Launch snapshot to render from; resolves the name again, with a warning, when it is missing."
+        }
+      ],
+      "response": "json"
+    },
+    {
+      "method": "GET",
       "path": "/v1/log",
       "summary": "Workspace log entries, newest first (the /gw:log filters).",
       "params": [

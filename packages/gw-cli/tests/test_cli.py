@@ -50,7 +50,7 @@ def test_version_json_loads_no_lazy_subapps() -> None:
         "except SystemExit:\n"
         "    pass\n"
         "sys.stderr.write('LOADED=' + json.dumps(sorted(m for m in sys.modules if m.startswith("
-        "('gw_cli.work_cli', 'gw_cli.wiki_cli')))) + '\\n')\n"
+        "('gw_cli.work_cli', 'gw_cli.wiki_cli', 'gw_cli.loadout_cli', 'loadouts_io')))) + '\\n')\n"
     )
     done = subprocess.run([sys.executable, "-c", driver], capture_output=True, text=True, encoding="utf-8", check=False)
     marker = done.stderr.rsplit("LOADED=", 1)

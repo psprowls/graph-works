@@ -147,6 +147,12 @@ are public package exports; the protocol remains unchanged.
   subcommand — different argv prefix (`["orca", ...]` vs
   `["orca", "orchestration", ...]`) — see `_call` vs `_call_unscoped` vs
   `_call_top_level` in `backend.py` and don't collapse them.
+- `orca terminal create --worktree path:<folder> --title <t> --command <c> [--focus] --json`
+  (`OrcaCliPort.terminal_create`) opens a background tab and returns
+  `result.terminal.handle`. Orca types `--command` into the tab's shell, so the caller shell-quotes it. Its
+  failures surface as `OrcaCliError.code` (`selector_not_found` for an unknown folder, `runtime_unavailable`
+  when Orca is not running); a missing `orca` binary is a `FileNotFoundError` from the subprocess, not an
+  `OrcaCliError`.
 - Every `orca orchestration …` argv ends `--json --full`. Orca 1.4.249+
   prints a concise view unless `--full` is passed, and every parser here
   reads the full record; older Orca rejects `--full` as an unknown flag, so

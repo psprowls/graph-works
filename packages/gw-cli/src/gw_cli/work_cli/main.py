@@ -747,6 +747,12 @@ def dispatch(
     typer.echo(f"dispatched {key} -> {placement.get('path')} on {branch} ({payload['status']})")
     for note in placement.get("notes", []):
         typer.echo(f"note {key}: {note}")
+    loadout = payload.get("loadout")
+    if loadout is not None:
+        detail = f": {loadout['detail']}" if loadout["detail"] else ""
+        typer.echo(f"loadout {key}: {loadout['outcome']}{detail}")
+        for warning in loadout["warnings"]:
+            typer.echo(f"loadout {key}: warning: {warning}")
 
 
 @work_app.command()

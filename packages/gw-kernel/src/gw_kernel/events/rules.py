@@ -23,11 +23,12 @@ def classify(
     change: Change,
     *,
     dispatch_documents: tuple[Path, Path] | None = None,
+    loadouts_dir: Path | None = None,
 ) -> ChangeEvent | None:
     """Classify *path*, rejecting literal backslashes from portable identities."""
     if not path.is_absolute():
         return None
-    token = _config_token(layout, path, dispatch_documents)
+    token = _config_token(layout, path, dispatch_documents, loadouts_dir)
     if token is not None:
         return ChangeEvent(kind=EventKind.CONFIG, path=token, member=None, change=change)
     try:
@@ -48,7 +49,9 @@ def classify(
     return None
 
 
-def _config_token(layout: WorkspaceLayout, path: PurePath, dispatch_documents: tuple[Path, Path] | None) -> str | None:
+def _config_token(
+    layout: WorkspaceLayout, path: PurePath, dispatch_documents: tuple[Path, Path] | None, loadouts_dir: Path | None
+) -> str | None:
     candidates: list[tuple[PurePath, str]] = [
         (layout.cache_dir / PROJECTION_FILENAME, "projection"),
         (layout.manifest_path, "manifest"),
@@ -57,7 +60,13 @@ def _config_token(layout: WorkspaceLayout, path: PurePath, dispatch_documents: t
     if dispatch_documents is not None:
         shared, local = dispatch_documents
         candidates += [(shared, "dispatch"), (local, "dispatch-local")]
-    return next((token for candidate, token in candidates if path == candidate), None)
+    token = next((token for candidate, token in candidates if path == candidate), None)
+    if token is None and loadouts_dir is not None:
+        if path == loadouts_dir:
+            return "loadout-folder"
+        if path.parent == loadouts_dir and path.suffix == _MARKDOWN:
+            return "loadout"
+    return token
 
 
 def _is_noise(parts: tuple[str, ...]) -> bool:

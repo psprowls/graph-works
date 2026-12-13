@@ -214,3 +214,23 @@ async def test_existing_clone_edits_and_deletions_never_emit(workspace: Workspac
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(sub.get(), 1.2)
         assert hub.seq == before
+
+
+async def test_creating_the_loadouts_folder_after_start_is_noticed_without_a_restart(
+    workspace: WorkspaceLayout, running: tuple[Hub, Subscription], polling_backend: PollingBackend
+) -> None:
+    _, sub = running
+    folder = workspace.root / "loadouts"
+    assert not folder.exists()
+    _write(folder / "fast.md", "---\nagent: claude\n---\n")
+
+    async def until_rewatch() -> None:
+        while True:
+            message = await sub.get()
+            if isinstance(message, Resync) and message.reason == "rewatch":
+                return
+
+    await asyncio.wait_for(until_rewatch(), DEADLINE)
+    await _ready(sub, polling_backend)
+    _write(folder / "fast.md", "---\nagent: claude\nmodel: haiku\n---\n")
+    await _collect_until(sub, lambda es: any(e.kind is EventKind.CONFIG and e.path == "loadout" for e in es))

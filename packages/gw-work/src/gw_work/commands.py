@@ -91,6 +91,7 @@ from gw_kernel.workspace.guidance_setting import guidance_enabled
 from gw_kernel.workspace.lane_facts import gather_lane_facts, has_lane_pages, repository_notes, runner
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.lint_repos import LintRepositories, work_lane_rules
+from gw_kernel.workspace.loadout_dispatch import LoadoutDispatch, decide_loadout_dispatch, workspace_reaches
 from gw_kernel.workspace.repos import declared_repositories, resolve_item_repo
 from gw_kernel.workspace.work_schemas import drift_findings, inspect_work_schemas
 from gw_pipeline.decision_owner import (
@@ -104,11 +105,11 @@ from gw_pipeline.decision_owner import decision_mutation as _decision_mutation
 from gw_pipeline.decision_owner import planned_write as _planned_write
 from gw_pipeline.decision_owner import write_plan as _write_plan
 from gw_pipeline.execute_return import pending_return
-from gw_pipeline.finish import FinishTarget, descendant_receipt_repos, resolve_finish_targets
+from gw_pipeline.finish import FinishTarget, code_item_repo, descendant_receipt_repos, resolve_finish_targets
 from gw_pipeline.guidance.assembly import Guidance, assemble_guidance, write_guidance
 from gw_pipeline.landed import LandedMemo, stale_spec_for
 from gw_pipeline.mutate import Planned, Proposal, Round, apply_proposal, mutate
-from gw_pipeline.placement import EffectivePlacement, effective_placement
+from gw_pipeline.placement import EffectivePlacement, effective_placement, placement_for
 from gw_pipeline.transactions import MutationApplication, _document_members
 from okf_ext.bundle import SECTIONS_DIRNAME
 from okf_ext.moves import scan_touched
@@ -630,6 +631,8 @@ class NextResult:
     carried: CarriedContext = field(default_factory=CarriedContext)
     path: PathReport | None = None
     artifacts: tuple[StageArtifactReport, ...] = ()
+    #: What the selected item's dispatched worker gets of its loadout; `None` when no loadout is in force.
+    loadout: LoadoutDispatch | None = None
 
 
 def _plan_source_normalization(
@@ -950,6 +953,39 @@ def _with_repository_notes(layout: WorkspaceLayout, result: NextResult, items: S
     return replace(result, repository_notes=repository_notes(layout, repo.name))
 
 
+def _with_loadout(layout: WorkspaceLayout, result: NextResult, items: Sequence[WorkItem]) -> NextResult:
+    """What a dispatched worker would get of the loadout in force, decided as the plan decides it.
+
+    Placed means the item has a code repository (the planner's `code_repository`); reachable means the
+    wrapper, started in that item's worktree, finds this workspace. An unresolvable repository is unplaced.
+    """
+    resolution = result.dispatch_resolution
+    resolved = None if resolution is None else resolution.profile.loadout
+    if resolved is None:
+        return result
+    by_path = {item.path: item for item in items}
+    item = by_path.get(result.selected_path)
+    repo = None
+    if item is not None:
+        try:
+            repo = code_item_repo(layout, item, by_path)
+        except WorkspaceError:
+            repo = None
+    placement = None
+    if item is not None and repo is not None and repo.name is not None and repo.path is not None:
+        placement = placement_for(
+            item,
+            by_path,
+            repo_name=repo.name,
+            repo_root=repo.path,
+            working_checkout=repo.path,
+            worktrees_dir=layout.worktrees_dir,
+            default_base="main",
+        )
+    reachable = placement is None or workspace_reaches(layout, placement.worktree)
+    return replace(result, loadout=decide_loadout_dispatch(resolved, placed=placement is not None, reachable=reachable))
+
+
 def run_next(
     layout: WorkspaceLayout,
     path: str,
@@ -992,6 +1028,7 @@ def run_next(
         items: Sequence[WorkItem] = load_items(bundle)
         guided = _with_guidance(layout, resolved, bundle, items if guidance else (), guidance)
         result = _with_repository_notes(layout, _with_carried(layout, guided, bundle, items, landed_memo), items)
+        result = _with_loadout(layout, result, items)
         return replace(result, path=None, artifacts=()) if isinstance(config, WorkspaceError) else result
 
     application, warnings = _apply_normalizations(layout, preview.normalizations, bundle=bundle)
@@ -1033,6 +1070,7 @@ def run_next(
     items = tuple(persisted_items)
     guided = _with_guidance(layout, applied, persisted_bundle, items, guidance)
     result = _with_repository_notes(layout, _with_carried(layout, guided, persisted_bundle, items, landed_memo), items)
+    result = _with_loadout(layout, result, items)
     return replace(result, path=None, artifacts=()) if isinstance(config, WorkspaceError) else result
 
 

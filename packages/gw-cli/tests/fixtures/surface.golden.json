@@ -952,6 +952,409 @@
       ]
     },
     {
+      "name": "gw loadout",
+      "help": "Agent launch profiles (loadouts) kept in this workspace's loadouts folder.",
+      "short_help": "Agent launch profiles (loadouts) kept in this workspace's loadouts folder.",
+      "usage": [
+        "[OPTIONS]",
+        "COMMAND [ARGS]..."
+      ],
+      "arguments": [],
+      "options": [],
+      "commands": [
+        "launch",
+        "list",
+        "resume",
+        "show",
+        "validate"
+      ],
+      "path": [
+        "loadout"
+      ]
+    },
+    {
+      "name": "gw loadout launch",
+      "help": "Start the loadout's agent (Claude or Codex) in this terminal and folder with everything the loadout sets.\n\nAny problem is an error and nothing starts. Needs a terminal, except with --dry-run, which shows what would\nrun (every environment value as <set>) and writes and starts nothing, and with --worktree, which opens the\nsession in a new Orca terminal (in the background unless --focus) and prints its handle.",
+      "short_help": "Start the loadout's agent (Claude or Codex) in this terminal and folder with everything the loadout sets.",
+      "usage": [
+        "[OPTIONS]",
+        "{name}"
+      ],
+      "arguments": [
+        {
+          "name": "name",
+          "required": true,
+          "nargs": 1
+        }
+      ],
+      "options": [
+        {
+          "name": "model",
+          "opts": [
+            "--model"
+          ],
+          "secondary_opts": [],
+          "help": "Override the loadout's model for this launch.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "effort",
+          "opts": [
+            "--effort"
+          ],
+          "secondary_opts": [],
+          "help": "Override the loadout's effort for this launch.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "initial_prompt",
+          "opts": [
+            "--prompt"
+          ],
+          "secondary_opts": [],
+          "help": "Replace the loadout's initial prompt; an empty value starts with no prompt.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "dry_run",
+          "opts": [
+            "--dry-run"
+          ],
+          "secondary_opts": [],
+          "help": "Show the program, arguments, settings and warnings of the launch; change nothing.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        },
+        {
+          "name": "worktree",
+          "opts": [
+            "--worktree"
+          ],
+          "secondary_opts": [],
+          "help": "Open the session in a new Orca terminal in this existing folder (`.` for here); creates no worktree.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "focus",
+          "opts": [
+            "--focus"
+          ],
+          "secondary_opts": [],
+          "help": "With --worktree: switch to the new terminal.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        },
+        {
+          "name": "snapshot",
+          "opts": [
+            "--snapshot"
+          ],
+          "secondary_opts": [],
+          "help": "Start from this launch snapshot (what a --worktree terminal runs).",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "workspace",
+          "opts": [
+            "--workspace"
+          ],
+          "secondary_opts": [],
+          "help": "Workspace path (default: GRAPH_WORKS_DIR, then cwd discovery).",
+          "required": false,
+          "default": "",
+          "is_flag": false
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit machine-readable JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
+      "commands": [],
+      "path": [
+        "loadout",
+        "launch"
+      ]
+    },
+    {
+      "name": "gw loadout list",
+      "help": "List every loadout: name, label, description, agent, layer and findings.",
+      "short_help": "List every loadout: name, label, description, agent, layer and findings.",
+      "usage": [
+        "[OPTIONS]"
+      ],
+      "arguments": [],
+      "options": [
+        {
+          "name": "workspace",
+          "opts": [
+            "--workspace"
+          ],
+          "secondary_opts": [],
+          "help": "Workspace path (default: GRAPH_WORKS_DIR, then cwd discovery).",
+          "required": false,
+          "default": "",
+          "is_flag": false
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit machine-readable JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
+      "commands": [],
+      "path": [
+        "loadout",
+        "list"
+      ]
+    },
+    {
+      "name": "gw loadout resume",
+      "help": "Reopen a past conversation with the plugins, settings, model and effort it was launched with.\n\nA loadout name means its latest launch, whoever made it; a hash (or its start) means that launch exactly, even\nafter the loadout file changed. The loadout's own initial prompt is never sent. Needs a terminal, except with\n--dry-run, which writes and starts nothing, and with --worktree, which reopens the conversation in a new Orca\nterminal (in the background unless --focus) on that exact snapshot and prints its handle.",
+      "short_help": "Reopen a past conversation with the plugins, settings, model and effort it was launched with.",
+      "usage": [
+        "[OPTIONS]",
+        "{target}",
+        "[conversation]"
+      ],
+      "arguments": [
+        {
+          "name": "target",
+          "required": true,
+          "nargs": 1
+        },
+        {
+          "name": "conversation",
+          "required": false,
+          "nargs": 1
+        }
+      ],
+      "options": [
+        {
+          "name": "initial_prompt",
+          "opts": [
+            "--prompt"
+          ],
+          "secondary_opts": [],
+          "help": "Send this as the next message; needs a conversation.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "dry_run",
+          "opts": [
+            "--dry-run"
+          ],
+          "secondary_opts": [],
+          "help": "Show the program, arguments, settings and warnings of the resume; change nothing.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        },
+        {
+          "name": "worktree",
+          "opts": [
+            "--worktree"
+          ],
+          "secondary_opts": [],
+          "help": "Reopen it in a new Orca terminal in this existing folder (`.` for here); creates no worktree.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "focus",
+          "opts": [
+            "--focus"
+          ],
+          "secondary_opts": [],
+          "help": "With --worktree: switch to the new terminal.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        },
+        {
+          "name": "prompt_file",
+          "opts": [
+            "--prompt-file"
+          ],
+          "secondary_opts": [],
+          "help": "Read the next message from this file, once (what a tab runs).",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "workspace",
+          "opts": [
+            "--workspace"
+          ],
+          "secondary_opts": [],
+          "help": "Workspace path (default: GRAPH_WORKS_DIR, then cwd discovery).",
+          "required": false,
+          "default": "",
+          "is_flag": false
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit machine-readable JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
+      "commands": [],
+      "path": [
+        "loadout",
+        "resume"
+      ]
+    },
+    {
+      "name": "gw loadout show",
+      "help": "Show a loadout's resolved values, the source of each one and its findings.",
+      "short_help": "Show a loadout's resolved values, the source of each one and its findings.",
+      "usage": [
+        "[OPTIONS]",
+        "{name}"
+      ],
+      "arguments": [
+        {
+          "name": "name",
+          "required": true,
+          "nargs": 1
+        }
+      ],
+      "options": [
+        {
+          "name": "model",
+          "opts": [
+            "--model"
+          ],
+          "secondary_opts": [],
+          "help": "Override the loadout's model.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "effort",
+          "opts": [
+            "--effort"
+          ],
+          "secondary_opts": [],
+          "help": "Override the loadout's effort.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "initial_prompt",
+          "opts": [
+            "--prompt"
+          ],
+          "secondary_opts": [],
+          "help": "Replace the loadout's initial prompt; an empty value means no prompt.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "workspace",
+          "opts": [
+            "--workspace"
+          ],
+          "secondary_opts": [],
+          "help": "Workspace path (default: GRAPH_WORKS_DIR, then cwd discovery).",
+          "required": false,
+          "default": "",
+          "is_flag": false
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit machine-readable JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
+      "commands": [],
+      "path": [
+        "loadout",
+        "show"
+      ]
+    },
+    {
+      "name": "gw loadout validate",
+      "help": "Check every loadout in both layers; exit non-zero when any finding is an error.",
+      "short_help": "Check every loadout in both layers; exit non-zero when any finding is an error.",
+      "usage": [
+        "[OPTIONS]"
+      ],
+      "arguments": [],
+      "options": [
+        {
+          "name": "workspace",
+          "opts": [
+            "--workspace"
+          ],
+          "secondary_opts": [],
+          "help": "Workspace path (default: GRAPH_WORKS_DIR, then cwd discovery).",
+          "required": false,
+          "default": "",
+          "is_flag": false
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit machine-readable JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
+      "commands": [],
+      "path": [
+        "loadout",
+        "validate"
+      ]
+    },
+    {
       "name": "gw next",
       "help": "Compute what to dispatch for PATH, and what advancing would change.\n\nWrites: the canonical design-source repair reported as `normalized` -- it\nis applied, not previewed, so the next read agrees with this one -- and,\nonly when `workflow.guidance` is `on` (the default is `off`), the\nassembled guidance file (when it admitted anything and has a target; `--file`\ndefaults to `auto`) plus the claims cache under `<cache_dir>/claims/`.\n`--file \"\"` skips the guidance file, not the assembly. While\n`workflow.guidance` is `off`, `--file` does nothing.",
       "short_help": "Compute what to dispatch for PATH, and what advancing would change.",

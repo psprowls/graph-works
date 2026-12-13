@@ -138,6 +138,22 @@ def test_dispatch_documents_only_when_passed(layout: WorkspaceLayout) -> None:
     assert classify(layout, local, Change.MODIFIED) is None
 
 
+def test_loadout_files_and_folder_only_when_passed(layout: WorkspaceLayout) -> None:
+    folder = layout.root / "loadouts"
+    modified = Change.MODIFIED
+    assert classify(layout, folder / "fast.md", modified, loadouts_dir=folder) == ChangeEvent(
+        EventKind.CONFIG, "loadout", None, modified
+    )
+    assert classify(layout, folder / "fast.local.md", Change.ADDED, loadouts_dir=folder) == ChangeEvent(
+        EventKind.CONFIG, "loadout", None, Change.ADDED
+    )
+    assert classify(layout, folder, Change.ADDED, loadouts_dir=folder) == ChangeEvent(
+        EventKind.CONFIG, "loadout-folder", None, Change.ADDED
+    )
+    assert classify(layout, folder / "notes.txt", modified, loadouts_dir=folder) is None
+    assert classify(layout, folder / "fast.md", modified) is None
+
+
 def test_dispatch_documents_do_not_shadow_the_fixed_config_files(layout: WorkspaceLayout) -> None:
     documents = (layout.manifest_path, layout.root / "d.local.yaml")
     assert classify(layout, layout.manifest_path, Change.MODIFIED, dispatch_documents=documents) == ChangeEvent(

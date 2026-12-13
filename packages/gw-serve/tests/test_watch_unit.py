@@ -33,6 +33,41 @@ def test_watch_sets_without_dispatch_documents(workspace: WorkspaceLayout) -> No
     assert len(sets.config_paths) == 3 and sets.dispatch_documents is None
 
 
+def test_watch_sets_cover_an_existing_loadouts_folder(workspace: WorkspaceLayout) -> None:
+    folder = workspace.root / "loadouts"
+    before = watch.watch_sets(workspace, None)
+    assert before.loadouts_dir == folder and folder not in before.config_dirs
+    folder.mkdir()
+    after = watch.watch_sets(workspace, None)
+    assert folder in after.config_dirs
+    assert after != before  # creating the folder is a change of the watch sets, so the watch is re-armed
+
+
+def test_config_filter_keeps_loadout_markdown_and_the_folder(tmp_path: Path) -> None:
+    folder = tmp_path / "loadouts"
+    keep = watch.config_filter(frozenset(), folder)
+    assert keep(watchfiles.Change.added, str(folder))
+    assert keep(watchfiles.Change.modified, str(folder / "fast.local.md"))
+    assert not keep(watchfiles.Change.modified, str(folder / "fast.md.tmp"))
+    assert not keep(watchfiles.Change.modified, str(folder / "sub" / "x.md"))
+    assert not watch.config_filter(frozenset())(watchfiles.Change.modified, str(folder / "fast.md"))
+
+
+def test_load_state_finds_the_documents_although_a_named_loadout_is_missing(workspace: WorkspaceLayout) -> None:
+    workflow = workspace.root / "workflow.yaml"
+    workflow.write_text("pipeline:\n  rules:\n    - {match: {}, loadout: ghost}\n", encoding="utf-8", newline="\n")
+    _, sets = watch.load_state(workspace.root)
+    assert sets.dispatch_documents == (workflow, workspace.root / "workflow.local.yaml")
+
+
+def test_needs_rewatch_for_the_loadouts_folder_but_not_its_files() -> None:
+    def config(token: str) -> ChangeEvent:
+        return ChangeEvent(EventKind.CONFIG, token, None, Change.ADDED)
+
+    assert watch.needs_rewatch([config("loadout-folder")])
+    assert not watch.needs_rewatch([config("loadout")])
+
+
 def test_bundle_filter_rejects_dot_segments_below_the_bundle(tmp_path: Path) -> None:
     bundle = tmp_path / ".hidden-parent" / "okf"  # a dot *above* the bundle is fine
     keep = watch.bundle_filter(bundle)
@@ -255,7 +290,7 @@ async def test_invalid_dispatch_reference_keeps_previous_watch_sets(
 ) -> None:
     from gw_kernel.workspace.errors import WorkspaceError
 
-    original = watch.load_dispatch_config
+    original = watch.dispatch_document_paths
     calls = 0
 
     def load(layout: WorkspaceLayout) -> object:
@@ -265,7 +300,7 @@ async def test_invalid_dispatch_reference_keeps_previous_watch_sets(
             raise WorkspaceError("invalid dispatch reference")
         return original(layout)
 
-    monkeypatch.setattr(watch, "load_dispatch_config", load)
+    monkeypatch.setattr(watch, "dispatch_document_paths", load)
     fake = FakeAwatch(
         config=[
             [
@@ -332,7 +367,7 @@ async def test_initial_bad_dispatch_still_watches_bundle_and_manifest(
     def bad(layout: WorkspaceLayout) -> object:
         raise WorkspaceError("broken dispatch")
 
-    monkeypatch.setattr(watch, "load_dispatch_config", bad)
+    monkeypatch.setattr(watch, "dispatch_document_paths", bad)
     fake = FakeAwatch(bundle=[[{(watchfiles.Change.modified, str(workspace.bundle_dir / "log.md"))}]])
     hub = Hub()
     sub = hub.subscribe()

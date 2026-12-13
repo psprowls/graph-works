@@ -976,6 +976,54 @@ def test_terminal_send_text_types_a_prompt():
     )  # fmt: skip
 
 
+def _terminal_create_runner(calls, body):
+    def runner(argv):
+        calls.append(tuple(argv))
+        return OrcaResult(returncode=0, stdout=json.dumps(body), stderr="")
+
+    return runner
+
+
+CREATED = {"id": "x", "ok": True, "result": {"terminal": {"handle": "term_new", "tabId": "t1"}}}
+
+
+def test_terminal_create_opens_a_background_tab_and_returns_the_handle():
+    calls: list[tuple[str, ...]] = []
+    p = OrcaCliPort(run=_terminal_create_runner(calls, CREATED))
+    assert p.terminal_create("/work dir", command="gw loadout launch r", title="Reviewer") == "term_new"
+    assert calls == [
+        (
+            "orca", "terminal", "create", "--worktree", "path:/work dir", "--title", "Reviewer",
+            "--command", "gw loadout launch r", "--json",
+        )
+    ]  # fmt: skip
+
+
+def test_terminal_create_focus_adds_the_flag():
+    calls: list[tuple[str, ...]] = []
+    p = OrcaCliPort(run=_terminal_create_runner(calls, CREATED))
+    p.terminal_create("/w", command="c", title="t", focus=True)
+    assert calls[0][-2:] == ("--focus", "--json")
+
+
+def test_terminal_create_without_a_handle_raises():
+    body = {"id": "x", "ok": True, "result": {"terminal": {}}}
+    p = OrcaCliPort(run=_terminal_create_runner([], body))
+    with pytest.raises(OrcaCliError, match="no handle"):
+        p.terminal_create("/w", command="c", title="t")
+
+
+@pytest.mark.parametrize("code", ["selector_not_found", "runtime_unavailable"])
+def test_terminal_create_failure_surfaces_the_error_code(code):
+    def refuse(argv):
+        body = {"id": "x", "ok": False, "error": {"code": code, "message": "no"}}
+        return OrcaResult(returncode=1, stdout=json.dumps(body), stderr="")
+
+    with pytest.raises(OrcaCliError) as raised:
+        OrcaCliPort(run=refuse).terminal_create("/w", command="c", title="t")
+    assert raised.value.code == code
+
+
 def test_check_nowait_argv_and_string_payload():
     calls = []
 

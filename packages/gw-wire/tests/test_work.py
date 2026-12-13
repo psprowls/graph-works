@@ -101,6 +101,18 @@ def test_next_projects_normalization_commits() -> None:
     assert work.next_payload(result, bundle_root=BUNDLE)["commits"] == [commit_payload(outcome)]
 
 
+def test_next_projects_the_loadout_only_while_one_is_in_force() -> None:
+    result = next_result(full=True)
+    assert "loadout" not in work.next_payload(result, bundle_root=BUNDLE)
+    result.loadout = ns(name="fast", content_hash="b" * 64, dropped=("env",), warnings=("w",))
+    assert work.next_payload(result, bundle_root=BUNDLE)["loadout"] == {
+        "name": "fast",
+        "content_hash": "b" * 64,
+        "dropped": ["env"],
+        "warnings": ["w"],
+    }
+
+
 def _wait_message(**over: object) -> dict:
     base = {
         "id": "m1",
@@ -205,6 +217,7 @@ def test_worker_dispatch_payload_exact_success_shape() -> None:
         "recorded",
         "probe",
         "delivery",
+        "loadout",
         "record_path",
         "failure",
     }
@@ -229,15 +242,49 @@ def test_worker_dispatch_payload_exact_success_shape() -> None:
         "recorded": "written",
         "probe": "submitted-heartbeat",
         "delivery": "verified",
+        "loadout": None,
         "record_path": "/record.json",
         "failure": None,
     }
     assert json.loads(json.dumps(payload)) == payload
 
 
+def test_worker_dispatch_payload_carries_the_loadout_outcome() -> None:
+    from gw_orchestrate.loadout_receipt import LoadoutOutcome
+
+    result = DispatchResult(
+        status="dispatched",
+        key="work/a#execute",
+        run_id="run_1",
+        loadout=LoadoutOutcome("unconfirmed", "no receipt", ("w",)),
+    )
+    payload = work.dispatch_payload(result)
+    assert payload["loadout"] == {"outcome": "unconfirmed", "detail": "no receipt", "warnings": ["w"]}
+    assert json.loads(json.dumps(payload)) == payload
+
+
 def test_dispatch_resolution_keyword_remains_supported() -> None:
     resolution = resolve_dispatch({"stage": "plan"}, rules=())
     assert work.dispatch_payload(resolution=resolution) == work.dispatch_payload(resolution)
+
+
+def test_dispatch_payload_names_the_loadout_and_what_it_supplied(tmp_path) -> None:
+    from gw_kernel.workspace.dispatch import bind_loadouts, parse_rules
+    from loadouts_io import resolve_loadout
+
+    (tmp_path / "fast.md").write_text("---\nagent: claude\nmodel: haiku\n---\n", encoding="utf-8", newline="\n")
+    resolved = resolve_loadout(tmp_path, "fast").resolved
+    assert resolved is not None
+    rules = bind_loadouts(
+        parse_rules([{"match": {}, "loadout": "fast"}], source="/w/dispatch.yaml", attributes=frozenset()),
+        lambda name, origin: resolved,
+    )
+    payload = work.dispatch_payload(resolve_dispatch({"stage": "plan"}, rules=rules))
+    assert payload["profile"]["loadout"] == "fast" and payload["profile"]["model"] == "haiku"
+    assert payload["provenance"]["model"]["loadout"] == "fast" and payload["provenance"]["model"]["reason"] == "loadout"
+    assert payload["provenance"]["loadout"]["loadout"] == "fast"
+    assert "loadout" not in work.dispatch_payload(resolve_dispatch({"stage": "plan"}, rules=()))["profile"]
+    assert json.loads(json.dumps(payload)) == payload
 
 
 def test_worker_dispatch_payload_failure_shape() -> None:
@@ -542,6 +589,7 @@ def test_complex_payloads_project_explicit_current_fields(tmp_path: Path) -> Non
             dispatch_resolutions={dispatch.key: resolve_dispatch({"stage": "execute", "has_plan": True}, rules=())},
             human_checkpoints={},
             placements={},
+            loadouts={},
         ),
         advances=(SimpleNamespace(path="work/b", reason="done", mode="return"),),
         blocked=(SimpleNamespace(path="work/c", kind="dependency", reason="wait"),),
@@ -571,6 +619,7 @@ def test_complex_payloads_project_explicit_current_fields(tmp_path: Path) -> Non
     assert orchestrate_result["dispatches"][0]["auto_merge"] is True
     assert orchestrate_result["dispatches"][0]["human_checkpoints"] is None
     assert orchestrate_result["dispatches"][0]["placement"] is None
+    assert orchestrate_result["dispatches"][0]["loadout"] is None
     assert "worktree" not in orchestrate_result["dispatches"][0]
     assert orchestrate_result["advances"][0]["mode"] == "return"
     assert orchestrate_result["supervise_merges"] is False
@@ -583,6 +632,18 @@ def test_orchestrate_dispatches_project_human_checkpoints_or_null() -> None:
 
     busy = WORK["work.orchestrate_payload"][0]()
     assert busy["dispatches"][0]["human_checkpoints"] == {"status": "declared", "items": ["Task 2: skim"]}
+
+
+def test_orchestrate_dispatches_project_the_loadout_and_its_warnings() -> None:
+    from samples_work import WORK
+
+    busy = WORK["work.orchestrate_payload"][0]()
+    assert busy["dispatches"][0]["loadout"] == {
+        "name": "fast",
+        "content_hash": "a" * 64,
+        "dropped": ["env"],
+        "warnings": ["loadout 'fast': env is dropped"],
+    }
 
 
 def test_orchestrate_payload_projects_live_finishes() -> None:
@@ -1174,6 +1235,7 @@ def _orchestration_with(placements: dict[str, object]) -> SimpleNamespace:
             dispatch_resolutions={dispatch.key: resolve_dispatch({"stage": "execute", "has_plan": True}, rules=())},
             human_checkpoints={},
             placements=placements,
+            loadouts={},
         ),
         advances=(SimpleNamespace(path="work/b", reason="done", mode="return"),),
         blocked=(),

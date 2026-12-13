@@ -1,10 +1,10 @@
 """Deterministic guidance assembly for `gw work next` (epic decision 8).
 
-Candidates come from three streams in a fixed order -- claims, agent
-sections, answered ledger decisions -- and are admitted in that order while
-the rendered file stays within the token budget. Nothing is scored or
-re-ranked. Nothing here raises for a content reason, and every read failure
-is a warning on the returned `Guidance`. The one exception is the tokenizer:
+Two streams, claims then answered ledger decisions. Claims are selected at
+plan and execute only: the three that best match the item's text
+(`guidance.selection`). Every ledger decision is delivered. Nothing here raises
+for a content reason, and every read failure is a warning on the returned
+`Guidance`. The one exception is the tokenizer:
 `count_tokens` may fetch its encoding over the network, and a failure there
 propagates as `TokenizerUnavailable` (a `ValueError`) so no stream mislabels
 it as its own read failure; `run_next` turns it into a warning.
@@ -12,20 +12,18 @@ it as its own read failure; `run_next` turns it into a warning.
 
 from __future__ import annotations
 
-import sqlite3
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from gw_kernel.guidance.claims import ClaimRow, read_claims, refresh_claims
-from gw_kernel.guidance.closure import WARN_NO_REPO, Closure, ClosureEntry, affects_overlap, match_claims
-from gw_kernel.guidance.commands import _item_repo, open_closure
+from gw_kernel.guidance.claims import read_claims, refresh_claims
+from gw_kernel.guidance.closure import affects_overlap
+from gw_kernel.guidance.commands import _item_repo
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.repos import declared_repositories
-from okf_ext.bundle import SECTIONS_DIRNAME
-from okf_ext.shape import SectionError, SectionSet, audience_view, load_sections
 from okf_io import Bundle, Document
 from tokens_io import count_tokens
 from work_tracker_okf import decisions as _decisions
@@ -33,6 +31,7 @@ from work_tracker_okf.affects import code_affects
 from work_tracker_okf.decisions import ledger_ref, prose_block
 from work_tracker_okf.hierarchy import declared_repo
 from work_tracker_okf.items import WorkItem, item_index
+from work_tracker_okf.pipeline import EXECUTE
 from work_tracker_okf.vocabulary import TERMINAL_STATUSES
 
 from gw_pipeline.guidance.render import (
@@ -43,35 +42,35 @@ from gw_pipeline.guidance.render import (
     page_heading,
     render_guidance,
 )
+from gw_pipeline.guidance.selection import SELECTING_STAGES, TEXT_MATCH, Selection, select, stage_query
+from gw_pipeline.members import confined_member
 
 __all__ = [
-    "CUT_WARNING",
     "EPIC_TYPES",
-    "GUIDANCE_TOKEN_BUDGET",
     "MISSING_ANSWER_WARNING",
+    "NO_REPO_WARNING",
+    "NO_TEXT_WARNING",
     "SKIPPED_CLAIMS_WARNING",
     "Guidance",
     "GuidanceEntry",
     "TokenizerUnavailable",
-    "admit",
     "affects_overlap",
     "assemble_guidance",
     "build_guidance",
-    "claim_candidates",
     "covered_epic",
     "ledger_candidates",
-    "section_candidates",
+    "selected_candidates",
     "write_guidance",
 ]
 
-GUIDANCE_TOKEN_BUDGET: Final = 3000
-CUT_WARNING: Final = (
-    "guidance cut at {budget} tokens: admitted {admitted} of {total} candidates; first dropped: {path}#{id}"
-)
 MISSING_ANSWER_WARNING: Final = "answered ledger entries with no **Answer:** paragraph, skipped: {count}"
 SKIPPED_CLAIMS_WARNING: Final = (
     "malformed claim entries skipped by the claims index: {count} (see `gw wiki claims refresh`)"
 )
+NO_REPO_WARNING: Final = "no repository resolved for the item; no claims selected"
+NO_TEXT_WARNING: Final = "no claims selected: there was no text to match"
+#: A repository file path named in backticks in a plan document.
+_PLAN_PATH: Final = re.compile(r"`([\w./\-]+/[\w.\-]+\.\w+)")
 
 
 class TokenizerUnavailable(ValueError):
@@ -90,30 +89,11 @@ def _tokens(text: str) -> int:
 @dataclass(frozen=True, slots=True)
 class Guidance:
     phase: str
-    entries: tuple[GuidanceEntry, ...]  # admitted, in assembly order
+    entries: tuple[GuidanceEntry, ...]  # in assembly order
     warnings: tuple[str, ...]
     rendered: str  # the file body; "" when entries is empty
     tokens: int  # count_tokens(rendered)
-
-
-def admit(
-    candidates: Sequence[Candidate], *, phase: str, item_path: str, budget: int
-) -> tuple[tuple[Candidate, ...], str | None]:
-    """Admit in order until the first candidate that would push the rendered
-    file over *budget*; stop there. Skipping it for a later, smaller one would
-    break the order epic decision 8 fixes."""
-    admitted: list[Candidate] = []
-    for candidate in candidates:
-        if _tokens(render_guidance(phase, item_path, (*admitted, candidate))) > budget:
-            return tuple(admitted), CUT_WARNING.format(
-                budget=budget,
-                admitted=len(admitted),
-                total=len(candidates),
-                path=candidate.entry.path,
-                id=candidate.entry.id,
-            )
-        admitted.append(candidate)
-    return tuple(admitted), None
+    selection: Selection | None = None  # None when the stage selects nothing or selection was skipped
 
 
 def build_guidance(
@@ -122,21 +102,21 @@ def build_guidance(
     phase: str,
     item_path: str,
     warnings: Sequence[str] = (),
-    budget: int = GUIDANCE_TOKEN_BUDGET,
+    selection: Selection | None = None,
 ) -> Guidance:
-    admitted, cut = admit(candidates, phase=phase, item_path=item_path, budget=budget)
-    rendered = render_guidance(phase, item_path, admitted)
+    rendered = render_guidance(phase, item_path, candidates)
     return Guidance(
         phase=phase,
-        entries=tuple(candidate.entry for candidate in admitted),
-        warnings=(*warnings, *(() if cut is None else (cut,))),
+        entries=tuple(candidate.entry for candidate in candidates),
+        warnings=tuple(warnings),
         rendered=rendered,
         tokens=_tokens(rendered) if rendered else 0,
+        selection=selection,
     )
 
 
 def write_guidance(guidance: Guidance, target: Path) -> Path | None:
-    """Write *guidance* to *target*; `None`, writing nothing, when no entry was admitted.
+    """Write *guidance* to *target*; `None`, writing nothing, when it has no entry.
     Propagates `OSError`: the caller turns it into a warning."""
     if not guidance.entries:
         return None
@@ -154,69 +134,15 @@ def _title(document: Document | None, fallback: str) -> str:
     return title if isinstance(title, str) and title.strip() else fallback
 
 
-def claim_candidates(bundle: Bundle, rows: Sequence[ClaimRow], closure: Closure, *, phase: str) -> list[Candidate]:
-    """Stream 1: matched, non-superseded rows carrying *phase*, in `match_claims` order `(tier, page, id)`."""
+def selected_candidates(selection: Selection) -> list[Candidate]:
+    """The admitted claims of *selection*, in rank order."""
     candidates: list[Candidate] = []
-    for match in match_claims(rows, closure):
-        row = match.row
-        if phase not in row.phases:
-            continue
+    for chosen in selection.admitted:
+        row = chosen.row
         path = _member_link(row.page)
         text = claim_block(row.id, row.claim, row.constrains)
-        entry = GuidanceEntry(row.kind, path, row.id, match.why, text, _tokens(text))
-        title = _title(bundle.concepts.get(row.page), row.page)
-        candidates.append(Candidate("claims", page_heading(title, path), entry))
-    return candidates
-
-
-def _takes_sections(entry: ClosureEntry) -> bool:
-    """Tier 0 files, tier 1 own packages/apps, tier 2 dependencies. A tier-2
-    internal neighbour package contributes claims, never sections."""
-    if entry.tier == 0:
-        return entry.uri.startswith("file:")
-    if entry.tier == 1:
-        return entry.uri.startswith(("pkg:", "app:"))
-    return entry.tier == 2 and entry.uri.startswith("dependency:")
-
-
-def _pages_by_resource(bundle: Bundle) -> dict[str, tuple[str, Document]]:
-    """`resource` -> `(concept id, document)` for every resource exactly one concept claims.
-
-    The lookup half of `code_wiki_okf.resources.resource_index` -- same
-    `fm.resource` read, same "absent or ambiguous is no hit" contract -- built
-    from `bundle.concepts` alone. `resource_index` also walks the bundle
-    directory for its filesystem-identity maps, which dominated assembly time
-    and which this lookup never uses.
-    """
-    claimed: dict[str, list[tuple[str, Document]]] = {}
-    for concept_id, document in bundle.concepts.items():
-        resource = document.fm.resource
-        if resource is None:
-            continue
-        claimed.setdefault(resource, []).append((concept_id, document))
-    return {resource: pages[0] for resource, pages in claimed.items() if len(pages) == 1}
-
-
-def section_candidates(bundle: Bundle, closure: Closure, sections: SectionSet, *, phase: str) -> list[Candidate]:
-    """Stream 2: each closure page's agent sections for *phase*, pages in `(tier, uri)` order,
-    sections in declaration order. A resource two pages claim contributes nothing."""
-    pages = _pages_by_resource(bundle)
-    candidates: list[Candidate] = []
-    for closure_entry in closure.entries:  # already sorted (tier, uri)
-        if not _takes_sections(closure_entry):
-            continue
-        hit = pages.get(closure_entry.uri)
-        if hit is None:
-            continue
-        concept_id, document = hit
-        declaration = sections.types.get(document.fm.type or "")
-        if declaration is None:
-            continue
-        path = _member_link(concept_id)
-        title = _title(document, concept_id)
-        for view in audience_view(document.body, declaration, "agent", phase=phase):
-            entry = GuidanceEntry("section", path, view.heading, closure_entry.why, view.text, _tokens(view.text))
-            candidates.append(Candidate("sections", page_heading(title, path, view.heading), entry))
+        entry = GuidanceEntry(row.kind, path, row.id, TEXT_MATCH, text, _tokens(text))
+        candidates.append(Candidate("claims", page_heading(chosen.title, path), entry))
     return candidates
 
 
@@ -227,9 +153,9 @@ def covered_epic(items: Sequence[WorkItem], item: WorkItem) -> WorkItem | None:
     """The nearest ancestor of *item* typed Epic or Release, or None.
 
     This is the epic whose answered decisions the `epic_brief` carried-context
-    slot (`gw_work.epic_brief`) carries inline, so stream 3 skips
-    its ledger. It lives here, not in the brief's module, because `guidance`
-    sits below `work` in the layer contract. `ancestor_paths` is root-first.
+    slot (`gw_work.epic_brief`) carries inline, so its ledger is skipped. It lives here,
+    not in the brief's module, because `guidance` sits below `work` in the layer contract.
+    `ancestor_paths` is root-first.
     """
     index = {other.path: other for other in items}
     for path in reversed(item.ancestor_paths):
@@ -242,7 +168,7 @@ def covered_epic(items: Sequence[WorkItem], item: WorkItem) -> WorkItem | None:
 def ledger_candidates(
     bundle_root: Path, items: Sequence[WorkItem], item: WorkItem, *, fallback_repo: str | None = None
 ) -> tuple[list[Candidate], tuple[str, ...]]:
-    """Stream 3: answered entries, Answer paragraph only, from the leaf's own ledger,
+    """Answered entries, Answer paragraph only, from the leaf's own ledger,
     its ancestors' (nearest first), then non-archived, non-terminal items in the
     same repository whose `affects` overlap the leaf's, sorted by path.
 
@@ -254,7 +180,7 @@ def ledger_candidates(
     its recovered entries and adds its `damage` to the returned warnings.
 
     The nearest Epic/Release ancestor's ledger is skipped (`covered_epic`): the
-    `epic_brief` carried-context slot carries its answered entries inline, unbudgeted.
+    `epic_brief` carried-context slot carries its answered entries inline.
     """
     covered = covered_epic(items, item)
     skip = covered.path if covered is not None else None
@@ -306,29 +232,78 @@ def ledger_candidates(
     return candidates, tuple(warnings)
 
 
-def _claims_stream(
-    layout: WorkspaceLayout, bundle: Bundle, closure: Closure, phase: str, warnings: list[str]
-) -> list[Candidate]:
+def _read_document(root: Path, item: WorkItem, source_id: str) -> tuple[str | None, str | None]:
+    """The text of the item's `sources[]` entry *source_id*, and a note when it could not be used.
+
+    The entry is found by id, so a configured artifact name works. Text is
+    `None` when none is registered, or when the document is missing,
+    unreadable, outside the bundle or blank; the note then names it.
+    """
+    resource = next((s.resource for s in item.sources if s.id == source_id and s.resource), None)
+    if resource is None:
+        return None, None
+    try:
+        text = confined_member(root, resource.lstrip("/")).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None, f"{source_id} document {resource} could not be read"
+    if not text.strip():
+        return None, f"{source_id} document {resource} is blank"
+    return text, None
+
+
+def _stage_documents(root: Path, item: WorkItem, phase: str) -> tuple[tuple[str, ...], str | None]:
+    """The texts the stage query appends to the item's own, and a note when a document could not be used.
+
+    The design is the text when it is usable, else the plan stands in. At
+    execute a design is followed by the file paths the plan names in
+    backticks, unique and sorted; an unusable plan then only loses them. Only
+    those two documents are read. The note names every registered document
+    that could not be read, and is returned only when no text is left.
+    """
+    design, design_note = _read_document(root, item, "design")
+    plan, plan_note = _read_document(root, item, "plan")
+    if design is None:
+        if plan is not None:
+            return (plan,), None
+        notes = [note for note in (design_note, plan_note) if note]
+        return (), "; ".join(notes) or None
+    if phase == EXECUTE and plan is not None:
+        paths = sorted(set(_PLAN_PATH.findall(plan)))
+        if paths:
+            return (design, " ".join(paths)), None
+    return (design,), None
+
+
+def _select_claims(
+    layout: WorkspaceLayout, bundle: Bundle, items: Sequence[WorkItem], item: WorkItem, phase: str
+) -> tuple[Selection | None, list[str]]:
+    """The claims selection for *item* at *phase* and its warnings, at most one per failure.
+
+    `None` when the stage selects nothing or no selection could be made. The
+    claims index is read only once a repository and some text are in hand.
+    """
+    if phase not in SELECTING_STAGES:
+        return None, []
+    try:
+        repo, repo_warning = _item_repo(layout, item, item_index(tuple(items)))
+    except (OSError, WorkspaceError) as exc:
+        return None, [f"repository unresolved: {exc}; claims skipped"]
+    if repo is None:
+        return None, [repo_warning or NO_REPO_WARNING]
+    documents, problem = _stage_documents(bundle.root, item, phase)
+    if not documents:
+        return None, [f"{NO_TEXT_WARNING} ({problem})" if problem else NO_TEXT_WARNING]
+    warnings: list[str] = []
     try:
         refresh = refresh_claims(bundle, layout.cache_dir)
         rows = read_claims(bundle, layout.cache_dir)
     except OSError as exc:
-        warnings.append(f"claims index unavailable: {exc}; claims skipped")
-        return []
+        return None, [f"claims index unavailable: {exc}; claims skipped"]
     if refresh.skipped:
         warnings.append(SKIPPED_CLAIMS_WARNING.format(count=len(refresh.skipped)))
-    return claim_candidates(bundle, rows, closure, phase=phase)
-
-
-def _sections_stream(
-    layout: WorkspaceLayout, bundle: Bundle, closure: Closure, phase: str, warnings: list[str]
-) -> list[Candidate]:
-    try:
-        sections = load_sections(layout.config_dir / SECTIONS_DIRNAME)
-    except (OSError, SectionError) as exc:
-        warnings.append(f"section declarations unreadable: {exc}; agent sections skipped")
-        return []
-    return section_candidates(bundle, closure, sections, phase=phase)
+    titles = {row.page: _title(bundle.concepts.get(row.page), row.page) for row in rows}
+    selection = select(rows, titles, repo=repo, stage=phase, query=stage_query(item, documents))
+    return selection, warnings
 
 
 def assemble_guidance(
@@ -338,40 +313,22 @@ def assemble_guidance(
     item: WorkItem,
     *,
     phase: str,
-    budget: int = GUIDANCE_TOKEN_BUDGET,
 ) -> Guidance:
-    """Claims, agent sections and answered ledger decisions for *item* at *phase*,
-    capped at *budget* tokens. Never raises for a content reason or a read
-    failure; a tokenizer failure propagates as `TokenizerUnavailable`.
+    """Selected claims and answered ledger decisions for *item* at *phase*. Never raises
+    for a content reason or a read failure; a tokenizer failure propagates as `TokenizerUnavailable`.
 
-    The closure's repository is resolved as `gw wiki claims closure` resolves
-    it (`commands._item_repo`): the nearest `repo:` over the item's ancestor
-    chain, else the sole declared repository. Its warning, if any, precedes
-    the closure's own, and survives a graph failure. Ledger overlap uses the
-    same sole-declared-repository fallback. Streams 1 and 2 share the one
-    closure, so the graph is opened once.
+    Claims are selected at plan and execute (`_select_claims`); the item's
+    repository is resolved as `gw wiki claims closure` resolves it
+    (`commands._item_repo`): the nearest `repo:` over the item's ancestor
+    chain, else the sole declared repository. Ledger overlap uses the same
+    sole-declared-repository fallback. The code graph is not read.
     """
-    warnings: list[str] = []
-    candidates: list[Candidate] = []
-    repo_warning: str | None = None
-    try:
-        repo, repo_warning = _item_repo(layout, item, item_index(tuple(items)))
-        if repo_warning is not None:
-            warnings.append(repo_warning)
-        closure: Closure | None = open_closure(layout, repo=repo, affects=code_affects(item.affects))
-    except (OSError, sqlite3.Error, WorkspaceError) as exc:
-        warnings.append(f"code graph unreadable: {exc}; claims and agent sections skipped")
-        closure = None
-    if closure is not None:
-        # An ambiguous-repository warning already says why the closure is empty.
-        warnings.extend(w for w in closure.warnings if repo_warning is None or w != WARN_NO_REPO)
-        if closure.entries:  # an empty closure matches nothing: do not touch the claims cache
-            candidates += _claims_stream(layout, bundle, closure, phase, warnings)
-            candidates += _sections_stream(layout, bundle, closure, phase, warnings)
+    selection, warnings = _select_claims(layout, bundle, items, item, phase)
+    candidates = selected_candidates(selection) if selection is not None else []
     try:
         declared = declared_repositories(layout)
     except (OSError, WorkspaceError):
-        declared = {}  # the closure path above already warned about the manifest
+        declared = {}  # the repository resolution above already warned about the manifest
     fallback_repo = next(iter(declared)) if len(declared) == 1 else None
     try:
         ledger, ledger_warnings = ledger_candidates(bundle.root, items, item, fallback_repo=fallback_repo)
@@ -380,4 +337,4 @@ def assemble_guidance(
     else:
         candidates += ledger
         warnings.extend(ledger_warnings)
-    return build_guidance(candidates, phase=phase, item_path=item.path, warnings=warnings, budget=budget)
+    return build_guidance(candidates, phase=phase, item_path=item.path, warnings=warnings, selection=selection)

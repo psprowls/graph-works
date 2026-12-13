@@ -22,8 +22,7 @@ dependencies = [
 testing = ["pytest>=8.0", "gw-kernel[testing]>=0.7.0,<0.8"]
 
 [dependency-groups]
-# `code-graph-io` is test-only: tests/guidance/test_assembly.py builds a graph with `open_writer`.
-dev = ["gw-pipeline[testing]>=0.2.0,<0.3", "code-graph-io>=0.3.0,<0.4"]
+dev = ["gw-pipeline[testing]>=0.2.0,<0.3"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gw_pipeline"]
@@ -33,7 +32,6 @@ gw-kernel = { workspace = true }
 work-tracker-okf = { workspace = true }
 okf-io = { workspace = true }
 okf-ext = { workspace = true }
-code-graph-io = { workspace = true }
 config-io = { workspace = true }
 tokens-io = { workspace = true }
 

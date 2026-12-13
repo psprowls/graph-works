@@ -79,6 +79,36 @@ def test_auto_writes_only_the_guidance_file(tmp_path: Path) -> None:
     assert {k for k in changed if not k.startswith(cache)} == {target.relative_to(layout.root).as_posix()}
 
 
+def test_a_claim_matching_the_design_is_selected_end_to_end(tmp_path: Path) -> None:
+    layout = _layout(tmp_path)
+    _write(layout, CHILD, phase="plan")
+    page = layout.bundle_dir / f"{CHILD}.md"
+    page.write_text(
+        page.read_text(encoding="utf-8").replace(
+            "affects:", f"sources:\n- id: design\n  resource: /{CHILD}/references/01-design.md\naffects:", 1
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    design = layout.bundle_dir / CHILD / "references" / "01-design.md"
+    design.parent.mkdir(parents=True, exist_ok=True)
+    design.write_text("The walker parses tokens from source files.\n", encoding="utf-8", newline="\n")
+    claims = layout.bundle_dir / "explanations" / "walker.md"
+    claims.parent.mkdir(parents=True, exist_ok=True)
+    claims.write_text(
+        "---\ntype: Explanation\ntitle: Overview\nstatus: stable\nclaims:\n"
+        "  - id: C1\n    claim: The walker parses tokens.\n    about: [pkg:o/repo/a]\n"
+        "  - id: C2\n    claim: Unrelated cheese.\n    about: [pkg:o/repo/a]\n---\n\n# Overview\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    result = work.run_next(layout, CHILD, dry_run=False, guidance=GuidanceRequest("auto"))
+    assert result.guidance is not None and result.guidance.warnings == ()
+    assert [(e.kind, e.id, e.why) for e in result.guidance.entries] == [("claim", "C1", "text match")]
+    assert result.guidance.selection is not None and len(result.guidance.selection.candidates) == 2
+    assert result.guidance_file is not None and "**C1**" in result.guidance_file.read_text(encoding="utf-8")
+
+
 def test_none_target_returns_entries_and_writes_nothing(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
     _write(layout, CHILD)

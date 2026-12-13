@@ -722,7 +722,6 @@ testing = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "code-graph-io" },
     { name = "gw-pipeline", extra = ["testing"] },
 ]
 
@@ -740,10 +739,7 @@ requires-dist = [
 provides-extras = ["testing"]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "code-graph-io", editable = "packages/code-graph-io" },
-    { name = "gw-pipeline", extras = ["testing"], editable = "packages/gw-pipeline" },
-]
+dev = [{ name = "gw-pipeline", extras = ["testing"], editable = "packages/gw-pipeline" }]
 
 [[package]]
 name = "gw-serve"

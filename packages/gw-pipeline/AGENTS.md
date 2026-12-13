@@ -6,12 +6,7 @@ See the [root band table](../../AGENTS.md) and the root `pyproject.toml` contrac
 "The application band is a tree of five slices beneath the interfaces" and
 "Pipeline consumers never import the wiki slice".
 
-Application slice over resolved kernel paths. Imports are stdlib, this package,
-defining `gw_kernel` modules and the declared lower dependencies:
-work-tracker-okf, okf-io, okf-ext, code-graph-io and config-io. Never import kernel
-facade APIs, sibling slices (`gw_work`, `gw_orchestrate`, `gw_wiki`) or interfaces,
-including in tests and TYPE_CHECKING bodies. There is no sibling dev dependency.
-The package root exports no APIs; import each defining module.
+Application slice over resolved kernel paths. Imports are stdlib, this package, defining `gw_kernel` modules and the declared lower dependencies: work-tracker-okf, okf-io, okf-ext, tokens-io and config-io. The code graph is not an edge. Never import kernel facade APIs, sibling slices (`gw_work`, `gw_orchestrate`, `gw_wiki`) or interfaces, including in tests and TYPE_CHECKING bodies. There is no sibling dev dependency. The package root exports no APIs; import each defining module.
 
 ## Module ownership
 
@@ -26,8 +21,7 @@ The package root exports no APIs; import each defining module.
 - `finish`, `execute_return`, `landed`: finish evidence and return journals. Cleanup is not here: it runs through `gw work place --remove` against the computed placement.
 - `gate_config`, `decision_owner`: repository gate settings and owner locks.
 - `repo_context`: repository observations; `members`: bundle-member confinement.
-- `guidance/assembly`, `guidance/render`: guidance assembly and rendering;
-  affecting overlap remains `gw_kernel.guidance.closure`.
+- `guidance/selection`: pure, no IO — claim candidates, the stage query and the BM25 ranking that admits the top three (`Selection`); `guidance/assembly`, `guidance/render`: guidance assembly (reads the design and plan documents through `sources[]` and the claims index, calls selection) and rendering; affecting overlap remains `gw_kernel.guidance.closure`.
 - `transcript_capture`: the only production discovery exemption. It delegates to
   `gw_kernel.workspace.discovery.resolve`; it never reads workspace.yaml or
   implements another root resolver. No other production module may use discovery,

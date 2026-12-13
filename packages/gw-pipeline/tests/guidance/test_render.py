@@ -31,7 +31,6 @@ def test_block_formatters_collapse_whitespace() -> None:
 
 def test_exact_document_shape() -> None:
     a, b = page_heading("A", "/a.md"), page_heading("B", "/b.md")
-    sec = page_heading("P", "/p.md", "Purpose")
     led = page_heading("Epic", "/work/e/references/00-decisions.md")
     rendered = render_guidance(
         "plan",
@@ -41,7 +40,6 @@ def test_exact_document_shape() -> None:
             _c("claims", a, "D2", "- **D2** two"),
             _c("claims", b, "C1", "- **C1** three"),
             _c("claims", a, "D9", "- **D9** back to a"),
-            _c("sections", sec, "Purpose", "Section text.", kind="section"),
             _c("ledger", led, "D-1", "- **D-1** q — a", kind="ledger"),
         ),
     )
@@ -52,8 +50,6 @@ def test_exact_document_shape() -> None:
         f"{a}\n\n- **D1** one\n\n- **D2** two\n\n"
         f"{b}\n\n- **C1** three\n\n"
         f"{a}\n\n- **D9** back to a\n\n"
-        "## Agent sections\n\n"
-        f"{sec}\n\nSection text.\n\n"
         "## Decisions in flight\n\n"
         f"{led}\n\n- **D-1** q — a\n"
     )
@@ -61,5 +57,5 @@ def test_exact_document_shape() -> None:
 
 def test_a_stream_with_no_candidates_emits_no_heading() -> None:
     rendered = render_guidance("design", "work/a", (_c("ledger", page_heading("E", "/l.md"), "D-1", "- x", "ledger"),))
-    assert "## Claims" not in rendered and "## Agent sections" not in rendered
+    assert "## Claims" not in rendered
     assert "## Decisions in flight" in rendered

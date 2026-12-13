@@ -1,4 +1,4 @@
-"""Guidance assembly: the budget cut, streams, degradation."""
+"""Guidance assembly: whole delivery, claims and ledger streams, degradation."""
 
 from __future__ import annotations
 
@@ -6,17 +6,13 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from code_graph_io import open_writer
-from gw_kernel.graph.commands import graph_target
-from gw_kernel.guidance import closure as cl
-from gw_kernel.guidance.claims import ClaimRow, ClaimsRefresh
-from gw_kernel.guidance.closure import Closure, ClosureEntry
+from gw_kernel.guidance.claims import ClaimRow
 from gw_kernel.workspace.errors import WorkspaceConfigError
 from gw_kernel.workspace.init import apply_init, plan_init
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_pipeline.guidance import assembly as ga
 from gw_pipeline.guidance.render import Candidate, GuidanceEntry, page_heading
-from okf_ext.shape import SectionSet, SectionSpec, TypeSections
+from gw_pipeline.guidance.selection import select
 from okf_io import load_bundle
 from tokens_io import count_tokens
 from work_tracker_okf.items import IGNORE, load_items
@@ -29,31 +25,23 @@ def _cand(entry_id: str, words: int, page: str = "/a.md") -> Candidate:
     )
 
 
-def test_everything_fits_under_the_default_budget() -> None:
+def test_a_small_packet_is_delivered_whole() -> None:
     g = ga.build_guidance([_cand("C1", 5), _cand("C2", 5)], phase="plan", item_path="work/a")
     assert [e.id for e in g.entries] == ["C1", "C2"]
     assert g.warnings == ()
-    assert g.tokens == count_tokens(g.rendered) <= ga.GUIDANCE_TOKEN_BUDGET
+    assert g.tokens == count_tokens(g.rendered)
 
 
-def test_admission_stops_at_the_first_misfit_and_never_skips_ahead() -> None:
-    small, big, later_small = _cand("C1", 5), _cand("C2", 400), _cand("C3", 1)
-    header = count_tokens(ga.build_guidance([small], phase="p", item_path="w").rendered)
-    g = ga.build_guidance([small, big, later_small], phase="p", item_path="w", budget=header + 20)
-    assert [e.id for e in g.entries] == ["C1"]
-    assert count_tokens(g.rendered) <= header + 20
-    assert g.warnings == (f"guidance cut at {header + 20} tokens: admitted 1 of 3 candidates; first dropped: /a.md#C2",)
+def test_a_packet_far_over_three_thousand_tokens_is_delivered_whole() -> None:
+    g = ga.build_guidance([_cand("C1", 5000), _cand("C2", 5000), _cand("C3", 1)], phase="p", item_path="w")
+    assert [e.id for e in g.entries] == ["C1", "C2", "C3"]
+    assert g.tokens == count_tokens(g.rendered) > 3000
+    assert g.warnings == ()
 
 
-def test_an_oversize_first_candidate_admits_nothing() -> None:
-    g = ga.build_guidance([_cand("C1", 5000), _cand("C2", 1)], phase="p", item_path="w")
-    assert g.entries == () and g.rendered == "" and g.tokens == 0
-    assert len(g.warnings) == 1 and g.warnings[0].endswith("admitted 0 of 2 candidates; first dropped: /a.md#C1")
-
-
-def test_caller_warnings_come_first_then_the_cut() -> None:
+def test_caller_warnings_pass_through_unchanged() -> None:
     g = ga.build_guidance([_cand("C1", 5000)], phase="p", item_path="w", warnings=("no graph",))
-    assert g.warnings[0] == "no graph" and g.warnings[1].startswith("guidance cut at 3000 tokens")
+    assert g.warnings == ("no graph",)
 
 
 def test_write_guidance_writes_lf_utf8_and_creates_parents(tmp_path: Path) -> None:
@@ -70,38 +58,26 @@ def test_write_guidance_skips_an_empty_guidance(tmp_path: Path) -> None:
     assert not (tmp_path / "g.md").exists()
 
 
-# -- Task 3: claims and agent-section streams ---------------------------------
+# -- the claims stream --------------------------------------------------------
 
 PHASES = ("design", "plan", "execute", "finish")
 
 
-def _row(page: str, row_id: str, about: tuple[str, ...], *, phases=PHASES, superseded=False, kind="claim") -> ClaimRow:
+def _row(page: str, row_id: str, claim: str, *, kind="claim", constrains: tuple[str, ...] = ()) -> ClaimRow:
     return ClaimRow(
         page=page,
         id=row_id,
         kind=kind,
-        claim=f"{row_id} holds.",
-        about=about,
-        constrains=("a.py",) if row_id == "D1" else (),
-        phases=phases,
-        phase_source="derived" if phases == PHASES else "authored",
+        claim=claim,
+        about=("pkg:o/r/a",),
+        constrains=constrains,
+        phases=PHASES,
+        phase_source="derived",
         page_status="stable",
-        superseded=superseded,
+        superseded=False,
         superseded_by=None,
         tokens=3,
     )
-
-
-CLOSURE = Closure(
-    entries=(
-        ClosureEntry("file:o/r/packages/a/x.py", 0, "file under packages/a"),
-        ClosureEntry("pkg:o/r/a", 1, "package directory packages/a"),
-        ClosureEntry("dependency:o/r/pypi/ruamel.yaml", 2, "external dependency of pkg:o/r/a"),
-        ClosureEntry("pkg:o/r/b", 2, "internal dependency of pkg:o/r/a"),
-        ClosureEntry("repo:o/r", 3, "repository r"),
-    ),
-    warnings=(),
-)
 
 
 def _page(root: Path, concept_id: str, fm: str, body: str) -> None:
@@ -110,100 +86,22 @@ def _page(root: Path, concept_id: str, fm: str, body: str) -> None:
     path.write_text(f"---\n{fm}---\n\n{body}", encoding="utf-8", newline="\n")
 
 
-def test_claims_follow_match_order_filter_phase_and_drop_superseded(tmp_path: Path) -> None:
-    _page(tmp_path, "adrs/walk", "type: Adr\ntitle: Walk\n", "# Walk\n")
-    bundle = load_bundle(tmp_path)
+def test_selected_candidates_are_the_admitted_claims_in_rank_order() -> None:
     rows = [
-        _row("adrs/walk", "D2", ("repo:o/r",), kind="decision"),
-        _row("adrs/walk", "D1", ("pkg:o/r/a",), kind="decision"),
-        _row("adrs/walk", "C9", ("pkg:o/r/a",), phases=("execute",)),
-        _row("adrs/walk", "C8", ("pkg:o/r/a",), superseded=True),
-        _row("adrs/other", "C1", ("pkg:o/zzz",)),
+        _row("adrs/walk", "D1", "walk walk", kind="decision", constrains=("a.py",)),
+        _row("adrs/other", "D2", "other thing"),
+        _row("gone/p", "C1", "walk the graph"),
     ]
-    got = ga.claim_candidates(bundle, rows, CLOSURE, phase="design")
-    assert [(c.entry.kind, c.entry.id) for c in got] == [("decision", "D1"), ("decision", "D2")]
+    selection = select(rows, {"adrs/walk": "Walk"}, repo="r", stage="plan", query="walk walk")
+    got = ga.selected_candidates(selection)
+    assert [(c.entry.kind, c.entry.id) for c in got] == [("decision", "D1"), ("claim", "C1")]
     first = got[0]
     assert first.stream == "claims"
     assert first.group == "### [Walk](/adrs/walk.md)"
     assert first.entry.path == "/adrs/walk.md"
-    assert first.entry.why == "package directory packages/a"
-    assert first.entry.text == "- **D1** D1 holds. _(constrains: `a.py`)_"
-    # `match_claims` order is (tier, page, id) with ids compared as text: C9 sorts before D1 in tier 1.
-    assert [c.entry.id for c in ga.claim_candidates(bundle, rows, CLOSURE, phase="execute")] == ["C9", "D1", "D2"]
-
-
-def test_a_claim_on_a_page_missing_from_the_bundle_uses_its_id_as_title(tmp_path: Path) -> None:
-    got = ga.claim_candidates(load_bundle(tmp_path), [_row("gone/p", "C1", ("repo:o/r",))], CLOSURE, phase="plan")
-    assert got[0].group == "### [gone/p](/gone/p.md)"
-
-
-PLACEHOLDER = "> TODO: purpose.\n"
-SECTIONS = SectionSet(
-    types={
-        "Package": TypeSections(
-            sections=(
-                SectionSpec(heading="Purpose", audience="agent", placeholder=PLACEHOLDER),
-                SectionSpec(heading="History"),
-                SectionSpec(heading="Public API", audience="agent", phases=("execute",)),
-            )
-        ),
-        "File": TypeSections(sections=(SectionSpec(heading="Notes", audience="agent", placeholder=PLACEHOLDER),)),
-        "Dependency": TypeSections(sections=(SectionSpec(heading="Gotchas / workarounds", audience="agent"),)),
-    },
-    sources={},
-    fragments={},
-    root=Path(),
-)
-
-
-def _sectioned_bundle(root: Path):
-    _page(
-        root,
-        "code-graph/r/packages/a",
-        "type: Package\ntitle: a\nresource: pkg:o/r/a\n",
-        "## Purpose\n\nParses things.\n\n## History\n\nLong story.\n\n## Public API\n\n`parse()`.\n",
-    )
-    _page(
-        root, "code-graph/r/packages/b", "type: Package\ntitle: b\nresource: pkg:o/r/b\n", "## Purpose\n\nB things.\n"
-    )
-    _page(
-        root,
-        "code-graph/r/files/x",
-        "type: File\ntitle: x.py\nresource: file:o/r/packages/a/x.py\n",
-        f"## Notes\n\n{PLACEHOLDER}",
-    )
-    _page(
-        root,
-        "code-graph/r/entities/dependencies/pypi/ruamel.yaml",
-        "type: Dependency\ntitle: ruamel.yaml\nresource: dependency:o/r/pypi/ruamel.yaml\n",
-        "## Gotchas / workarounds\n\nPin it.\n",
-    )
-    _page(root, "code-graph/r/repo", "type: Repository\ntitle: r\nresource: repo:o/r\n", "## Purpose\n\nRepo.\n")
-    return load_bundle(root)
-
-
-def test_sections_come_from_own_packages_files_and_dependencies_only(tmp_path: Path) -> None:
-    got = ga.section_candidates(_sectioned_bundle(tmp_path), CLOSURE, SECTIONS, phase="design")
-    assert [(c.entry.path, c.entry.id) for c in got] == [
-        ("/code-graph/r/packages/a.md", "Purpose"),
-        ("/code-graph/r/entities/dependencies/pypi/ruamel.yaml.md", "Gotchas / workarounds"),
-    ]
-    purpose = got[0]
-    assert purpose.stream == "sections" and purpose.entry.kind == "section"
-    assert purpose.group == "### [a](/code-graph/r/packages/a.md) — Purpose"
-    assert purpose.entry.text == "Parses things."
-    assert purpose.entry.why == "package directory packages/a"
-
-
-def test_a_phase_scoped_section_appears_only_in_its_phase(tmp_path: Path) -> None:
-    got = ga.section_candidates(_sectioned_bundle(tmp_path), CLOSURE, SECTIONS, phase="execute")
-    assert [c.entry.id for c in got][:2] == ["Purpose", "Public API"]
-
-
-def test_an_undeclared_type_contributes_no_sections(tmp_path: Path) -> None:
-    bundle = _sectioned_bundle(tmp_path)
-    empty = SectionSet(types={}, sources={}, fragments={}, root=Path())
-    assert ga.section_candidates(bundle, CLOSURE, empty, phase="design") == []
+    assert first.entry.why == "text match"
+    assert first.entry.text == "- **D1** walk walk _(constrains: `a.py`)_"
+    assert got[1].group == "### [gone/p](/gone/p.md)"
 
 
 # -- Task 4: the answered-ledger stream ---------------------------------------
@@ -213,15 +111,27 @@ LEAF = f"{EPIC}/children/feature-f"
 
 
 def _item(
-    root: Path, path: str, *, type="Feature", affects=("packages/a",), work_status="open", repo: str | None = "r"
+    root: Path,
+    path: str,
+    *,
+    type="Feature",
+    affects=("packages/a",),
+    work_status="open",
+    repo: str | None = "r",
+    design: str | None = None,
+    plan: str | None = None,
 ) -> None:
+    """A work page; *design* and *plan* register `sources[]` ids of those names at a bundle-relative resource."""
     lines = "".join(f"  - {a}\n" for a in affects)
+    registered = [(sid, res) for sid, res in (("design", design), ("plan", plan)) if res is not None]
+    sources = "".join(f"  - id: {sid}\n    resource: /{res}\n" for sid, res in registered)
     _page(
         root,
         path,
         f"type: {type}\ntitle: T {path}\ndescription: d\nstatus: stable\nwork_status: {work_status}\n"
         f"phase: plan\neffort: medium\nopened: 2026-09-01\nupdated: 2026-09-01\n"
         + (f"repo: {repo}\n" if repo is not None else "")
+        + (f"sources:\n{sources}" if sources else "")
         + (f"affects:\n{lines}" if affects else "affects: []\n"),
         "## Plan\n",
     )
@@ -334,23 +244,6 @@ def test_workspace_only_items_never_overlap_in_the_ledger_stream(tmp_path: Path)
     assert got == []
 
 
-def test_guidance_closure_reads_only_code_affects(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    layout = _ws(tmp_path)
-    _item(layout.bundle_dir, "work/feature-ws", affects=("gw:workspace", "packages/a"))
-    bundle = load_bundle(layout.bundle_dir, ignore=IGNORE)
-    items = tuple(load_items(bundle))
-    leaf = next(i for i in items if i.path == "work/feature-ws")
-    seen: list[tuple[str, ...]] = []
-
-    def capture(layout, *, repo, affects):
-        seen.append(tuple(affects))
-        return Closure((), ())
-
-    monkeypatch.setattr(ga, "open_closure", capture)
-    ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert seen == [("packages/a",)]
-
-
 def test_an_absent_ledger_is_empty_not_an_error(tmp_path: Path) -> None:
     _item(tmp_path, "work/feature-lonely")
     bundle = load_bundle(tmp_path, ignore=IGNORE)
@@ -373,138 +266,229 @@ def _load(layout: WorkspaceLayout):
     return bundle, items, next(i for i in items if i.path == LEAF)
 
 
-def test_no_graph_still_assembles_ledgers_and_skips_the_claims_cache(tmp_path: Path) -> None:
+DESIGN = f"{LEAF}/references/spec.md"  # a configured artifact name, found through `sources[]`
+WALK = "The walker parses tokens from every source file."
+
+
+PLAN = f"{LEAF}/references/steps.md"  # a configured plan name, found through `sources[]`
+PLAN_TEXT = "Rewrite `packages/gw-pipeline/src/walker.py` and `docs/guide/intro.md` first."
+
+
+def _write(layout: WorkspaceLayout, resource: str, text: str | None) -> None:
+    if text is not None:
+        path = layout.bundle_dir / resource
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _design(layout: WorkspaceLayout, text: str | None = WALK, *, repo: str | None = "r") -> None:
+    """Register the leaf's design document; write it unless *text* is `None`."""
+    _item(layout.bundle_dir, LEAF, repo=repo, design=DESIGN)
+    _write(layout, DESIGN, text)
+
+
+def _documents(layout: WorkspaceLayout, *, design: str | None = None, plan: str | None = None) -> None:
+    """Register and write whichever of design and plan is given; `None` registers nothing."""
+    _item(
+        layout.bundle_dir,
+        LEAF,
+        design=DESIGN if design is not None else None,
+        plan=PLAN if plan is not None else None,
+    )
+    _write(layout, DESIGN, design)
+    _write(layout, PLAN, plan)
+
+
+def _claims(layout: WorkspaceLayout, *claims: tuple[str, str]) -> None:
+    body = "".join(f"  - id: {cid}\n    claim: {text}\n    about: [pkg:o/r/a]\n" for cid, text in claims)
+    _page(layout.bundle_dir, "explanations/a", f"type: Explanation\ntitle: A\nstatus: stable\nclaims:\n{body}", "# A\n")
+
+
+def _assemble(layout: WorkspaceLayout, phase: str = "plan") -> ga.Guidance:
+    bundle, items, leaf = _load(layout)
+    return ga.assemble_guidance(layout, bundle, items, leaf, phase=phase)
+
+
+def _notes(g: ga.Guidance) -> tuple[str, ...]:
+    """The warnings other than the ledger world's one answer-less decision."""
+    return tuple(w for w in g.warnings if w != ga.MISSING_ANSWER_WARNING.format(count=1))
+
+
+def _claims_cache_untouched(layout: WorkspaceLayout) -> bool:
+    return not (layout.cache_dir / "claims").exists()
+
+
+@pytest.mark.parametrize("phase", ["plan", "execute"])
+def test_the_claim_matching_the_design_is_selected_without_a_code_graph(tmp_path: Path, phase: str) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert cl.WARN_NO_GRAPH in g.warnings
+    _design(layout)
+    _claims(layout, ("C1", "The walker parses tokens."), ("C2", "Unrelated cheese."))
+    g = _assemble(layout, phase)
+    assert [(e.kind, e.path, e.id, e.why) for e in g.entries[:1]] == [
+        ("claim", "/explanations/a.md", "C1", "text match")
+    ]
+    assert [e.kind for e in g.entries] == ["claim", "ledger", "ledger", "ledger"]
+    assert _notes(g) == ()
+    assert g.selection is not None
+    assert g.selection.query.endswith("\n" + WALK)
+    assert [(c.row.id, c.admitted) for c in g.selection.candidates] == [("C1", True), ("C2", False)]
+    assert (layout.cache_dir / "claims" / "manifest.json").exists()
+
+
+@pytest.mark.parametrize("phase", ["design", "finish"])
+def test_design_and_finish_select_nothing_and_still_send_ledgers(tmp_path: Path, phase: str) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout)
+    _claims(layout, ("C1", "The walker parses tokens."))
+    g = _assemble(layout, phase)
+    assert g.selection is None and _notes(g) == ()
     assert [e.kind for e in g.entries] == ["ledger", "ledger", "ledger"]
-    assert not (layout.cache_dir / "claims").exists()
+    assert _claims_cache_untouched(layout)
 
 
-def test_a_graph_os_error_is_a_warning_and_ledgers_still_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_item_without_a_design_selects_nothing_with_one_warning(tmp_path: Path) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
+    _claims(layout, ("C1", "The walker parses tokens."))
+    g = _assemble(layout)
+    assert g.selection is None
+    assert _notes(g) == (ga.NO_TEXT_WARNING,)
+    assert [e.kind for e in g.entries] == ["ledger", "ledger", "ledger"]
+    assert _claims_cache_untouched(layout)
 
-    def boom(*a, **k):
-        raise OSError("disk gone")
 
-    monkeypatch.setattr(ga, "open_closure", boom)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert any(w.startswith("code graph unreadable: disk gone") for w in g.warnings)
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [(None, "could not be read"), ("  \n", "is blank")],
+)
+def test_a_missing_or_blank_design_counts_as_absent_and_is_named(
+    tmp_path: Path, text: str | None, problem: str
+) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout, text)
+    g = _assemble(layout)
+    assert g.selection is None
+    assert _notes(g) == (f"{ga.NO_TEXT_WARNING} (design document /{DESIGN} {problem})",)
     assert len(g.entries) == 3
 
 
-def test_a_claims_cache_os_error_drops_only_stream_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_undecodable_design_counts_as_absent_and_is_named(tmp_path: Path) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
-    _sectioned_bundle(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
-    monkeypatch.setattr(ga, "open_closure", lambda *a, **k: CLOSURE)
-    monkeypatch.setattr(ga, "load_sections", lambda path: SECTIONS)
-
-    def boom(*a, **k):
-        raise OSError("cache ro")
-
-    monkeypatch.setattr(ga, "refresh_claims", boom)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert any(w.startswith("claims index unavailable: cache ro") for w in g.warnings)
-    assert {e.kind for e in g.entries} == {"section", "ledger"}
+    _design(layout)
+    (layout.bundle_dir / DESIGN).write_bytes(b"\xff\xfe not utf-8")
+    g = _assemble(layout)
+    assert _notes(g) == (f"{ga.NO_TEXT_WARNING} (design document /{DESIGN} could not be read)",)
+    assert len(g.entries) == 3
 
 
-def test_an_unreadable_ledger_drops_only_stream_three(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    layout = _ws(tmp_path)
-    _ledger_world(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
-
-    def boom(*a, **k):
-        raise OSError("ledger locked")
-
-    monkeypatch.setattr(ga, "ledger_candidates", boom)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert any(w.startswith("decision ledgers unreadable: ledger locked") for w in g.warnings)
-    assert g.entries == ()
+PATHS = "docs/guide/intro.md packages/gw-pipeline/src/walker.py"  # the plan's paths, sorted and unique
 
 
-def test_missing_section_declarations_warn_and_claims_still_flow(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _query(layout: WorkspaceLayout, phase: str) -> tuple[str, str]:
+    """The stage query's item front and its document part."""
+    g = _assemble(layout, phase)
+    assert g.selection is not None
+    front, _, documents = g.selection.query.partition("\n")
+    assert front.startswith("T work/epic-e/children/feature-f d ") and front.endswith(" Feature packages/a")
+    return front, documents
+
+
+@pytest.mark.parametrize(
+    ("phase", "design", "plan", "documents"),
+    [
+        ("plan", WALK, PLAN_TEXT, WALK),
+        ("execute", WALK, PLAN_TEXT, f"{WALK}\n{PATHS}"),
+        ("execute", WALK, "No files named.", WALK),
+        ("plan", None, PLAN_TEXT, PLAN_TEXT),
+        ("execute", None, PLAN_TEXT, PLAN_TEXT),
+    ],
+)
+def test_the_stage_query_follows_the_documents_the_item_has(
+    tmp_path: Path, phase: str, design: str | None, plan: str, documents: str
 ) -> None:
     layout = _ws(tmp_path)
-    _ledger_world(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
-    monkeypatch.setattr(ga, "open_closure", lambda *a, **k: CLOSURE)
-    monkeypatch.setattr(ga, "refresh_claims", lambda *a: ClaimsRefresh(False, None, 1, 0, 0, ()))
-    monkeypatch.setattr(ga, "read_claims", lambda *a: (_row("adrs/walk", "C1", ("pkg:o/r/a",)),))
-    monkeypatch.setattr(ga, "load_sections", lambda path: (_ for _ in ()).throw(OSError("no dir")))
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert any(w.startswith("section declarations unreadable: no dir") for w in g.warnings)
-    assert [(e.kind, e.id) for e in g.entries if e.kind != "ledger"] == [("claim", "C1")]
+    _claims(layout, ("C1", "The walker parses tokens."))
+    _documents(layout, design=design, plan=plan)
+    assert _query(layout, phase)[1] == documents
 
 
-def test_closure_warnings_pass_through_verbatim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_item_with_neither_document_selects_nothing_at_either_stage(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _claims(layout, ("C1", "The walker parses tokens."))
+    _documents(layout)
+    for phase in ("plan", "execute"):
+        g = _assemble(layout, phase)
+        assert g.selection is None and _notes(g) == (ga.NO_TEXT_WARNING,)
+
+
+@pytest.mark.parametrize("bad", [None, "  \n", b"\xff\xfe"])
+def test_a_plan_stands_in_for_an_unusable_design(tmp_path: Path, bad: str | bytes | None) -> None:
+    layout = _ws(tmp_path)
+    _claims(layout, ("C1", "The walker parses tokens."))
+    _documents(layout, design=bad if isinstance(bad, str) else "x", plan=PLAN_TEXT)
+    if bad is None:
+        (layout.bundle_dir / DESIGN).unlink()
+    elif isinstance(bad, bytes):
+        (layout.bundle_dir / DESIGN).write_bytes(bad)
+    assert _query(layout, "execute")[1] == PLAN_TEXT
+    assert _notes(_assemble(layout, "execute")) == ()
+
+
+@pytest.mark.parametrize("bad", [None, "  \n", b"\xff\xfe"])
+def test_an_unusable_plan_beside_a_design_only_loses_its_paths(tmp_path: Path, bad: str | bytes | None) -> None:
+    layout = _ws(tmp_path)
+    _claims(layout, ("C1", "The walker parses tokens."))
+    _documents(layout, design=WALK, plan=bad if isinstance(bad, str) else "x")
+    if bad is None:
+        (layout.bundle_dir / PLAN).unlink()
+    elif isinstance(bad, bytes):
+        (layout.bundle_dir / PLAN).write_bytes(bad)
+    assert _query(layout, "execute")[1] == WALK
+    assert _notes(_assemble(layout, "execute")) == ()
+
+
+def test_the_warning_names_every_registered_document_that_could_not_be_read(tmp_path: Path) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
-    warned = Closure(CLOSURE.entries, ("affects path 'x' matches nothing in the code graph",))
-    monkeypatch.setattr(ga, "open_closure", lambda *a, **k: warned)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert g.warnings[0] == "affects path 'x' matches nothing in the code graph"
+    _documents(layout, design="x", plan="x")
+    (layout.bundle_dir / DESIGN).unlink()
+    (layout.bundle_dir / PLAN).write_text("\n", encoding="utf-8")
+    g = _assemble(layout)
+    assert g.selection is None
+    assert _notes(g) == (
+        f"{ga.NO_TEXT_WARNING} (design document /{DESIGN} could not be read; plan document /{PLAN} is blank)",
+    )
+    assert len(g.entries) == 3  # ledger decisions are still sent
 
 
-def test_two_runs_are_byte_identical(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_the_registered_plan_is_read_never_ticket_files_beside_it(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _claims(layout, ("C1", "The walker parses tokens."))
+    _documents(layout, plan=PLAN_TEXT)
+    _write(layout, f"{LEAF}/references/tickets/01-x.md", "Ticket mentions `a/b/ticket_only.py` and zebras.")
+    assert _query(layout, "execute")[1] == PLAN_TEXT
+
+
+def test_a_design_outside_the_bundle_counts_as_absent(tmp_path: Path) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
-    _sectioned_bundle(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
-    monkeypatch.setattr(ga, "open_closure", lambda *a, **k: CLOSURE)
-    monkeypatch.setattr(ga, "load_sections", lambda path: SECTIONS)
-    first = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    second = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert first.rendered == second.rendered and first.rendered
-    # plan phase: Package `a` Purpose (Public API is execute-only), the dependency's Gotchas;
-    # File `x` Notes is a placeholder; `b` is a tier-2 neighbour. Then the three ledger answers.
-    assert [(e.kind, e.id) for e in first.entries] == [
-        ("section", "Purpose"),
-        ("section", "Gotchas / workarounds"),
-        ("ledger", "D-001"),
-        ("ledger", "D-001"),
-        ("ledger", "D-001"),
-    ]
+    _item(layout.bundle_dir, LEAF, design="../outside.md")
+    g = _assemble(layout)
+    assert g.selection is None and len(_notes(g)) == 1 and "could not be read" in _notes(g)[0]
 
 
-def test_the_closure_repo_is_inherited_from_the_nearest_ancestor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    layout = _ws(tmp_path)
-    _item(layout.bundle_dir, EPIC, type="Epic")
-    _item(layout.bundle_dir, LEAF, repo=None)
-    bundle, items, leaf = _load(layout)
-    assert leaf.repo is None
-    seen: list[str | None] = []
-
-    def capture(layout, *, repo, affects):
-        seen.append(repo)
-        return Closure((), ())
-
-    monkeypatch.setattr(ga, "open_closure", capture)
-    ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert seen == ["r"]
-
-
-def test_a_repo_resolution_warning_precedes_the_closure_warnings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_no_resolved_repository_warns_once_and_keeps_ledgers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
-    monkeypatch.setattr(ga, "_item_repo", lambda *a: (None, "ambiguous repo"))
-    monkeypatch.setattr(ga, "open_closure", lambda *a, **k: Closure((), (cl.WARN_NO_REPO, "later")))
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    # The repo warning already explains the empty closure; WARN_NO_REPO would repeat it.
-    assert g.warnings[:2] == ("ambiguous repo", "later")
-    assert cl.WARN_NO_REPO not in g.warnings
+    _design(layout)
+    monkeypatch.setattr(ga, "_item_repo", lambda *a: (None, None))
+    g = _assemble(layout)
+    assert g.selection is None and _notes(g) == (ga.NO_REPO_WARNING,)
+    assert len(g.entries) == 3 and _claims_cache_untouched(layout)
 
 
 def test_a_repo_less_item_in_a_multi_repo_workspace_warns_once(tmp_path: Path) -> None:
@@ -513,145 +497,106 @@ def test_a_repo_less_item_in_a_multi_repo_workspace_warns_once(tmp_path: Path) -
     two = text.replace('  "repo":\n    path: ".."\n', '  "r":\n    path: ".."\n  "ui":\n    path: "../ui"\n')
     assert two != text
     layout.manifest_path.write_text(two, encoding="utf-8", newline="\n")
-    _seed_graph(layout)
     _item(layout.bundle_dir, EPIC, type="Epic", repo=None)
-    _item(layout.bundle_dir, LEAF, repo=None)
-    bundle, items, leaf = _load(layout)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
+    _design(layout, repo=None)
+    g = _assemble(layout)
     assert g.warnings == (
         "the work item and its ancestors set no `repo:` and the workspace declares 2 repositories (r, ui); "
         "set `repo:` to choose one",
     )
+    assert g.selection is None
 
 
-def test_a_page_pair_claiming_one_resource_contributes_no_sections(tmp_path: Path) -> None:
-    _sectioned_bundle(tmp_path)
-    _page(
-        tmp_path,
-        "code-graph/r/packages/a-copy",
-        "type: Package\ntitle: a2\nresource: pkg:o/r/a\n",
-        "## Purpose\n\nDup.\n",
-    )
-    got = ga.section_candidates(load_bundle(tmp_path), CLOSURE, SECTIONS, phase="design")
-    assert [(c.entry.path, c.entry.id) for c in got] == [
-        ("/code-graph/r/entities/dependencies/pypi/ruamel.yaml.md", "Gotchas / workarounds"),
-    ]
+def test_the_repository_is_inherited_from_the_nearest_ancestor(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _item(layout.bundle_dir, EPIC, type="Epic")
+    _design(layout, repo=None)
+    _claims(layout, ("C1", "The walker parses tokens."))
+    g = _assemble(layout)
+    assert [e.id for e in g.entries] == ["C1"]
 
 
-def test_a_tokenizer_failure_is_not_reported_as_a_ledger_read_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_malformed_workspace_manifest_degrades_to_a_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
+    _design(layout)
+
+    def bad(*a):
+        raise WorkspaceConfigError("workspace.yaml is malformed")
+
+    monkeypatch.setattr(ga, "_item_repo", bad)
+    g = _assemble(layout)
+    assert _notes(g) == ("repository unresolved: workspace.yaml is malformed; claims skipped",)
+    assert len(g.entries) == 3
+
+
+def test_a_claims_index_os_error_drops_only_claims(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout)
+
+    def boom(*a, **k):
+        raise OSError("cache ro")
+
+    monkeypatch.setattr(ga, "refresh_claims", boom)
+    g = _assemble(layout)
+    assert _notes(g) == ("claims index unavailable: cache ro; claims skipped",)
+    assert g.selection is None and {e.kind for e in g.entries} == {"ledger"}
+
+
+def test_malformed_claim_entries_are_counted_in_one_warning(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout)
+    _page(
+        layout.bundle_dir,
+        "explanations/a",
+        "type: Explanation\ntitle: A\nstatus: stable\nclaims:\n  - id: C1\n    claim: The walker parses tokens.\n"
+        "    about: [pkg:o/r/a]\n  - not a mapping\n",
+        "# A\n",
+    )
+    g = _assemble(layout)
+    assert _notes(g) == (ga.SKIPPED_CLAIMS_WARNING.format(count=1),)
+    assert g.entries[0].id == "C1"
+
+
+def test_an_unreadable_ledger_drops_only_ledgers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout)
+    _claims(layout, ("C1", "The walker parses tokens."))
+
+    def boom(*a, **k):
+        raise OSError("ledger locked")
+
+    monkeypatch.setattr(ga, "ledger_candidates", boom)
+    g = _assemble(layout)
+    assert g.warnings == ("decision ledgers unreadable: ledger locked; ledger decisions skipped",)
+    assert [e.id for e in g.entries] == ["C1"]
+
+
+def test_two_runs_are_byte_identical(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout)
+    _claims(layout, ("C1", "The walker parses tokens."), ("C2", "Walker tokens."), ("C3", "Tokens again."))
+    first, second = _assemble(layout), _assemble(layout)
+    assert first.rendered == second.rendered and first.rendered
+    assert first.selection == second.selection
+
+
+def test_a_tokenizer_failure_is_not_reported_as_a_read_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout)
 
     def no_tokenizer(text: str) -> int:
         raise OSError("ProxyError")
 
     monkeypatch.setattr(ga, "count_tokens", no_tokenizer)
     with pytest.raises(ga.TokenizerUnavailable, match="token counting failed: ProxyError") as caught:
-        ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
+        _assemble(layout)
     assert isinstance(caught.value, ValueError) and not isinstance(caught.value, OSError)
-
-
-def test_a_malformed_workspace_manifest_degrades_to_a_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    layout = _ws(tmp_path)
-    _ledger_world(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
-
-    def bad(*a):
-        raise WorkspaceConfigError("workspace.yaml is malformed")
-
-    monkeypatch.setattr(ga, "_item_repo", bad)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert any(w.startswith("code graph unreadable: workspace.yaml is malformed") for w in g.warnings)
-    assert len(g.entries) == 3
-
-
-def _graph(layout: WorkspaceLayout, *sql: str) -> None:
-    store = open_writer(graph_dir=graph_target(layout).graph_dir, create=True)
-    try:
-        for statement in sql:
-            store._conn.execute(statement)
-        store._conn.commit()
-    finally:
-        store.close()
-
-
-def _seed_graph(layout: WorkspaceLayout) -> None:
-    _graph(
-        layout,
-        "INSERT INTO nodes (id, kind, name, path, uri, repo) VALUES "
-        "(1,'repository','r','','repo:o/r','repo:o/r'),"
-        "(2,'package','a','packages/a','pkg:o/r/a','repo:o/r'),"
-        "(3,'file','packages/a/x.py','packages/a/x.py','file:o/r/packages/a/x.py','repo:o/r')",
-    )
-
-
-def test_real_graph_admits_the_matched_claim_first(tmp_path: Path) -> None:
-    layout = _ws(tmp_path)
-    _ledger_world(layout.bundle_dir)
-    _seed_graph(layout)
-    _page(
-        layout.bundle_dir,
-        "explanations/a",
-        "type: Explanation\ntitle: A\nstatus: stable\nclaims:\n  - id: C1\n    claim: A parses.\n"
-        "    about: [pkg:o/r/a]\n",
-        "# A\n",
-    )
-    bundle, items, leaf = _load(layout)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert (g.entries[0].kind, g.entries[0].path, g.entries[0].id) == ("claim", "/explanations/a.md", "C1")
-    assert (layout.cache_dir / "claims" / "manifest.json").exists()
-
-
-def test_skipped_claim_entries_are_counted_in_one_warning(tmp_path: Path) -> None:
-    layout = _ws(tmp_path)
-    _ledger_world(layout.bundle_dir)
-    _seed_graph(layout)
-    _page(
-        layout.bundle_dir,
-        "explanations/a",
-        "type: Explanation\ntitle: A\nstatus: stable\nclaims:\n  - id: C1\n    claim: A parses.\n"
-        "    about: [pkg:o/r/a]\n  - not a mapping\n",
-        "# A\n",
-    )
-    bundle, items, leaf = _load(layout)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert ga.SKIPPED_CLAIMS_WARNING.format(count=1) in g.warnings
-    assert g.entries[0].id == "C1"
-
-
-# -- Fix round 1 ----------------------------------------------------------------
-
-
-def test_a_corrupt_code_graph_is_a_warning_and_ledgers_still_run(tmp_path: Path) -> None:
-    layout = _ws(tmp_path)
-    _ledger_world(layout.bundle_dir)
-    graph_dir = graph_target(layout).graph_dir
-    graph_dir.mkdir(parents=True, exist_ok=True)
-    (graph_dir / "code.db").write_bytes(b"this is not a sqlite database\n" * 200)
-    bundle, items, leaf = _load(layout)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert any(w.startswith("code graph unreadable: ") for w in g.warnings)
-    assert [e.kind for e in g.entries] == ["ledger", "ledger", "ledger"]
-
-
-def test_a_repo_warning_survives_a_graph_failure_and_comes_first(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    layout = _ws(tmp_path)
-    _ledger_world(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
-
-    def boom(*a, **k):
-        raise OSError("disk gone")
-
-    monkeypatch.setattr(ga, "_item_repo", lambda *a: (None, "ambiguous repo"))
-    monkeypatch.setattr(ga, "open_closure", boom)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert g.warnings[0] == "ambiguous repo"
-    assert g.warnings[1].startswith("code graph unreadable: disk gone")
 
 
 def test_an_undecodable_ledger_is_reported_and_the_others_still_run(tmp_path: Path) -> None:
@@ -678,7 +623,7 @@ def test_a_damaged_ledger_keeps_its_recovered_entries(tmp_path: Path) -> None:
     assert [e.kind for e in g.entries] == ["ledger", "ledger", "ledger"]
 
 
-def test_a_ledger_that_cannot_be_read_drops_only_stream_three(tmp_path: Path) -> None:
+def test_a_ledger_that_cannot_be_read_drops_only_ledgers(tmp_path: Path) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
     ledger = layout.bundle_dir / LEAF / "references" / "00-decisions.md"

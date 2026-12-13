@@ -16,7 +16,10 @@ runner = CliRunner()
 ITEM = "work/feature-g"
 
 
-def _seed(workspace: Path, *, ledger: bool = True, guidance: bool = True) -> Path:
+DESIGN = f"{ITEM}/references/01-design.md"
+
+
+def _seed(workspace: Path, *, ledger: bool = True, guidance: bool = True, phase: str = "design") -> Path:
     if guidance:
         workflow = workspace / "workflow.yaml"
         workflow.write_text(
@@ -26,18 +29,22 @@ def _seed(workspace: Path, *, ledger: bool = True, guidance: bool = True) -> Pat
     page = bundle / f"{ITEM}.md"
     page.parent.mkdir(parents=True, exist_ok=True)
     page.write_text(
-        "---\ntype: Feature\ntitle: G\ndescription: d\nstatus: stable\nwork_status: open\nphase: design\n"
-        "effort: medium\nopened: 2026-09-01\nupdated: 2026-09-01\naffects:\n- packages/a\n---\n\n## Plan\n",
+        f"---\ntype: Feature\ntitle: G\ndescription: d\nstatus: stable\nwork_status: open\nphase: {phase}\n"
+        "effort: medium\nopened: 2026-09-01\nupdated: 2026-09-01\nrepo: r\n"
+        f"sources:\n- id: design\n  resource: /{DESIGN}\naffects:\n- packages/a\n---\n\n## Plan\n",
         encoding="utf-8",
         newline="\n",
     )
+    design = bundle / DESIGN
+    design.parent.mkdir(parents=True, exist_ok=True)
+    design.write_text("The walker parses tokens from source files.\n", encoding="utf-8", newline="\n")
     if ledger:
         path = bundle / ITEM / "references" / "00-decisions.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
             "# Decisions\n\n## D-001 — Which?\nstatus: answered\n\n**Answer:** This.\n", encoding="utf-8", newline="\n"
         )
-    return bundle / ITEM / "references" / "guidance-design.md"
+    return bundle / ITEM / "references" / f"guidance-{phase}.md"
 
 
 def _run(workspace: Path, *extra: str) -> Result:
@@ -98,10 +105,32 @@ def test_the_next_alias_takes_file_too(workspace: Path) -> None:
 
 
 def test_guidance_warnings_never_change_the_exit_code(workspace: Path) -> None:
-    _seed(workspace)  # no code graph -> a closure warning
+    _seed(workspace, phase="plan")
+    (workspace / "okf" / DESIGN).unlink()  # a registered design that cannot be read -> nothing to match
     result = _run(workspace, "--json")
     payload = json.loads(result.stdout)
     assert payload["guidance_warnings"] and result.exit_code == 0
+
+
+def test_a_claim_matching_the_design_is_selected_at_plan(workspace: Path) -> None:
+    target = _seed(workspace, ledger=False, phase="plan")
+    claims = workspace / "okf" / "explanations" / "walker.md"
+    claims.parent.mkdir(parents=True, exist_ok=True)
+    claims.write_text(
+        "---\ntype: Explanation\ntitle: Overview\nstatus: stable\nclaims:\n"
+        "  - id: C1\n    claim: The walker parses tokens.\n    about: [pkg:o/r/a]\n"
+        "  - id: C2\n    claim: Unrelated cheese.\n    about: [pkg:o/r/a]\n---\n\n# Overview\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    result = _run(workspace, "--json")
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["guidance_warnings"] == []
+    assert [(e["kind"], e["id"], e["why"]) for e in payload["guidance"]] == [("claim", "C1", "text match")]
+    assert payload["guidance_file"] == str(target) and "**C1** The walker parses tokens." in target.read_text(
+        encoding="utf-8"
+    )
 
 
 def test_a_tokenizer_failure_never_changes_the_exit_code(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:

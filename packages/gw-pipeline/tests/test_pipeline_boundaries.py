@@ -18,9 +18,6 @@ PACKAGE = Path(__file__).resolve().parents[1]
 SRC = PACKAGE / "src/gw_pipeline"
 TESTS = PACKAGE / "tests"
 LOWER = frozenset({"work_tracker_okf", "okf_io", "okf_ext", "tokens_io", "config_io"})
-#: Lower packages only the tests may import, each declared in the dev group, never at runtime:
-#: guidance/test_assembly.py builds a graph with `code_graph_io.open_writer`.
-TEST_ONLY_LOWER = frozenset({"code_graph_io"})
 SIBLINGS = frozenset({"gw_work", "gw_orchestrate", "gw_wiki"})
 INTERFACES = frozenset({"gw_cli", "gw_serve", "gw_wire"})
 DISCOVERY = "gw_kernel.workspace.discovery"
@@ -48,7 +45,6 @@ def offenders(source: str, *, module: str, test: bool = False) -> list[str]:
             | LOWER
             | {"gw_kernel", "gw_pipeline"}
             | ({"pytest"} if test or support else set())
-            | (TEST_ONLY_LOWER if test else set())
         ):
             found.append(target)
         if not test and not support and any(under(target, name) for name in SUPPORT):
@@ -157,11 +153,11 @@ def test_support_is_test_only(source):
     assert offenders(source, module="gw_pipeline.tests.example", test=True) == []
 
 
-def test_the_code_graph_is_a_test_only_edge():
+def test_the_code_graph_is_not_an_edge():
     source = "from code_graph_io import open_writer"
     assert offenders(source, module="gw_pipeline.guidance.assembly")
     assert offenders(source, module="gw_pipeline.testing")
-    assert offenders(source, module="gw_pipeline.tests.example", test=True) == []
+    assert offenders(source, module="gw_pipeline.tests.example", test=True)
 
 
 def test_shipped_source_and_tests_obey_the_boundary():

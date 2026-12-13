@@ -1,8 +1,7 @@
 """The guidance file's markdown.
 
 Pure: no IO, no clock. `render_guidance` is the one place the file's shape is
-decided, and `assembly.admit` measures the budget on exactly its output, so
-the cap and the file cannot disagree.
+decided.
 """
 
 from __future__ import annotations
@@ -11,12 +10,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
-Stream = Literal["claims", "sections", "ledger"]
-EntryKind = Literal["claim", "decision", "section", "ledger"]
+Stream = Literal["claims", "ledger"]
+EntryKind = Literal["claim", "decision", "ledger"]
 
 STREAM_HEADINGS: Final[dict[Stream, str]] = {
     "claims": "## Claims",
-    "sections": "## Agent sections",
     "ledger": "## Decisions in flight",
 }
 NOTE: Final = (
@@ -31,7 +29,7 @@ class GuidanceEntry:
 
     kind: EntryKind
     path: str  # root-absolute link of the owning page or ledger
-    id: str  # entry id, section heading, or ledger id
+    id: str  # entry id or ledger id
     why: str
     text: str  # the rendered block
     tokens: int  # count_tokens(text)

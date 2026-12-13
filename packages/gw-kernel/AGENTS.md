@@ -94,6 +94,12 @@ stays in `skipped` and nothing is written.
 claims and affects closure; `events/` and `wiki_stats/` remain verticals.
 Wiki operations and their LLM support live in `gw-wiki`.
 
+`workspace/loadouts.py` — the adapter over `loadouts-io`: `loadouts_dir(layout)`
+is `<workspace root>/loadouts/` (the one place that path is derived) and each
+verb is one `run_loadout_*(layout)` function that hands it to `loadouts-io`.
+Add a verb by appending a function; keep logic in `loadouts-io`. `run_loadout_resolve_for_launch(layout, name, overrides, snapshot_hash)` is the one resolve-for-launch sequence (restore by hash, else resolve, write the snapshot, render, warn on a missing snapshot) that the sidecar route and later launchers reuse.
+`workspace/launch_snapshots.py` stores a resolved loadout (values and sources, `env` values included) at `<cache_dir>/loadouts/<content hash>.json`: `write_launch_snapshot` is an atomic replace keyed by hash, `read_launch_snapshot` returns `None` for a missing, unparseable or malformed-hash lookup. The plain form and its inverse are `loadouts_io.snapshot`.
+
 `read_session/` — One entry point for display reads: `open_read_session(layout)`
 yields a `ReadSession` backed by the persisted read index (reconciled on open)
 or the full load; display reads only, never mutation, lint or guidance paths.

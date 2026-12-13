@@ -17,6 +17,7 @@ import pytest
 SRC = Path(__file__).resolve().parents[1] / "src" / "gw_wire"
 MODULE_NAMES = {
     "events.py",
+    "loadout.py",
     "repo.py",
     "__init__.py",
     "jsonable.py",

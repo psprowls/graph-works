@@ -69,6 +69,7 @@ GW_PROBES = {
     "config-list-help": ["config", "list", "--help"],
     "graph-help": ["graph", "--help"],
     "agent-config-help": ["agent-config", "--help"],
+    "loadout-help": ["loadout", "--help"],
     "util-help": ["util", "--help"],
     "archive-help": ["archive", "--help"],
 }

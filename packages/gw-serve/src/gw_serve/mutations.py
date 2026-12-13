@@ -14,7 +14,7 @@ import hashlib
 import json
 import re
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -125,19 +125,36 @@ def _reason(spec: MutationSpec, verdict: str, payload: Mapping[str, Any]) -> str
     return spec.refused_reason(payload) if verdict == "refused" else verdict
 
 
-def _is_json(content_type: str | None) -> bool:
+def is_json(content_type: str | None) -> bool:
+    """Whether a `Content-Type` header names `application/json` (parameters ignored)."""
     return content_type is not None and content_type.split(";", 1)[0].strip().lower() == "application/json"
 
 
-def _parse(spec: MutationSpec, fields: tuple[Param, ...], body: bytes, content_type: str | None) -> dict[str, object]:
-    if not _is_json(content_type):
-        raise _Refusal(_error(spec, "usage", "mutation routes take `Content-Type: application/json`", None, status=415))
+def parse_json_body(
+    command: str,
+    fields: Sequence[Param],
+    body: bytes,
+    content_type: str | None,
+    *,
+    subject: str = "mutation routes",
+    validate: Callable[[Params], None] = _accept,
+) -> dict[str, object] | Reply:
+    """The typed JSON body, or the refusal reply: 415 for another content type, 400 for a bad body."""
+    if not is_json(content_type):
+        return refusal(command, "usage", f"{subject} take `Content-Type: application/json`", status=415)
     try:
         params = parse_body(fields, body)
-        spec.validate(params)
+        validate(params)
     except ParamError as exc:
-        raise _Refusal(_error(spec, "usage", str(exc), None)) from exc
+        return refusal(command, "usage", str(exc))
     return params
+
+
+def _parse(spec: MutationSpec, fields: tuple[Param, ...], body: bytes, content_type: str | None) -> dict[str, object]:
+    parsed = parse_json_body(spec.command, fields, body, content_type, validate=spec.validate)
+    if isinstance(parsed, Reply):
+        raise _Refusal(parsed)
+    return parsed
 
 
 def _call(

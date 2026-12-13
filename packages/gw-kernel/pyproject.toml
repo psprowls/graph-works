@@ -12,6 +12,7 @@ authors = [
 readme = "README.md"
 requires-python = ">=3.12"
 # Workspace init installs the OKF lanes; graph and read_session use their APIs.
+# `loadouts-io` reads the loadouts folder the kernel locates (workspace.loadouts).
 # `subagents-io` remains for workspace.dispatch's backend seam.
 # `markdown-it-py` supplies commonmark parsing in workspace.citations.
 # `ruamel.yaml` supplies authored manifest edits and declaration parsing.
@@ -26,6 +27,7 @@ dependencies = [
   "config-io>=0.2.0,<0.3",
   "subagents-io>=0.3.0,<0.4",
   "tokens-io>=0.1.0,<0.2",
+  "loadouts-io>=0.1.0,<0.2",
   "ruamel.yaml>=0.18",
   "markdown-it-py>=3.0",
 ]
@@ -57,6 +59,7 @@ work-tracker-okf = { workspace = true }
 config-io = { workspace = true }
 subagents-io = { workspace = true }
 tokens-io = { workspace = true }
+loadouts-io = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

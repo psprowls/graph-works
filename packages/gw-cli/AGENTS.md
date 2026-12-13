@@ -86,6 +86,7 @@ loads everything (the walkers need that). The entries are:
   automatically; `sync` is the manual refresh after a hand edit.
 - `agent_config_cli` — `gw agent-config show`, a read-only report over core's agent configuration
   model. It injects home, environment, and platform; JSON is projected by `gw-wire`.
+- `loadout_cli` — `gw loadout list`, `gw loadout show` and `gw loadout validate`, a lazy root group over the loadouts folder. Each verb resolves the workspace, calls one `gw_kernel.workspace.loadouts` function and renders (`main.py` one function per verb, `rendering.py` one section per verb); logic, including the rendering warnings `show` prints, is the kernel adapter's and `loadouts-io`'s, and JSON is `gw_wire.loadout`'s (which masks `env` values). `show` also takes `--model`, `--effort` and `--initial-prompt` overrides; `validate` exits non-zero when any finding is an error.
 - `util_cli` — diagnostics: `gw util describe-surface [--json]`, `surface-page [--apply]`, `platform`, `line-endings`, `log`, `read-index`, `tokens`, `trace`.
 
 Every workspace-backed sub-app command takes `--workspace PATH` and calls

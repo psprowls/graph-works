@@ -19,6 +19,9 @@ Code plugin this repo publishes and the one Claude Code installs and loads
   projection.
 - [`packages/plugin-fork-io`](packages/plugin-fork-io) — standalone,
   provenance-preserving management for forked agent skills.
+- [`packages/loadouts-io`](packages/loadouts-io) — loadouts: a folder of agent
+  launch profiles with shared and local layers, read into a listing with
+  findings as data.
 - [`packages/models-io`](packages/models-io) — guarded Bedrock and Vercel AI
   Gateway model constructors, chat and embeddings: an access-denied taxonomy,
   content normalization, and caller-supplied credentials.

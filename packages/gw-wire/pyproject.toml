@@ -21,6 +21,7 @@ dependencies = [
   "doc-wiki-okf>=0.3.0,<0.4",
   "okf-ext>=0.5.0,<0.6",
   "work-tracker-okf>=0.7.0,<0.8",
+  "loadouts-io>=0.1.0,<0.2",
 ]
 
 [dependency-groups]
@@ -47,6 +48,7 @@ config-io = { workspace = true }
 doc-wiki-okf = { workspace = true }
 okf-ext = { workspace = true }
 work-tracker-okf = { workspace = true }
+loadouts-io = { workspace = true }
 okf-io = { workspace = true }
 code-wiki-okf = { workspace = true }
 repositories-okf = { workspace = true }

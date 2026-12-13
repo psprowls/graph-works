@@ -952,6 +952,179 @@
       ]
     },
     {
+      "name": "gw loadout",
+      "help": "Agent launch profiles (loadouts) kept in this workspace's loadouts folder.",
+      "short_help": "Agent launch profiles (loadouts) kept in this workspace's loadouts folder.",
+      "usage": [
+        "[OPTIONS]",
+        "COMMAND [ARGS]..."
+      ],
+      "arguments": [],
+      "options": [],
+      "commands": [
+        "list",
+        "show",
+        "validate"
+      ],
+      "path": [
+        "loadout"
+      ]
+    },
+    {
+      "name": "gw loadout list",
+      "help": "List every loadout: name, label, description, agent, layer and findings.",
+      "short_help": "List every loadout: name, label, description, agent, layer and findings.",
+      "usage": [
+        "[OPTIONS]"
+      ],
+      "arguments": [],
+      "options": [
+        {
+          "name": "workspace",
+          "opts": [
+            "--workspace"
+          ],
+          "secondary_opts": [],
+          "help": "Workspace path (default: GRAPH_WORKS_DIR, then cwd discovery).",
+          "required": false,
+          "default": "",
+          "is_flag": false
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit machine-readable JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
+      "commands": [],
+      "path": [
+        "loadout",
+        "list"
+      ]
+    },
+    {
+      "name": "gw loadout show",
+      "help": "Show a loadout's resolved values, the source of each one and its findings.",
+      "short_help": "Show a loadout's resolved values, the source of each one and its findings.",
+      "usage": [
+        "[OPTIONS]",
+        "{name}"
+      ],
+      "arguments": [
+        {
+          "name": "name",
+          "required": true,
+          "nargs": 1
+        }
+      ],
+      "options": [
+        {
+          "name": "model",
+          "opts": [
+            "--model"
+          ],
+          "secondary_opts": [],
+          "help": "Override the loadout's model.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "effort",
+          "opts": [
+            "--effort"
+          ],
+          "secondary_opts": [],
+          "help": "Override the loadout's effort.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "initial_prompt",
+          "opts": [
+            "--initial-prompt"
+          ],
+          "secondary_opts": [],
+          "help": "Replace the loadout's initial prompt.",
+          "required": false,
+          "default": null,
+          "is_flag": false
+        },
+        {
+          "name": "workspace",
+          "opts": [
+            "--workspace"
+          ],
+          "secondary_opts": [],
+          "help": "Workspace path (default: GRAPH_WORKS_DIR, then cwd discovery).",
+          "required": false,
+          "default": "",
+          "is_flag": false
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit machine-readable JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
+      "commands": [],
+      "path": [
+        "loadout",
+        "show"
+      ]
+    },
+    {
+      "name": "gw loadout validate",
+      "help": "Check every loadout in both layers; exit non-zero when any finding is an error.",
+      "short_help": "Check every loadout in both layers; exit non-zero when any finding is an error.",
+      "usage": [
+        "[OPTIONS]"
+      ],
+      "arguments": [],
+      "options": [
+        {
+          "name": "workspace",
+          "opts": [
+            "--workspace"
+          ],
+          "secondary_opts": [],
+          "help": "Workspace path (default: GRAPH_WORKS_DIR, then cwd discovery).",
+          "required": false,
+          "default": "",
+          "is_flag": false
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "secondary_opts": [],
+          "help": "Emit machine-readable JSON.",
+          "required": false,
+          "default": false,
+          "is_flag": true
+        }
+      ],
+      "commands": [],
+      "path": [
+        "loadout",
+        "validate"
+      ]
+    },
+    {
       "name": "gw next",
       "help": "Compute what to dispatch for PATH, and what advancing would change.\n\nWrites: the canonical design-source repair reported as `normalized` -- it\nis applied, not previewed, so the next read agrees with this one -- and,\nonly when `workflow.guidance` is `on` (the default is `off`), the\nassembled guidance file (when it admitted anything and has a target; `--file`\ndefaults to `auto`) plus the claims cache under `<cache_dir>/claims/`.\n`--file \"\"` skips the guidance file, not the assembly. While\n`workflow.guidance` is `off`, `--file` does nothing.",
       "short_help": "Compute what to dispatch for PATH, and what advancing would change.",

@@ -68,6 +68,7 @@ _STUB_VERSIONS: dict[str, tuple[str, ...]] = {
     "ruamel-yaml": ("0.18.0",),
     "subagents-io": ("0.2.0", "0.2.1", "0.3.0", "0.3.1"),
     "tokens-io": ("0.1.0",),
+    "loadouts-io": ("0.1.0",),
     "typer": ("0.27.0",),
     "workflow-orca": ("0.2.0", "0.2.1", "0.3.0"),
     "work-tracker-okf": (

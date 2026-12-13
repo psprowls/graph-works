@@ -22,6 +22,7 @@ plugin-fork-io = { workspace = true }
 models-io = { workspace = true }
 subagents-io = { workspace = true }
 tokens-io = { workspace = true }
+loadouts-io = { workspace = true }
 code-graph-io = { workspace = true }
 code-wiki-okf = { workspace = true }
 work-tracker-okf = { workspace = true }
@@ -78,6 +79,7 @@ dev = [
     "gw-wiki",
     "gw-wire",
     "gw-work",
+    "loadouts-io",
     "repositories-okf",
     "subagents-io",
     "tokens-io",
@@ -176,7 +178,7 @@ precision = 2
 # the README promises should be legible in the file, not inferred from a colon.
 [tool.importlinter]
 root_packages = [
-    "okf_io", "okf_ext", "code_graph_io", "config_io", "models_io", "subagents_io", "tokens_io",
+    "okf_io", "okf_ext", "code_graph_io", "config_io", "models_io", "subagents_io", "tokens_io", "loadouts_io",
     "code_wiki_okf", "work_tracker_okf", "doc_wiki_okf", "repositories_okf", "gw_kernel", "gw_pipeline", "gw_orchestrate", "gw_work", "gw_wiki",
     "workflow_local", "workflow_orca", "gw_cli", "gw_serve", "gw_wire", "plugin_fork_io",
 ]
@@ -260,7 +262,7 @@ layers = [
 name = "The foundation is a strict layer — band-1 packages never import each other"
 type = "independence"
 modules = [
-    "okf_io", "code_graph_io", "config_io", "models_io", "subagents_io", "plugin_fork_io", "tokens_io",
+    "okf_io", "code_graph_io", "config_io", "models_io", "subagents_io", "plugin_fork_io", "tokens_io", "loadouts_io",
 ]
 # The one declared edge inside band 1 (decision D-004 of
 # tech-debt-graph-works-package-boundaries): code-graph-io depends on tokens-io
@@ -301,7 +303,7 @@ name = "Nothing below band 3 imports the application band"
 type = "forbidden"
 source_modules = [
     "okf_io", "okf_ext", "code_wiki_okf", "work_tracker_okf", "doc_wiki_okf", "repositories_okf",
-    "config_io", "subagents_io", "models_io", "code_graph_io", "plugin_fork_io", "tokens_io",
+    "config_io", "subagents_io", "models_io", "code_graph_io", "plugin_fork_io", "tokens_io", "loadouts_io",
 ]
 forbidden_modules = ["gw_kernel", "gw_pipeline", "gw_orchestrate", "gw_work", "gw_wiki", "gw_serve"]
 

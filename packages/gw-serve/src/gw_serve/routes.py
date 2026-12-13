@@ -20,6 +20,7 @@ from gw_kernel.workspace.dispatch_config import run_dispatch_rules
 from gw_kernel.workspace.errors import QueryError, WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.lint_repos import lint_repositories
+from gw_kernel.workspace.loadouts import Overrides, is_content_hash, run_loadout_list, run_loadout_resolve_for_launch
 from gw_kernel.workspace.schema_read import run_schema_read
 from gw_orchestrate.commands import run_orchestrate
 from gw_wiki.agent_config import AGENTS
@@ -40,6 +41,7 @@ from gw_wiki.wiki_page.commands import run_page_read, run_wiki_tree
 from gw_wire import agent_config as wire_agent_config
 from gw_wire import code as wire_code
 from gw_wire import config as wire_config
+from gw_wire import loadout as wire_loadout
 from gw_wire import util as wire_util
 from gw_wire import wiki as wire_wiki
 from gw_wire import work as wire_work
@@ -286,6 +288,65 @@ def _agent_config(context: ServeContext, args: Mapping[str, object]) -> Reply:
 
 
 _READ = (*_LAYOUT, Catch(OSError, "io", 1))
+
+
+_LOADOUTS_PATH = "/v1/loadouts"
+
+
+def _loadouts(context: ServeContext, _args: Mapping[str, object]) -> Reply:
+    """Every loadout, read from the files on each call (no memo, no watcher)."""
+
+    def run() -> Reply:
+        return Reply(200, wire_loadout.loadout_list_payload(run_loadout_list(context.layout())))
+
+    return call(_LOADOUTS_PATH, run, _READ)
+
+
+_LOADOUTS_RESOLVE_PATH = f"{_LOADOUTS_PATH}/resolve"
+_RESOLVE_PARAMS = (
+    Param("name", "str", required=True, location="body", summary="Loadout name."),
+    Param("model", "str", location="body", summary="Override the loadout's model."),
+    Param("effort", "str", location="body", summary="Override the loadout's effort."),
+    Param("initial_prompt", "str", location="body", summary="Override the loadout's initial prompt."),
+    Param(
+        "snapshot_hash",
+        "str",
+        location="body",
+        summary="Launch snapshot to render from; resolves the name again, with a warning, when it is missing.",
+    ),
+)
+
+
+def _given(fields: Mapping[str, object], name: str) -> str | None:
+    """A body string as sent (an empty string is a value), or `None` when absent. The parser made it a `str`."""
+    value = fields[name]
+    return value if isinstance(value, str) else None
+
+
+def _loadouts_resolve(
+    layout: WorkspaceLayout, body: bytes, content_type: str | None, _write_through: WriteThrough | None
+) -> Reply:
+    """Resolve or restore a loadout for a launch. Not a plan/apply mutation: no digest, no lock."""
+    fields = mutations.parse_json_body(
+        _LOADOUTS_RESOLVE_PATH, _RESOLVE_PARAMS, body, content_type, subject="this route"
+    )
+    if isinstance(fields, Reply):
+        return fields
+    snapshot_hash = _given(fields, "snapshot_hash")
+    if snapshot_hash is not None and not is_content_hash(snapshot_hash):
+        return refusal(_LOADOUTS_RESOLVE_PATH, "usage", "`snapshot_hash` must be 64 lowercase hex digits")
+    overrides = Overrides(
+        model=_given(fields, "model"), effort=_given(fields, "effort"), initial_prompt=_given(fields, "initial_prompt")
+    )
+    launch = run_loadout_resolve_for_launch(layout, _given(fields, "name") or "", overrides, snapshot_hash)
+    if launch.resolved is None or launch.material is None:
+        return refusal(
+            _LOADOUTS_RESOLVE_PATH,
+            "refused",
+            "the loadout cannot be resolved; see the findings",
+            payload=wire_loadout.loadout_resolve_refusal_payload(launch.findings),
+        )
+    return Reply(200, wire_loadout.loadout_resolve_payload(launch.resolved, launch.material, restored=launch.restored))
 
 
 def _work_list(context: ServeContext, _args: Mapping[str, object]) -> Reply:
@@ -615,6 +676,20 @@ ROUTES: tuple[RouteSpec, ...] = (
             Param("agent", "csv", summary="Limit to agents: claude,codex,pi."),
         ),
         _agent_config,
+    ),
+    RouteSpec(
+        "GET",
+        _LOADOUTS_PATH,
+        "Every loadout (name, label, description, icon, color, agent, layer, findings); reads the files on each call.",
+        (),
+        _loadouts,
+    ),
+    RouteSpec(
+        "POST",
+        _LOADOUTS_RESOLVE_PATH,
+        "Resolve a loadout for a launch (or restore it by snapshot hash): launch material, values with sources, hash.",
+        _RESOLVE_PARAMS,
+        _loadouts_resolve,
     ),
     RouteSpec(
         "GET",

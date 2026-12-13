@@ -25,6 +25,7 @@ dependencies = [
   "okf-ext[schemas]>=0.5.0,<0.6",
   "okf-io>=0.2.0,<0.3",
   "subagents-io>=0.3.0,<0.4",
+  "loadouts-io>=0.1.0,<0.2",
   "workflow-orca>=0.3.0,<0.4",
   "typer>=0.27",
   "click>=8.0",
@@ -63,6 +64,7 @@ doc-wiki-okf = { workspace = true }
 okf-ext = { workspace = true }
 okf-io = { workspace = true }
 subagents-io = { workspace = true }
+loadouts-io = { workspace = true }
 workflow-orca = { workspace = true }
 repositories-okf = { workspace = true }
 

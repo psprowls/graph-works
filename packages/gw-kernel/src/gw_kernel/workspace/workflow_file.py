@@ -15,6 +15,7 @@ from pathlib import Path
 from config_io import dotted
 
 from gw_kernel.workspace.errors import WorkspaceError
+from gw_kernel.workspace.guidance_keys import OLD_GUIDANCE_ERROR, OLD_GUIDANCE_KEY
 
 #: The top-level manifest key naming the workflow file.
 WORKFLOW_CONFIG_KEY = "workflow_config"
@@ -116,6 +117,10 @@ def validate_workflow_document(path: Path, document: Mapping[str, object], *, ke
     for leaf in _leaves(block, "workflow"):
         if leaf in allowed:
             continue
+        if leaf == OLD_GUIDANCE_KEY:
+            # The retired `on|off` scalar: keyed on the scalar, not `RETIRED_KEYS`,
+            # whose prefix match would retire `workflow.guidance.*` too (D-007).
+            raise WorkspaceError(f"{path}: {OLD_GUIDANCE_ERROR}")
         if leaf in branches:
             raise WorkspaceError(f"{path}: {leaf} must be a mapping")
         raise WorkspaceError(f"{path}: unknown key {leaf}; expected one of {sorted(allowed)}")

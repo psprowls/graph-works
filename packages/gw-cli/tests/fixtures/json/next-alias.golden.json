@@ -144,9 +144,11 @@
   "commits": [],
   "guidance": [],
   "guidance_warnings": [
-    "guidance off (workflow.guidance)"
+    "guidance off (workflow.guidance.enabled)"
   ],
   "guidance_file": null,
+  "guidance_judged": null,
+  "guidance_reused": null,
   "repository_notes": [],
   "carried_context": {
     "slots": {

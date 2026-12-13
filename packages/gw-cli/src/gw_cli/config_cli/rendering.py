@@ -72,12 +72,21 @@ def render_schema_refresh(plan: SchemaRefreshPlan, result: SchemaRefreshResult |
     return "\n".join(lines)
 
 
-def show_resolved(result: Resolved, *, json_output: bool) -> None:
-    """Write one effective value, plain or as the wire projection."""
+def show_resolved(result: Resolved, *, json_output: bool, notices: Sequence[str] | None = None) -> None:
+    """Write one effective value, plain or as the wire projection.
+
+    With *notices* (`gw config set` only), the JSON payload gains a `notices`
+    array, empty when there are none, and text mode writes each to stderr.
+    """
     if json_output:
-        emit(resolved_payload(result))
+        payload = resolved_payload(result)
+        if notices is not None:
+            payload["notices"] = list(notices)
+        emit(payload)
     else:
         typer.echo(render_resolved(result))
+        for notice in notices or ():
+            typer.echo(notice, err=True)
 
 
 def render_resolved(result: Resolved) -> str:

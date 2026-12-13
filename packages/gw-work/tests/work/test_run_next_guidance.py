@@ -26,7 +26,9 @@ def _layout(tmp_path: Path):
     (layout.bundle_dir / "work").mkdir(parents=True, exist_ok=True)
     workflow = layout.root / "workflow.yaml"
     workflow.write_text(
-        "workflow:\n  guidance: 'on'\n" + workflow.read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+        "workflow:\n  guidance: {enabled: true}\n" + workflow.read_text(encoding="utf-8"),
+        encoding="utf-8",
+        newline="\n",
     )
     return layout
 
@@ -77,6 +79,41 @@ def test_auto_writes_only_the_guidance_file(tmp_path: Path) -> None:
     changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
     cache = layout.cache_dir.relative_to(layout.root).as_posix() + "/claims/"
     assert {k for k in changed if not k.startswith(cache)} == {target.relative_to(layout.root).as_posix()}
+
+
+def test_a_claim_matching_the_design_is_selected_end_to_end(tmp_path: Path) -> None:
+    layout = _layout(tmp_path)
+    _write(layout, CHILD, phase="plan")
+    page = layout.bundle_dir / f"{CHILD}.md"
+    page.write_text(
+        page.read_text(encoding="utf-8").replace(
+            "affects:", f"sources:\n- id: design\n  resource: /{CHILD}/references/01-design.md\naffects:", 1
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    design = layout.bundle_dir / CHILD / "references" / "01-design.md"
+    design.parent.mkdir(parents=True, exist_ok=True)
+    design.write_text("The walker parses tokens from source files.\n", encoding="utf-8", newline="\n")
+    claims = layout.bundle_dir / "explanations" / "walker.md"
+    claims.parent.mkdir(parents=True, exist_ok=True)
+    claims.write_text(
+        "---\ntype: Explanation\ntitle: Overview\nstatus: stable\nclaims:\n"
+        "  - id: C1\n    claim: The walker parses tokens.\n    about: [pkg:o/repo/a]\n"
+        "  - id: C2\n    claim: Unrelated cheese.\n    about: [pkg:o/repo/a]\n---\n\n# Overview\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    result = work.run_next(layout, CHILD, dry_run=False, guidance=GuidanceRequest("auto"))
+    assert result.guidance is not None and result.guidance.warnings == ()
+    assert [(e.kind, e.id, e.why) for e in result.guidance.entries] == [("claim", "C1", "text match")]
+    assert result.guidance.selection is not None and len(result.guidance.selection.candidates) == 2
+    assert result.guidance.judged is False
+    assert result.guidance_file is not None
+    packet = result.guidance_file.read_text(encoding="utf-8")
+    assert packet.startswith(f"# Guidance packet: plan: {CHILD}\n")
+    assert "## Selected claims and decisions" in packet
+    assert "- The walker parses tokens. ([Overview](/explanations/walker.md), C1)\n" in packet
 
 
 def test_none_target_returns_entries_and_writes_nothing(tmp_path: Path) -> None:
@@ -172,10 +209,11 @@ def _no_tokenizer(text: str) -> int:
     raise OSError("ProxyError: cannot fetch o200k_base")
 
 
-def test_a_tokenizer_failure_is_a_warning_and_leaves_routing_alone(
+def test_a_tokenizer_failure_sends_guidance_without_counts_and_leaves_routing_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Design spec section 3.6: guidance never raises and never changes routing.
+    # Design spec section 3.6 and this item's D-004: guidance never changes routing,
+    # and a failed token count no longer discards it.
     layout = _layout(tmp_path)
     _write(layout, CHILD)
     _ledger(layout, CHILD)
@@ -183,12 +221,28 @@ def test_a_tokenizer_failure_is_a_warning_and_leaves_routing_alone(
     monkeypatch.setattr(assembly, "count_tokens", _no_tokenizer)
     result = work.run_next(layout, CHILD, guidance=GuidanceRequest("auto"))
     assert result.guidance is not None
-    assert result.guidance.entries == () and result.guidance.rendered == "" and result.guidance.tokens == 0
+    assert result.guidance.entries and {e.tokens for e in result.guidance.entries} == {None}
+    assert result.guidance.tokens is None and result.guidance.rendered
     assert result.guidance.warnings == (
-        "guidance unavailable: token counting failed: ProxyError: cannot fetch o200k_base",
+        assembly.TOKENS_UNAVAILABLE_WARNING.format(cause="ProxyError: cannot fetch o200k_base"),
     )
-    assert result.guidance_file is None
-    assert not list((layout.bundle_dir / CHILD / "references").glob("guidance-*.md"))
+    assert result.guidance_file == layout.bundle_dir / CHILD / "references" / "guidance-design.md"
+    assert result.guidance_file.read_text(encoding="utf-8") == result.guidance.rendered
     assert result.route == baseline.route
     assert result.dispatch_resolution == baseline.dispatch_resolution
     assert result.dispatch_preflight == baseline.dispatch_preflight
+
+
+def test_an_assembly_error_that_escapes_is_one_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout = _layout(tmp_path)
+    _write(layout, CHILD)
+    _ledger(layout, CHILD)
+
+    def boom(*a: object, **k: object) -> None:
+        raise ValueError("unexpected")
+
+    monkeypatch.setattr(work, "assemble_guidance", boom)
+    result = work.run_next(layout, CHILD, guidance=GuidanceRequest("auto"))
+    assert result.guidance is not None
+    assert result.guidance.entries == () and result.guidance.warnings == ("guidance unavailable: unexpected",)
+    assert result.guidance_file is None

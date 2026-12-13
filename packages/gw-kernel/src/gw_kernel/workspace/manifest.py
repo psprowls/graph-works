@@ -50,6 +50,9 @@ from config_io import (
 )
 
 from gw_kernel.workspace.errors import WorkspaceError, WorkspaceNotFound
+from gw_kernel.workspace.guidance_keys import ENABLED_KEY as GUIDANCE_ENABLED_KEY
+from gw_kernel.workspace.guidance_keys import JUDGE_CONSENT
+from gw_kernel.workspace.guidance_keys import JUDGE_KEY as GUIDANCE_JUDGE_KEY
 from gw_kernel.workspace.layout import (
     DEFAULT_BUNDLE_DIR,
     DEFAULT_CONFIG_DIR,
@@ -350,13 +353,22 @@ CATALOG: tuple[ConfigEntry, ...] = (
         ),
     ),
     ConfigEntry(
-        key="workflow.guidance",
-        type="str",
-        default="off",
+        key=GUIDANCE_ENABLED_KEY,
+        type="bool",
+        default=False,
         description=(
-            "Whether `gw work next` assembles guidance and writes `references/guidance-<phase>.md`: "
-            "`on` or `off` (the default). When off, the JSON carries empty guidance and one "
-            "`guidance off (workflow.guidance)` warning, and `--file` is ignored."
+            "Whether `gw work next` computes a guidance packet and writes `references/guidance-<phase>.md`. "
+            "When false (the default), the JSON carries empty guidance and one "
+            "`guidance off (workflow.guidance.enabled)` warning, and `--file` is ignored."
+        ),
+    ),
+    ConfigEntry(
+        key=GUIDANCE_JUDGE_KEY,
+        type="bool",
+        default=False,
+        description=(
+            "Whether plan and execute ask the hosted judge (default false); setting it to true is the "
+            "consent to this: " + JUDGE_CONSENT
         ),
     ),
     ConfigEntry(

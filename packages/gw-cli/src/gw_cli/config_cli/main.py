@@ -15,6 +15,7 @@ from gw_kernel.workspace.discovery import find_repo_root
 from gw_kernel.workspace.dispatch_config import is_retired_config_key, remove_retired_config_key
 from gw_kernel.workspace.dispatch_projection import mutate_workspace_config, write_dispatch_projection
 from gw_kernel.workspace.errors import WorkspaceError
+from gw_kernel.workspace.guidance_setting import OLD_GUIDANCE_KEY, remove_old_guidance_setting, set_notices
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.work_schemas import SchemaRefreshStale, apply_schema_refresh, plan_schema_refresh
 
@@ -165,16 +166,22 @@ def set_cmd(
     local: bool = _LOCAL_OPTION,
     json_output: bool = _JSON_OPTION,
 ) -> None:
-    """Set a catalog key and refresh `.gw/cache/config.json`."""
+    """Set a catalog key and refresh `.gw/cache/config.json`.
+
+    Turning `workflow.guidance.judge` on prints the consent wording (and, while
+    guidance is off, that the judge has no effect yet) to stderr, or as the
+    `--json` payload's `notices` array, which is empty for every other key.
+    """
     try:
         layout = _layout(workspace)
         mutate_workspace_config(layout, key, value, local=local)
         result = manifest.resolve_checked_key(layout, key, environ=os.environ)
+        notices = set_notices(layout, key, result.value)
     except RegistryError as exc:
         exit_error(str(exc), code=exit_codes.GENERIC, cause=exc)
     except (StoreValidationError, WorkspaceError) as exc:
         exit_error(str(exc), code=exit_codes.SCHEMA_MISMATCH, cause=exc)
-    show_resolved(result, json_output=json_output)
+    show_resolved(result, json_output=json_output, notices=notices)
 
 
 @config_app.command(name="unset")
@@ -187,7 +194,9 @@ def unset_cmd(
     """Remove an explicit key, refresh the projection, and show its fallback."""
     try:
         layout = _layout(workspace)
-        if is_retired_config_key(key):
+        if key == OLD_GUIDANCE_KEY:
+            result = remove_old_guidance_setting(layout, local=local)
+        elif is_retired_config_key(key):
             result = remove_retired_config_key(layout, key, local=local)
         else:
             mutate_workspace_config(layout, key, None, local=local)

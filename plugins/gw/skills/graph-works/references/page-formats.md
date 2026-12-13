@@ -195,8 +195,8 @@ authoring rule is stricter than the schema:
 - `claim` is one sentence, present tense, no link or citation: the page is the citation.
 - Always write an entry `about` that is a non-empty subset of the page's `about`.
 - `constrains` only for repo-relative paths the page itself cites, and each must exist.
-- Do not author `phase`, `status` or `superseded_by` on an entry; status is inherited
-  from the page.
+- `phase` is optional: an entry may name the stages it is meant for. An entry with no `phase` is considered at every stage that selects guidance, and only `plan` and `execute` change what is sent.
+- Do not author `status` or `superseded_by` on an entry; status is inherited from the page.
 
 `gw wiki lint` reports a missing or unresolved field at error.
 

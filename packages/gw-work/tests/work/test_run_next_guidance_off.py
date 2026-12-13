@@ -1,4 +1,4 @@
-"""`workflow.guidance` off (the default): `run_next` assembles nothing and writes nothing."""
+"""`workflow.guidance.enabled` false (the default): `run_next` assembles nothing and writes nothing."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ def _files(root: Path) -> dict[str, bytes]:
 
 
 def test_off_warning_text() -> None:
-    assert OFF_WARNING == "guidance off (workflow.guidance)"
+    assert OFF_WARNING == "guidance off (workflow.guidance.enabled)"
 
 
 def test_off_by_default_returns_the_empty_shape(tmp_path: Path) -> None:
@@ -71,6 +71,7 @@ def test_off_by_default_returns_the_empty_shape(tmp_path: Path) -> None:
     assert result.guidance.phase == "design"
     assert result.guidance.entries == ()
     assert result.guidance.warnings == (OFF_WARNING,)
+    assert result.guidance.judged is None
     assert result.guidance.rendered == "" and result.guidance.tokens == 0
     assert result.guidance_file is None
 
@@ -121,7 +122,7 @@ def test_off_on_a_held_item_still_assembles_nothing(tmp_path: Path) -> None:
 
 def test_on_restores_assembly(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
-    _set_guidance(layout, "'on'")
+    _set_guidance(layout, "{enabled: true}")
     _write(layout, CHILD)
     _ledger(layout, CHILD)
     result = work.run_next(layout, CHILD, dry_run=False, guidance=GuidanceRequest("auto"))
@@ -132,8 +133,24 @@ def test_on_restores_assembly(tmp_path: Path) -> None:
 
 def test_invalid_value_fails_next(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
-    _set_guidance(layout, "maybe")
+    _set_guidance(layout, "{enabled: maybe}")
     _write(layout, CHILD)
     _ledger(layout, CHILD)
-    with pytest.raises(WorkspaceError, match=r"workflow\.guidance"):
+    with pytest.raises(WorkspaceError, match=r"workflow\.guidance\.enabled: expects a boolean"):
         work.run_next(layout, CHILD, dry_run=False, guidance=GuidanceRequest("auto"))
+
+
+@pytest.mark.parametrize("value", ["'on'", "'off'"])
+def test_the_old_scalar_fails_next_with_the_named_error(tmp_path: Path, value: str) -> None:
+    layout = _layout(tmp_path)
+    _set_guidance(layout, value)
+    _write(layout, CHILD)
+    _ledger(layout, CHILD)
+    result = work.run_next(layout, CHILD, dry_run=False, guidance=GuidanceRequest("auto"))
+    # The workflow file is refused as a whole, so dispatch is blocked with the named error.
+    assert result.dispatch_preflight is not None
+    assert result.dispatch_preflight.endswith(
+        "workflow.yaml: workflow.guidance: on|off was replaced by workflow.guidance.enabled (true/false); "
+        "see also workflow.guidance.judge"
+    )
+    assert result.guidance is None

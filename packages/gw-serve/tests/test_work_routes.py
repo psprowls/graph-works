@@ -27,6 +27,8 @@ def test_next_is_the_cli_twin_with_null_normalized(client: TestClient, workspace
     twin = cli_json(workspace, "work", "next", path)
     assert isinstance(twin, dict)
     assert body["guidance"] == [] and body["guidance_warnings"] == [] and body["guidance_file"] is None
+    assert "guidance_judged" in body and body["guidance_judged"] is None
+    assert "guidance_reused" in body and body["guidance_reused"] is None
     assert body["carried_context"] == twin["carried_context"]
     assert body["carried_context"] == {
         "slots": {
@@ -40,7 +42,15 @@ def test_next_is_the_cli_twin_with_null_normalized(client: TestClient, workspace
         },
         "warnings": [],
     }
-    assert body == {**twin, "normalized": None, "guidance": [], "guidance_warnings": [], "guidance_file": None}
+    assert body == {
+        **twin,
+        "normalized": None,
+        "guidance": [],
+        "guidance_warnings": [],
+        "guidance_file": None,
+        "guidance_judged": None,
+        "guidance_reused": None,
+    }
 
 
 def test_next_writes_nothing_when_a_design_source_needs_repair(client: TestClient, workspace: WorkspaceLayout) -> None:

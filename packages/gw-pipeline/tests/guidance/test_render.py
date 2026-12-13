@@ -1,9 +1,11 @@
-"""The guidance file's markdown: stream and page headings only when they change."""
+"""The guidance packet's markdown: ledger section, then the flat selected section."""
 
 from __future__ import annotations
 
 from gw_pipeline.guidance.render import (
-    NOTE,
+    JUDGED_SENTENCE,
+    LEDGER_SENTENCE,
+    NOT_JUDGED_SENTENCE,
     Candidate,
     GuidanceEntry,
     claim_block,
@@ -12,54 +14,134 @@ from gw_pipeline.guidance.render import (
     render_guidance,
 )
 
+LEDGER = "/work/e/children/f/references/00-decisions.md"
+EPIC_LEDGER = "/work/e/references/00-decisions.md"
 
-def _c(stream, group, entry_id, text, kind="claim"):
-    return Candidate(stream, group, GuidanceEntry(kind, "/p.md", entry_id, "why", text, 1))
+
+def _ledger(group: str, decision_id: str, question: str, answer: str) -> Candidate:
+    text = ledger_block(decision_id, question, answer)
+    return Candidate("ledger", group, GuidanceEntry("ledger", LEDGER, decision_id, "own ledger", text, 1))
+
+
+def _selected(entry_id: str, claim: str, title: str, path: str, constrains: tuple[str, ...] = ()) -> Candidate:
+    text = claim_block(entry_id, claim, constrains, title=title, path=path)
+    return Candidate("selected", None, GuidanceEntry("claim", path, entry_id, "text match", text, 1))
+
+
+OWN = page_heading("Parent feature", LEDGER)
+EPIC = page_heading("The epic", EPIC_LEDGER)
+WALK = _selected(
+    "C5",
+    "The walk skips dot-directories.",
+    "okf-io core invariants",
+    "/docs/reference/okf-io-core-invariants.md",
+    ("packages/okf-io/src/okf_io/bundle.py",),
+)
+EDIT = _selected(
+    "D1", "Work items are edited by hand, with no edit verb.", "Work items are hand-edited", "/adrs/hand-edited.md"
+)
+STORE = _ledger(OWN, "D-001", "Which store holds the record?", "The workspace cache, because it is local.")
 
 
 def test_empty_renders_nothing() -> None:
-    assert render_guidance("plan", "work/a", ()) == ""
+    assert render_guidance("plan", "work/a", (), judged=False) == ""
 
 
-def test_block_formatters_collapse_whitespace() -> None:
-    assert claim_block("D1", "The walk\n  skips dots.", ()) == "- **D1** The walk skips dots."
-    assert claim_block("C2", "X.", ("a.py", "b/")) == "- **C2** X. _(constrains: `a.py`, `b/`)_"
-    assert ledger_block("D-3", "Which?\n", "This one,\nbecause.") == "- **D-3** Which? — This one, because."
-    assert page_heading("T", "/adrs/x.md") == "### [T](/adrs/x.md)"
-    assert page_heading("T", "/x.md", "Purpose") == "### [T](/x.md) — Purpose"
+def test_a_selected_bullet_leads_with_its_text_and_ends_with_its_source_and_id() -> None:
+    assert claim_block("C2", "The walk\n  skips dots.", (), title="T", path="/t.md") == (
+        "- The walk skips dots. ([T](/t.md), C2)"
+    )
+    assert claim_block("D1", "X.", ("a.py", "b/"), title="Some\n ADR", path="/adrs/x.md") == (
+        "- X. _(constrains: `a.py`, `b/`)_ ([Some ADR](/adrs/x.md), D1)"
+    )
 
 
-def test_exact_document_shape() -> None:
-    a, b = page_heading("A", "/a.md"), page_heading("B", "/b.md")
-    sec = page_heading("P", "/p.md", "Purpose")
-    led = page_heading("Epic", "/work/e/references/00-decisions.md")
+def test_a_ledger_bullet_labels_its_answer_and_flattens_whitespace() -> None:
+    assert ledger_block("D-3", "Keep machines with\n their modes", "This one,\n\nbecause.") == (
+        "- **D-3** Keep machines with their modes **Answer:** This one, because."
+    )
+    assert page_heading("T\n x", "/adrs/x.md") == "### [T x](/adrs/x.md)"
+
+
+def test_a_plan_packet_with_both_sections() -> None:
     rendered = render_guidance(
         "plan",
         "work/e/children/f",
-        (
-            _c("claims", a, "D1", "- **D1** one"),
-            _c("claims", a, "D2", "- **D2** two"),
-            _c("claims", b, "C1", "- **C1** three"),
-            _c("claims", a, "D9", "- **D9** back to a"),
-            _c("sections", sec, "Purpose", "Section text.", kind="section"),
-            _c("ledger", led, "D-1", "- **D-1** q — a", kind="ledger"),
-        ),
+        (STORE, _ledger(EPIC, "D-004", "Epic rule?", "Yes."), WALK, EDIT),
+        judged=False,
     )
     assert rendered == (
-        "# Guidance — plan — work/e/children/f\n\n"
-        f"{NOTE}\n\n"
-        "## Claims\n\n"
-        f"{a}\n\n- **D1** one\n\n- **D2** two\n\n"
-        f"{b}\n\n- **C1** three\n\n"
-        f"{a}\n\n- **D9** back to a\n\n"
-        "## Agent sections\n\n"
-        f"{sec}\n\nSection text.\n\n"
-        "## Decisions in flight\n\n"
-        f"{led}\n\n- **D-1** q — a\n"
+        "# Guidance packet: plan: work/e/children/f\n\n"
+        "## Decisions that apply to this item\n\n"
+        f"{LEDGER_SENTENCE}\n\n"
+        f"### [Parent feature]({LEDGER})\n\n"
+        "- **D-001** Which store holds the record? **Answer:** The workspace cache, because it is local.\n\n"
+        f"### [The epic]({EPIC_LEDGER})\n\n"
+        "- **D-004** Epic rule? **Answer:** Yes.\n\n"
+        "## Selected claims and decisions\n\n"
+        f"{NOT_JUDGED_SENTENCE}\n\n"
+        "- The walk skips dot-directories. _(constrains: `packages/okf-io/src/okf_io/bundle.py`)_ "
+        "([okf-io core invariants](/docs/reference/okf-io-core-invariants.md), C5)\n"
+        "- Work items are edited by hand, with no edit verb. ([Work items are hand-edited](/adrs/hand-edited.md), D1)\n"
     )
 
 
-def test_a_stream_with_no_candidates_emits_no_heading() -> None:
-    rendered = render_guidance("design", "work/a", (_c("ledger", page_heading("E", "/l.md"), "D-1", "- x", "ledger"),))
-    assert "## Claims" not in rendered and "## Agent sections" not in rendered
-    assert "## Decisions in flight" in rendered
+def test_the_ledger_section_comes_first_whatever_order_entries_arrive_in() -> None:
+    assert render_guidance("plan", "w", (WALK, STORE, EDIT), judged=False) == render_guidance(
+        "plan", "w", (STORE, WALK, EDIT), judged=False
+    )
+
+
+def test_a_design_packet_has_only_the_ledger_section() -> None:
+    second = _ledger(OWN, "D-002", "Two?", "Both.")
+    rendered = render_guidance("design", "work/a", (STORE, second), judged=None)
+    assert rendered == (
+        "# Guidance packet: design: work/a\n\n"
+        "## Decisions that apply to this item\n\n"
+        f"{LEDGER_SENTENCE}\n\n"
+        f"### [Parent feature]({LEDGER})\n\n"
+        "- **D-001** Which store holds the record? **Answer:** The workspace cache, because it is local.\n"
+        "- **D-002** Two? **Answer:** Both.\n"
+    )
+    assert "## Selected" not in rendered and NOT_JUDGED_SENTENCE not in rendered
+
+
+def test_a_plan_packet_with_only_the_ledger_section_carries_no_marker() -> None:
+    rendered = render_guidance("plan", "work/a", (STORE,), judged=False)
+    assert "## Selected claims and decisions" not in rendered
+    assert NOT_JUDGED_SENTENCE not in rendered and JUDGED_SENTENCE not in rendered
+
+
+def test_a_selected_only_packet() -> None:
+    assert render_guidance("execute", "work/a", (WALK,), judged=False) == (
+        "# Guidance packet: execute: work/a\n\n"
+        "## Selected claims and decisions\n\n"
+        f"{NOT_JUDGED_SENTENCE}\n\n"
+        f"{WALK.entry.text}\n"
+    )
+
+
+def test_the_marker_sentence_follows_judged() -> None:
+    assert NOT_JUDGED_SENTENCE == (
+        "Chosen by text match and not judged for relevance, so some may not apply. Follow the ones that do."
+    )
+    assert JUDGED_SENTENCE == "Selected as relevant to this item. Follow them where they apply."
+    judged = render_guidance("plan", "w", (WALK,), judged=True)
+    assert JUDGED_SENTENCE in judged and NOT_JUDGED_SENTENCE not in judged
+    for unjudged in (False, None):
+        text = render_guidance("plan", "w", (WALK,), judged=unjudged)
+        assert NOT_JUDGED_SENTENCE in text and JUDGED_SENTENCE not in text
+
+
+def test_two_selected_entries_from_different_pages_may_share_an_id() -> None:
+    a = _selected("D1", "First.", "ADR A", "/adrs/a.md")
+    b = _selected("D1", "Second.", "ADR B", "/adrs/b.md")
+    rendered = render_guidance("plan", "w", (a, b), judged=False)
+    assert rendered.endswith("- First. ([ADR A](/adrs/a.md), D1)\n- Second. ([ADR B](/adrs/b.md), D1)\n")
+    assert "###" not in rendered
+
+
+def test_old_shape_markers_are_gone() -> None:
+    rendered = render_guidance("plan", "w", (STORE, WALK), judged=False)
+    for gone in ("## Claims", "## Decisions in flight", "regenerated on every run", " — "):
+        assert gone not in rendered

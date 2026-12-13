@@ -182,12 +182,45 @@ removal-only and defers sync until cleanup is complete. See the
 and the explicit cutover procedure; no command translates old routing choices.
 
 `gw work next` (and `gw next`) also always requests guidance assembly for a
-usable dispatch: the JSON carries `guidance` (admitted entries as `{path, id,
-kind, why, tokens}`), `guidance_warnings` and `guidance_file`, and text mode
-prints one `guidance: N entries, T tokens → <file>` (or `guidance: none`)
-line. `--file` defaults to `auto` (`references/guidance-<phase>.md` under the
-item's owned directory); pass a path to write elsewhere, or `--file ""` to
-skip the write. Guidance warnings never change the exit code.
+usable dispatch (it runs only while `workflow.guidance.enabled` is true): the JSON always
+carries five keys, `guidance` (admitted entries in packet order, ledger
+decisions first, as `{path, id, kind, why, tokens, score}`; `score` is the
+judge's 0 to 1 relevance on an entry it admitted, whose `why` is `judged`, and
+null otherwise), `guidance_warnings`, `guidance_file`,
+`guidance_judged` (null when selection did not run, false when it ran with no
+judge, true when a judge's result was used) and `guidance_reused` (null when
+selection did not run, true when the selection came from the stage's kept
+record, false when it was computed this run). Text mode prints one
+`guidance: N ledger decisions, M selected (not judged|judged[, reused]), T tokens → <file>`
+line, leaving out a kind with no entries and the token figure when tokens
+could not be counted (or `guidance: none`). `--file` defaults to `auto`
+(`references/guidance-<phase>.md` under the item's owned directory); pass a
+path to write elsewhere, or `--file ""` to skip the write. The file is written
+only when its content changed; when the packet is empty, a stale file at the
+`auto` path is removed (an explicit path never is). Guidance warnings never change the exit code.
+
+Two workflow-file settings drive guidance, both bools and both `false` by
+default: `workflow.guidance.enabled` turns it on, and `workflow.guidance.judge`
+makes plan and execute ask the hosted judge (TypeSafe's Jev through Vercel AI
+Gateway, billed to `AI_GATEWAY_API_KEY`, which `gw work next` reads from its
+own environment) to score every candidate, admitting up to eight scoring at
+least 0.65. When the judge cannot run, the offline top three are sent with one
+warning (`judge skipped: …` for a missing key, `judge failed (<reason>)` for a
+timeout or error). The old `workflow.guidance: on|off` scalar is refused with
+an error naming the new keys; `gw config unset workflow.guidance [--local]`
+removes it. `gw config set workflow.guidance.judge true` prints the consent
+wording (gw-kernel's `JUDGE_CONSENT`) to stderr, plus a note when guidance is
+still off; under `--json`, `gw config set` carries those as a `notices` array,
+empty for every other key.
+
+At plan and execute a stage's selection is computed once and kept under
+`<cache_dir>/guidance/records/<item path>/<phase>.json`; every later run in
+that stage, dry runs and `--file ""` runs included, reuses it while the stage
+query (title, description, tags, type, `affects`, design, plan), the selection
+mode and the selector version are unchanged. The ledger decisions are rebuilt
+every run. `--refresh-guidance` selects again and overwrites the record; it
+does nothing at design or finish, or while guidance is off. Every selection
+computed, never a reuse, appends one line to `<cache_dir>/guidance/log.jsonl`.
 
 ## Loadouts: launch and resume
 

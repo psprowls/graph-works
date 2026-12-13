@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import sys
 import time
 from collections.abc import Mapping
@@ -377,8 +378,17 @@ def next_stage(
         "auto",
         "--file",
         help=(
-            "Where to write the assembled guidance when workflow.guidance is on: 'auto' (the item's"
-            " references/), a path, or '' to skip writing. Does nothing while workflow.guidance is off (the default)."
+            "Where to write the assembled guidance when workflow.guidance.enabled is true: 'auto' (the item's"
+            " references/), a path, or '' to skip writing. Does nothing while workflow.guidance.enabled is false"
+            " (the default)."
+        ),
+    ),
+    refresh_guidance: bool = typer.Option(
+        False,
+        "--refresh-guidance",
+        help=(
+            "Select guidance claims again even when this stage's kept selection still matches, and keep"
+            " the new one. Does nothing at design or finish, or while workflow.guidance.enabled is false."
         ),
     ),
     workspace: str = typer.Option("", "--workspace", help="Workspace path."),
@@ -388,18 +398,28 @@ def next_stage(
 
     Writes: the canonical design-source repair reported as `normalized` -- it
     is applied, not previewed, so the next read agrees with this one -- and,
-    only when `workflow.guidance` is `on` (the default is `off`), the
-    assembled guidance file (when it admitted anything and has a target; `--file`
-    defaults to `auto`) plus the claims cache under `<cache_dir>/claims/`.
-    `--file ""` skips the guidance file, not the assembly. While
-    `workflow.guidance` is `off`, `--file` does nothing.
+    only when `workflow.guidance.enabled` is true (the default is false), the
+    assembled guidance file (when it admitted anything, has a target and its
+    content changed; `--file` defaults to `auto`, and at `auto` an empty packet
+    removes a stale file) plus the claims cache under `<cache_dir>/claims/` and,
+    at plan and execute, the stage's kept selection under
+    `<cache_dir>/guidance/records/` and one line in `<cache_dir>/guidance/log.jsonl`
+    per selection computed. A kept selection is reused while the stage query is
+    unchanged; `--refresh-guidance` selects again. `--file ""` skips the
+    guidance file, not the assembly. While `workflow.guidance.enabled` is false,
+    `--file` and `--refresh-guidance` do nothing. With `workflow.guidance.judge`
+    also true, plan and execute ask the hosted judge, using
+    `AI_GATEWAY_API_KEY` from this process's environment; when it cannot run,
+    the offline top three are sent with one warning.
     """
     warn_if_stale_routing()
     layout = resolve_workspace(workspace)
     # An explicit path resolves against the cwd here, so `guidance_file` is always absolute.
-    request = work.GuidanceRequest("auto" if file == "auto" else None if file == "" else Path(file).resolve())
+    request = work.GuidanceRequest(
+        "auto" if file == "auto" else None if file == "" else Path(file).resolve(), refresh=refresh_guidance
+    )
     try:
-        result = work.run_next(layout, path, descend=descend, dry_run=False, guidance=request)
+        result = work.run_next(layout, path, descend=descend, dry_run=False, guidance=request, environ=os.environ)
     except WorkspaceError as exc:
         rendering.fail(str(exc), reason="workspace", code=exit_codes.SCHEMA_MISMATCH, cause=exc)
     except ValueError as exc:

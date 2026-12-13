@@ -486,7 +486,10 @@ def _guidance_entries(guidance: Guidance | None) -> list[dict[str, Any]]:
     """Admitted entries without their text -- the file is where the text lives."""
     if guidance is None:
         return []
-    return [{"path": e.path, "id": e.id, "kind": e.kind, "why": e.why, "tokens": e.tokens} for e in guidance.entries]
+    return [
+        {"path": e.path, "id": e.id, "kind": e.kind, "why": e.why, "tokens": e.tokens, "score": e.score}
+        for e in guidance.entries
+    ]
 
 
 def _carried_context(frame: CarriedContext) -> dict[str, Any]:
@@ -547,8 +550,10 @@ def next_payload(result: NextResult, *, bundle_root: Path) -> dict[str, Any]:
     can never happen.
 
     `path` / `artifacts` are always present; `null` / `{}` when nothing will run.
-    `guidance` / `guidance_warnings` / `guidance_file` are always present;
-    empty/`null` unless the caller requested assembly (only the CLI does).
+    `guidance` / `guidance_warnings` / `guidance_file` / `guidance_judged` /
+    `guidance_reused` are always present; empty/`null` unless the caller
+    requested assembly (only the CLI does). `guidance_judged` and
+    `guidance_reused` are `null` whenever selection did not run.
     `repository_notes` is always present; empty unless the selected item's
     managed repository is behind its track.
     `carried_context` is always present: `{"slots": {}, "warnings": []}` unless
@@ -580,6 +585,8 @@ def next_payload(result: NextResult, *, bundle_root: Path) -> dict[str, Any]:
         "guidance": _guidance_entries(result.guidance),
         "guidance_warnings": [] if result.guidance is None else list(result.guidance.warnings),
         "guidance_file": None if result.guidance_file is None else str(result.guidance_file),
+        "guidance_judged": None if result.guidance is None else result.guidance.judged,
+        "guidance_reused": None if result.guidance is None else result.guidance.reused,
         "repository_notes": list(result.repository_notes),
         "carried_context": _carried_context(result.carried),
         # Present only while a loadout is in force, so a workspace without one projects as before.

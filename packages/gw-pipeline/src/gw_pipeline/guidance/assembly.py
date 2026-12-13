@@ -1,119 +1,168 @@
 """Deterministic guidance assembly for `gw work next` (epic decision 8).
 
-Candidates come from three streams in a fixed order -- claims, agent
-sections, answered ledger decisions -- and are admitted in that order while
-the rendered file stays within the token budget. Nothing is scored or
-re-ranked. Nothing here raises for a content reason, and every read failure
-is a warning on the returned `Guidance`. The one exception is the tokenizer:
-`count_tokens` may fetch its encoding over the network, and a failure there
-propagates as `TokenizerUnavailable` (a `ValueError`) so no stream mislabels
-it as its own read failure; `run_next` turns it into a warning.
+Two streams, the answered ledger decisions that bind the item, then the
+selected claims and ADR decisions, in packet order. Claims are selected at
+plan and execute only: the three that best match the item's text
+(`guidance.selection`). Every ledger decision that binds the item is delivered
+(`guidance.ledger`). Nothing here raises for a content reason, a read failure
+or a tokenizer failure, and every one of them is a warning on the returned
+`Guidance`. `count_tokens` may fetch its encoding over the network; when it
+fails, guidance is still sent, with no counts at all and one warning (D-004).
 """
 
 from __future__ import annotations
 
-import sqlite3
-from collections.abc import Sequence
-from dataclasses import dataclass
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-from gw_kernel.guidance.claims import ClaimRow, read_claims, refresh_claims
-from gw_kernel.guidance.closure import WARN_NO_REPO, Closure, ClosureEntry, affects_overlap, match_claims
-from gw_kernel.guidance.commands import _item_repo, open_closure
+from gw_kernel.guidance.claims import read_claims, refresh_claims
+from gw_kernel.guidance.commands import _item_repo
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
-from gw_kernel.workspace.repos import declared_repositories
-from okf_ext.bundle import SECTIONS_DIRNAME
-from okf_ext.shape import SectionError, SectionSet, audience_view, load_sections
 from okf_io import Bundle, Document
 from tokens_io import count_tokens
-from work_tracker_okf import decisions as _decisions
-from work_tracker_okf.affects import code_affects
-from work_tracker_okf.decisions import ledger_ref, prose_block
-from work_tracker_okf.hierarchy import declared_repo
 from work_tracker_okf.items import WorkItem, item_index
-from work_tracker_okf.vocabulary import TERMINAL_STATUSES
+from work_tracker_okf.pipeline import EXECUTE
 
+from gw_pipeline.guidance import judge as judge_module
+from gw_pipeline.guidance.judge import KEY_VARIABLE, Clock, JudgeOutcome, Sender, admit, entry_text
+from gw_pipeline.guidance.ledger import MISSING_ANSWER_WARNING, ledger_candidates
+from gw_pipeline.guidance.record import (
+    GUIDANCE_SELECTOR_VERSION,
+    JUDGED,
+    OFFLINE,
+    GuidanceRecord,
+    LogLine,
+    Mode,
+    RecordedCandidate,
+    RecordedEntry,
+    RecordError,
+    append_log,
+    query_hash,
+    read_record,
+    record_path,
+    write_record,
+)
 from gw_pipeline.guidance.render import (
     Candidate,
     GuidanceEntry,
     claim_block,
-    ledger_block,
-    page_heading,
     render_guidance,
 )
+from gw_pipeline.guidance.selection import (
+    SELECTING_STAGES,
+    TEXT_MATCH,
+    Selection,
+    SelectionCandidate,
+    select,
+    stage_query,
+)
+from gw_pipeline.members import confined_member
 
 __all__ = [
-    "CUT_WARNING",
-    "EPIC_TYPES",
-    "GUIDANCE_TOKEN_BUDGET",
+    "JUDGED_WHY",
+    "JUDGE_FAILED_WARNING",
+    "JUDGE_SKIPPED_WARNING",
     "MISSING_ANSWER_WARNING",
+    "NO_REPO_WARNING",
+    "NO_TEXT_WARNING",
+    "RECORD_UNUSABLE_WARNING",
     "SKIPPED_CLAIMS_WARNING",
+    "TOKENS_UNAVAILABLE_WARNING",
     "Guidance",
     "GuidanceEntry",
-    "TokenizerUnavailable",
-    "admit",
-    "affects_overlap",
+    "JudgeRequest",
+    "SelectedHalf",
+    "TokenCounter",
     "assemble_guidance",
     "build_guidance",
-    "claim_candidates",
-    "covered_epic",
-    "ledger_candidates",
-    "section_candidates",
+    "remove_guidance",
+    "selected_candidates",
+    "selected_half",
     "write_guidance",
 ]
 
-GUIDANCE_TOKEN_BUDGET: Final = 3000
-CUT_WARNING: Final = (
-    "guidance cut at {budget} tokens: admitted {admitted} of {total} candidates; first dropped: {path}#{id}"
-)
-MISSING_ANSWER_WARNING: Final = "answered ledger entries with no **Answer:** paragraph, skipped: {count}"
 SKIPPED_CLAIMS_WARNING: Final = (
     "malformed claim entries skipped by the claims index: {count} (see `gw wiki claims refresh`)"
 )
+NO_REPO_WARNING: Final = "no repository resolved for the item; no claims selected"
+NO_TEXT_WARNING: Final = "no claims selected: there was no text to match"
+TOKENS_UNAVAILABLE_WARNING: Final = "token counting failed: {cause}; guidance sent without token counts"
+RECORD_UNUSABLE_WARNING: Final = "guidance record {path} unusable ({cause}); selection recomputed and overwritten"
+RECORD_NOT_WRITTEN_WARNING: Final = "guidance record not written: {path}: {cause}"
+LOG_NOT_WRITTEN_WARNING: Final = "guidance log not appended: {path}: {cause}"
+#: The judge's two warnings (D-009); neither changes routing or the exit code.
+JUDGE_SKIPPED_WARNING: Final = (
+    "judge skipped: AI_GATEWAY_API_KEY is not set; sent the offline top 3, not judged "
+    "(set workflow.guidance.judge: false in the local workflow file to stop this)"
+)
+JUDGE_FAILED_WARNING: Final = "judge failed ({reason}); sent the offline top 3, not judged"
+#: The `why` of an entry the judge admitted.
+JUDGED_WHY: Final = "judged"
+#: A repository file path named in backticks in a plan document.
+_PLAN_PATH: Final = re.compile(r"`([\w./\-]+/[\w.\-]+\.\w+)")
 
 
-class TokenizerUnavailable(ValueError):
-    """`count_tokens` failed -- e.g. `o200k_base` is uncached and the download
-    raised. Deliberately not an `OSError`, so the streams' read-failure
-    handlers let it through instead of reporting it as their own."""
+class TokenCounter:
+    """`count_tokens`, all or nothing for one result: after the first failure
+    no further count is tried and every later call answers `None`."""
 
+    __slots__ = ("failure",)
 
-def _tokens(text: str) -> int:
-    try:
-        return count_tokens(text)
-    except (OSError, ValueError) as exc:
-        raise TokenizerUnavailable(f"token counting failed: {exc}") from exc
+    def __init__(self) -> None:
+        self.failure: str | None = None
+
+    def __call__(self, text: str) -> int | None:
+        if self.failure is not None:
+            return None
+        try:
+            return count_tokens(text)
+        except (OSError, ValueError) as exc:
+            self.failure = str(exc)
+            return None
 
 
 @dataclass(frozen=True, slots=True)
 class Guidance:
     phase: str
-    entries: tuple[GuidanceEntry, ...]  # admitted, in assembly order
+    entries: tuple[GuidanceEntry, ...]  # in assembly order
     warnings: tuple[str, ...]
     rendered: str  # the file body; "" when entries is empty
-    tokens: int  # count_tokens(rendered)
+    tokens: int | None  # count_tokens(rendered); None when counting failed
+    selection: Selection | None = None  # None when the stage selects nothing or selection was skipped
+    #: None when selection did not run; False when it ran and no judge's result
+    #: was used, even if nothing was admitted; True only when one was (D-003).
+    judged: bool | None = None
+    #: None when selection did not run (the cases `judged` is None); True when
+    #: the selected half came from the stage's kept record, False when it was
+    #: computed this run.
+    reused: bool | None = None
 
 
-def admit(
-    candidates: Sequence[Candidate], *, phase: str, item_path: str, budget: int
-) -> tuple[tuple[Candidate, ...], str | None]:
-    """Admit in order until the first candidate that would push the rendered
-    file over *budget*; stop there. Skipping it for a later, smaller one would
-    break the order epic decision 8 fixes."""
-    admitted: list[Candidate] = []
-    for candidate in candidates:
-        if _tokens(render_guidance(phase, item_path, (*admitted, candidate))) > budget:
-            return tuple(admitted), CUT_WARNING.format(
-                budget=budget,
-                admitted=len(admitted),
-                total=len(candidates),
-                path=candidate.entry.path,
-                id=candidate.entry.id,
-            )
-        admitted.append(candidate)
-    return tuple(admitted), None
+@dataclass(frozen=True, slots=True)
+class JudgeRequest:
+    """The judge setting is on. *environ* is the environment the caller passed;
+    only `AI_GATEWAY_API_KEY` is read from it (D-002). *sender* and *clock*
+    default to `judge.post`, looked up at call time, and the monotonic clock."""
+
+    environ: Mapping[str, str]
+    sender: Sender | None = None
+    clock: Clock | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SelectedHalf:
+    """The packet's selected half: the admitted claims and ADR decisions in rank
+    order, each with everything the packet shows for it, and whether a judge's
+    result was used. Made by a fresh selection (`selected_half`) or read back
+    from a stage's record; rendering takes either alike."""
+
+    entries: tuple[RecordedEntry, ...]
+    judged: bool
 
 
 def build_guidance(
@@ -122,27 +171,60 @@ def build_guidance(
     phase: str,
     item_path: str,
     warnings: Sequence[str] = (),
-    budget: int = GUIDANCE_TOKEN_BUDGET,
+    selection: Selection | None = None,
+    judged: bool | None = None,
+    reused: bool | None = None,
+    count: TokenCounter | None = None,
 ) -> Guidance:
-    admitted, cut = admit(candidates, phase=phase, item_path=item_path, budget=budget)
-    rendered = render_guidance(phase, item_path, admitted)
+    """The guidance for *candidates*. When *count* has failed, here or while
+    the candidates were sized, every count is dropped and one warning added."""
+    count = count if count is not None else TokenCounter()
+    rendered = render_guidance(phase, item_path, candidates, judged=judged)
+    tokens = count(rendered) if rendered else 0
+    entries = tuple(candidate.entry for candidate in candidates)
+    notes = tuple(warnings)
+    if count.failure is not None:
+        entries = tuple(replace(entry, tokens=None) for entry in entries)
+        tokens = None
+        notes = (*notes, TOKENS_UNAVAILABLE_WARNING.format(cause=count.failure))
     return Guidance(
         phase=phase,
-        entries=tuple(candidate.entry for candidate in admitted),
-        warnings=(*warnings, *(() if cut is None else (cut,))),
+        entries=entries,
+        warnings=notes,
         rendered=rendered,
-        tokens=_tokens(rendered) if rendered else 0,
+        tokens=tokens,
+        selection=selection,
+        judged=judged,
+        reused=reused,
     )
 
 
 def write_guidance(guidance: Guidance, target: Path) -> Path | None:
-    """Write *guidance* to *target*; `None`, writing nothing, when no entry was admitted.
-    Propagates `OSError`: the caller turns it into a warning."""
+    """Write *guidance* to *target*; `None`, writing nothing, when it has no entry.
+
+    A file already holding exactly the rendered packet is left untouched, so
+    its mtime does not move (D-011); `target` is still returned. Propagates
+    `OSError`: the caller turns it into a warning."""
     if not guidance.entries:
         return None
+    try:
+        if target.read_bytes() == guidance.rendered.encode("utf-8"):
+            return target
+    except FileNotFoundError:
+        pass
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(guidance.rendered, encoding="utf-8", newline="\n")
     return target
+
+
+def remove_guidance(target: Path) -> bool:
+    """Remove a stale packet file at *target*; whether one was there.
+    Propagates `OSError`: the caller turns it into a warning."""
+    try:
+        target.unlink()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def _member_link(concept_id: str) -> str:
@@ -154,181 +236,284 @@ def _title(document: Document | None, fallback: str) -> str:
     return title if isinstance(title, str) and title.strip() else fallback
 
 
-def claim_candidates(bundle: Bundle, rows: Sequence[ClaimRow], closure: Closure, *, phase: str) -> list[Candidate]:
-    """Stream 1: matched, non-superseded rows carrying *phase*, in `match_claims` order `(tier, page, id)`."""
-    candidates: list[Candidate] = []
-    for match in match_claims(rows, closure):
-        row = match.row
-        if phase not in row.phases:
-            continue
-        path = _member_link(row.page)
-        text = claim_block(row.id, row.claim, row.constrains)
-        entry = GuidanceEntry(row.kind, path, row.id, match.why, text, _tokens(text))
-        title = _title(bundle.concepts.get(row.page), row.page)
-        candidates.append(Candidate("claims", page_heading(title, path), entry))
-    return candidates
-
-
-def _takes_sections(entry: ClosureEntry) -> bool:
-    """Tier 0 files, tier 1 own packages/apps, tier 2 dependencies. A tier-2
-    internal neighbour package contributes claims, never sections."""
-    if entry.tier == 0:
-        return entry.uri.startswith("file:")
-    if entry.tier == 1:
-        return entry.uri.startswith(("pkg:", "app:"))
-    return entry.tier == 2 and entry.uri.startswith("dependency:")
-
-
-def _pages_by_resource(bundle: Bundle) -> dict[str, tuple[str, Document]]:
-    """`resource` -> `(concept id, document)` for every resource exactly one concept claims.
-
-    The lookup half of `code_wiki_okf.resources.resource_index` -- same
-    `fm.resource` read, same "absent or ambiguous is no hit" contract -- built
-    from `bundle.concepts` alone. `resource_index` also walks the bundle
-    directory for its filesystem-identity maps, which dominated assembly time
-    and which this lookup never uses.
-    """
-    claimed: dict[str, list[tuple[str, Document]]] = {}
-    for concept_id, document in bundle.concepts.items():
-        resource = document.fm.resource
-        if resource is None:
-            continue
-        claimed.setdefault(resource, []).append((concept_id, document))
-    return {resource: pages[0] for resource, pages in claimed.items() if len(pages) == 1}
-
-
-def section_candidates(bundle: Bundle, closure: Closure, sections: SectionSet, *, phase: str) -> list[Candidate]:
-    """Stream 2: each closure page's agent sections for *phase*, pages in `(tier, uri)` order,
-    sections in declaration order. A resource two pages claim contributes nothing."""
-    pages = _pages_by_resource(bundle)
-    candidates: list[Candidate] = []
-    for closure_entry in closure.entries:  # already sorted (tier, uri)
-        if not _takes_sections(closure_entry):
-            continue
-        hit = pages.get(closure_entry.uri)
-        if hit is None:
-            continue
-        concept_id, document = hit
-        declaration = sections.types.get(document.fm.type or "")
-        if declaration is None:
-            continue
-        path = _member_link(concept_id)
-        title = _title(document, concept_id)
-        for view in audience_view(document.body, declaration, "agent", phase=phase):
-            entry = GuidanceEntry("section", path, view.heading, closure_entry.why, view.text, _tokens(view.text))
-            candidates.append(Candidate("sections", page_heading(title, path, view.heading), entry))
-    return candidates
-
-
-EPIC_TYPES: Final = frozenset({"Epic", "Release"})
-
-
-def covered_epic(items: Sequence[WorkItem], item: WorkItem) -> WorkItem | None:
-    """The nearest ancestor of *item* typed Epic or Release, or None.
-
-    This is the epic whose answered decisions the `epic_brief` carried-context
-    slot (`gw_work.epic_brief`) carries inline, so stream 3 skips
-    its ledger. It lives here, not in the brief's module, because `guidance`
-    sits below `work` in the layer contract. `ancestor_paths` is root-first.
-    """
-    index = {other.path: other for other in items}
-    for path in reversed(item.ancestor_paths):
-        ancestor = index.get(path)
-        if ancestor is not None and ancestor.type in EPIC_TYPES:
-            return ancestor
-    return None
-
-
-def ledger_candidates(
-    bundle_root: Path, items: Sequence[WorkItem], item: WorkItem, *, fallback_repo: str | None = None
-) -> tuple[list[Candidate], tuple[str, ...]]:
-    """Stream 3: answered entries, Answer paragraph only, from the leaf's own ledger,
-    its ancestors' (nearest first), then non-archived, non-terminal items in the
-    same repository whose `affects` overlap the leaf's, sorted by path.
-
-    "Same repository" compares resolved repos -- the nearest `repo:` over each
-    item's ancestor chain (`declared_repo`), else *fallback_repo* -- so a child
-    that inherits its parent's `repo:` counts, and the overlap agrees with the
-    closure's repository resolution. Propagates `OSError` from a ledger read;
-    `assemble_guidance` drops the stream on it. A ledger that is not UTF-8 keeps
-    its recovered entries and adds its `damage` to the returned warnings.
-
-    The nearest Epic/Release ancestor's ledger is skipped (`covered_epic`): the
-    `epic_brief` carried-context slot carries its answered entries inline, unbudgeted.
-    """
-    covered = covered_epic(items, item)
-    skip = covered.path if covered is not None else None
-    why: dict[str, str] = {item.path: "own ledger"}
-    for ancestor in reversed(item.ancestor_paths):
-        if ancestor != skip:
-            why.setdefault(ancestor, "ancestor ledger")
-    index = item_index(tuple(items))
-
-    def resolved(x: WorkItem) -> str | None:
-        return declared_repo(x, index)[0] or fallback_repo
-
-    repo = resolved(item)
-    overlapping = sorted(
-        other.path
-        for other in items
-        if other.path not in why
-        and other.path != skip
-        and not other.archived
-        and other.work_status not in TERMINAL_STATUSES
-        and resolved(other) == repo
-        and affects_overlap(code_affects(other.affects), code_affects(item.affects))
+def _recorded(chosen: SelectionCandidate, score: float | None = None) -> RecordedEntry:
+    return RecordedEntry(
+        kind=chosen.row.kind,
+        id=chosen.row.id,
+        page=chosen.row.page,
+        title=chosen.title,
+        claim=chosen.row.claim,
+        constrains=tuple(chosen.row.constrains),
+        score=score,
     )
-    for path in overlapping:
-        why[path] = f"affects overlap with {path}"
 
-    titles = {other.path: other.title for other in items}
+
+def selected_half(selection: Selection, *, judged: bool = False) -> SelectedHalf:
+    """The selected half of a fresh *selection*: its admitted entries, in rank order."""
+    return SelectedHalf(tuple(_recorded(chosen) for chosen in selection.admitted), judged)
+
+
+def judged_half(selection: Selection, scores: Mapping[int, float]) -> SelectedHalf:
+    """The judge's selected half: `judge.admit` over *scores*, each entry carrying its score.
+
+    *scores* is keyed by index into `selection.candidates`, which is offline
+    rank order (`_judge` sends the texts in that order), so `admit`'s tie-break
+    by index is the tie-break by offline rank D-006 asks for.
+    """
+    return SelectedHalf(tuple(_recorded(selection.candidates[index], scores[index]) for index in admit(scores)), True)
+
+
+def selected_candidates(selected: SelectedHalf | Selection, count: TokenCounter | None = None) -> list[Candidate]:
+    """The admitted claims and ADR decisions of *selected*, in packet order, each with its judge score if any."""
+    count = count if count is not None else TokenCounter()
+    half = selected_half(selected) if isinstance(selected, Selection) else selected
     candidates: list[Candidate] = []
+    for chosen in half.entries:
+        path = _member_link(chosen.page)
+        text = claim_block(chosen.id, chosen.claim, chosen.constrains, title=chosen.title, path=path)
+        why = TEXT_MATCH if chosen.score is None else JUDGED_WHY
+        entry = GuidanceEntry(chosen.kind, path, chosen.id, why, text, count(text), chosen.score)
+        candidates.append(Candidate("selected", None, entry))
+    return candidates
+
+
+def _read_document(root: Path, item: WorkItem, source_id: str) -> tuple[str | None, str | None]:
+    """The text of the item's `sources[]` entry *source_id*, and a note when it could not be used.
+
+    The entry is found by id, so a configured artifact name works. Text is
+    `None` when none is registered, or when the document is missing,
+    unreadable, outside the bundle or blank; the note then names it.
+    """
+    resource = next((s.resource for s in item.sources if s.id == source_id and s.resource), None)
+    if resource is None:
+        return None, None
+    try:
+        text = confined_member(root, resource.lstrip("/")).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None, f"{source_id} document {resource} could not be read"
+    if not text.strip():
+        return None, f"{source_id} document {resource} is blank"
+    return text, None
+
+
+def _stage_documents(root: Path, item: WorkItem, phase: str) -> tuple[tuple[str, ...], str | None]:
+    """The texts the stage query appends to the item's own, and a note when a document could not be used.
+
+    The design is the text when it is usable, else the plan stands in. At
+    execute a design is followed by the file paths the plan names in
+    backticks, unique and sorted; an unusable plan then only loses them. Only
+    those two documents are read. The note names every registered document
+    that could not be read, and is returned only when no text is left.
+    """
+    design, design_note = _read_document(root, item, "design")
+    plan, plan_note = _read_document(root, item, "plan")
+    if design is None:
+        if plan is not None:
+            return (plan,), None
+        notes = [note for note in (design_note, plan_note) if note]
+        return (), "; ".join(notes) or None
+    if phase == EXECUTE and plan is not None:
+        paths = sorted(set(_PLAN_PATH.findall(plan)))
+        if paths:
+            return (design, " ".join(paths)), None
+    return (design,), None
+
+
+@dataclass(frozen=True, slots=True)
+class _Kept:
+    """Where a stage's selection is kept and logged, and whether to select again regardless."""
+
+    records_dir: Path | None
+    log_path: Path | None
+    refresh: bool
+    now: datetime
+    judge: JudgeRequest | None = None
+
+    @property
+    def mode(self) -> Mode:
+        return OFFLINE if self.judge is None else JUDGED
+
+
+@dataclass(frozen=True, slots=True)
+class _Selected:
+    selection: Selection | None  # None when reused, or when nothing was selected
+    half: SelectedHalf | None  # None when selection did not run
+    reused: bool | None
+    warnings: list[str]
+
+
+def _skipped(warning: str | None = None) -> _Selected:
+    return _Selected(None, None, None, [warning] if warning else [])
+
+
+def _stamp(now: datetime) -> str:
+    return now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _record_of(
+    selection: Selection, half: SelectedHalf, digest: str, at: str, mode: Mode, scores: Mapping[int, float] | None
+) -> GuidanceRecord:
+    """The record of one computation: every candidate's text-match score beside its judge score, if judged."""
+    chosen = {(entry.page, entry.id) for entry in half.entries}
+    return GuidanceRecord(
+        selector_version=GUIDANCE_SELECTOR_VERSION,
+        query_hash=digest,
+        mode=mode,
+        judged=half.judged,
+        computed_at=at,
+        admitted=half.entries,
+        candidates=tuple(
+            RecordedCandidate(
+                c.row.id,
+                c.row.page,
+                c.score,
+                None if scores is None else scores[index],
+                (c.row.page, c.row.id) in chosen,
+            )
+            for index, c in enumerate(selection.candidates)
+        ),
+    )
+
+
+def _keep(
+    kept: _Kept,
+    item: WorkItem,
+    phase: str,
+    record: GuidanceRecord,
+    outcome: JudgeOutcome | None,
+) -> list[str]:
+    """Log the computation, and overwrite the stage's record unless a judge that should have run did not.
+
+    A failed or skipped judge is logged but not kept, so the next run in the
+    stage tries the judge again (one packet per stage D-002). A warning per
+    failure to write (D-004, D-007).
+    """
     warnings: list[str] = []
-    missing = 0
-    for owner, relation in why.items():  # insertion order: own, ancestors, overlaps
-        ref = ledger_ref(owner)
-        group = page_heading(titles.get(owner) or owner, ref.resource)
-        parsed = _decisions.load(ref.path(bundle_root))
-        if parsed.damage is not None:
-            warnings.append(f"decision ledgers unreadable: {parsed.damage}")
-        for decision in parsed.entries:
-            if decision.status != "answered":
-                continue
-            answer = prose_block(decision, "Answer")
-            if not answer:
-                missing += 1
-                continue
-            text = ledger_block(decision.id, decision.question, answer)
-            entry = GuidanceEntry("ledger", ref.resource, decision.id, relation, text, _tokens(text))
-            candidates.append(Candidate("ledger", group, entry))
-    if missing:
-        warnings.append(MISSING_ANSWER_WARNING.format(count=missing))
-    return candidates, tuple(warnings)
+    keep = outcome is None or outcome.status == "judged"
+    if kept.records_dir is not None and keep:
+        path = record_path(kept.records_dir, item.path, phase)
+        try:
+            write_record(path, record)
+        except OSError as exc:
+            warnings.append(RECORD_NOT_WRITTEN_WARNING.format(path=path, cause=exc))
+    if kept.log_path is not None:
+        line = LogLine(
+            at=record.computed_at,
+            item_path=item.path,
+            phase=phase,
+            query_hash=record.query_hash,
+            mode=record.mode,
+            judged=record.judged,
+            judge_latency_ms=None if outcome is None else outcome.wall_ms,
+            judge_failure=outcome is not None and outcome.status != "judged",
+            admitted=tuple(c for c in record.candidates if c.admitted),
+            judge_model=None if outcome is None else outcome.model,
+            judge_outcome=None if outcome is None else outcome.outcome,
+            judge_retries=None if outcome is None else outcome.retries,
+            judge_input_tokens=None if outcome is None else outcome.input_tokens,
+            judge_cost=None if outcome is None else outcome.cost,
+        )
+        try:
+            append_log(kept.log_path, line)
+        except OSError as exc:
+            warnings.append(LOG_NOT_WRITTEN_WARNING.format(path=kept.log_path, cause=exc))
+    return warnings
 
 
-def _claims_stream(
-    layout: WorkspaceLayout, bundle: Bundle, closure: Closure, phase: str, warnings: list[str]
-) -> list[Candidate]:
+def _reusable(kept: _Kept, item: WorkItem, phase: str, digest: str) -> tuple[GuidanceRecord | None, list[str]]:
+    """The stage's record when its key matches this run's, and a warning when it was unusable (D-005)."""
+    if kept.records_dir is None or kept.refresh:
+        return None, []
+    path = record_path(kept.records_dir, item.path, phase)
+    try:
+        record = read_record(path)
+    except RecordError as exc:
+        return None, [RECORD_UNUSABLE_WARNING.format(path=path, cause=exc)]
+    # With the judge on, only a judged record is reused (one packet per stage D-002).
+    if (
+        record is not None
+        and record.matches(query_hash=digest, mode=kept.mode)
+        and (kept.judge is None or record.judged)
+    ):
+        return record, []
+    return None, []
+
+
+def _judge(kept: _Kept, phase: str, selection: Selection) -> JudgeOutcome:
+    """Ask the judge to score every candidate of *selection*, zero text-match ones included (D-006)."""
+    assert kept.judge is not None
+    texts = [entry_text(candidate.title, candidate.row.claim) for candidate in selection.candidates]
+    return judge_module.judge(
+        phase,
+        selection.query,
+        texts,
+        api_key=kept.judge.environ.get(KEY_VARIABLE),
+        sender=kept.judge.sender,
+        clock=kept.judge.clock,
+    )
+
+
+def _judge_warning(outcome: JudgeOutcome) -> str:
+    if outcome.status == "skipped":
+        return JUDGE_SKIPPED_WARNING
+    return JUDGE_FAILED_WARNING.format(reason=outcome.reason)
+
+
+def _select_claims(
+    layout: WorkspaceLayout,
+    bundle: Bundle,
+    items: Sequence[WorkItem],
+    item: WorkItem,
+    phase: str,
+    kept: _Kept,
+) -> _Selected:
+    """The selected half for *item* at *phase*, whether it was reused, and its warnings.
+
+    Nothing is selected at design or finish, or when no stage query can be
+    built. Otherwise the stage's record is reused when its key matches (D-002),
+    without reading the claims index; else claims are selected, and the record
+    is overwritten and the computation logged.
+    """
+    if phase not in SELECTING_STAGES:
+        return _skipped()
+    try:
+        repo, repo_warning = _item_repo(layout, item, item_index(tuple(items)))
+    except (OSError, WorkspaceError) as exc:
+        return _skipped(f"repository unresolved: {exc}; claims skipped")
+    if repo is None:
+        return _skipped(repo_warning or NO_REPO_WARNING)
+    documents, problem = _stage_documents(bundle.root, item, phase)
+    if not documents:
+        return _skipped(f"{NO_TEXT_WARNING} ({problem})" if problem else NO_TEXT_WARNING)
+    query = stage_query(item, documents)
+    digest = query_hash(query)
+    record, warnings = _reusable(kept, item, phase, digest)
+    if record is not None:
+        return _Selected(None, SelectedHalf(record.admitted, record.judged), True, warnings)
     try:
         refresh = refresh_claims(bundle, layout.cache_dir)
         rows = read_claims(bundle, layout.cache_dir)
     except OSError as exc:
-        warnings.append(f"claims index unavailable: {exc}; claims skipped")
-        return []
+        return _Selected(None, None, None, [*warnings, f"claims index unavailable: {exc}; claims skipped"])
     if refresh.skipped:
         warnings.append(SKIPPED_CLAIMS_WARNING.format(count=len(refresh.skipped)))
-    return claim_candidates(bundle, rows, closure, phase=phase)
-
-
-def _sections_stream(
-    layout: WorkspaceLayout, bundle: Bundle, closure: Closure, phase: str, warnings: list[str]
-) -> list[Candidate]:
-    try:
-        sections = load_sections(layout.config_dir / SECTIONS_DIRNAME)
-    except (OSError, SectionError) as exc:
-        warnings.append(f"section declarations unreadable: {exc}; agent sections skipped")
-        return []
-    return section_candidates(bundle, closure, sections, phase=phase)
+    titles = {row.page: _title(bundle.concepts.get(row.page), row.page) for row in rows}
+    selection = select(rows, titles, repo=repo, stage=phase, query=query)
+    half = selected_half(selection)
+    outcome: JudgeOutcome | None = None
+    scores: Mapping[int, float] | None = None
+    mode = OFFLINE
+    if kept.judge is not None and selection.candidates:
+        outcome = _judge(kept, phase, selection)
+        mode = JUDGED
+        if outcome.scores is not None:
+            scores = outcome.scores
+            half = judged_half(selection, scores)
+        else:
+            warnings.append(_judge_warning(outcome))
+    record = _record_of(selection, half, digest, _stamp(kept.now), mode, scores)
+    warnings.extend(_keep(kept, item, phase, record, outcome))
+    return _Selected(selection, half, False, warnings)
 
 
 def assemble_guidance(
@@ -338,46 +523,47 @@ def assemble_guidance(
     item: WorkItem,
     *,
     phase: str,
-    budget: int = GUIDANCE_TOKEN_BUDGET,
+    records_dir: Path | None = None,
+    log_path: Path | None = None,
+    refresh: bool = False,
+    now: datetime | None = None,
+    judge: JudgeRequest | None = None,
 ) -> Guidance:
-    """Claims, agent sections and answered ledger decisions for *item* at *phase*,
-    capped at *budget* tokens. Never raises for a content reason or a read
-    failure; a tokenizer failure propagates as `TokenizerUnavailable`.
+    """The answered ledger decisions that bind *item* at *phase*, then the selected claims.
+    Never raises for a content reason, a read failure or a tokenizer failure.
 
-    The closure's repository is resolved as `gw wiki claims closure` resolves
-    it (`commands._item_repo`): the nearest `repo:` over the item's ancestor
-    chain, else the sole declared repository. Its warning, if any, precedes
-    the closure's own, and survives a graph failure. Ledger overlap uses the
-    same sole-declared-repository fallback. Streams 1 and 2 share the one
-    closure, so the graph is opened once.
+    Claims are selected at plan and execute (`_select_claims`); the item's
+    repository is resolved as `gw wiki claims closure` resolves it
+    (`commands._item_repo`): the nearest `repo:` over the item's ancestor
+    chain, else the sole declared repository. Ledger decisions come from the
+    item's own and its ancestors' ledgers (`ledger.ledger_candidates`) and are
+    rebuilt on every call (D-001). The code graph is not read.
+
+    With *records_dir*, the stage's selected half is kept in a record there and
+    reused while its key matches; *refresh* selects again and overwrites it.
+    With *log_path*, every computation appends one line there. *now* stamps
+    both; it defaults to the clock.
+
+    With *judge* (the judge setting is on), plan and execute ask the hosted
+    judge to score every candidate once selection has run with at least one,
+    and admit `judge.admit`'s entries; when it cannot run (no key, a failure),
+    the offline top three are sent with one warning and the result is not kept.
+    Design, finish and a stage whose selection was skipped make no call.
     """
-    warnings: list[str] = []
-    candidates: list[Candidate] = []
-    repo_warning: str | None = None
-    try:
-        repo, repo_warning = _item_repo(layout, item, item_index(tuple(items)))
-        if repo_warning is not None:
-            warnings.append(repo_warning)
-        closure: Closure | None = open_closure(layout, repo=repo, affects=code_affects(item.affects))
-    except (OSError, sqlite3.Error, WorkspaceError) as exc:
-        warnings.append(f"code graph unreadable: {exc}; claims and agent sections skipped")
-        closure = None
-    if closure is not None:
-        # An ambiguous-repository warning already says why the closure is empty.
-        warnings.extend(w for w in closure.warnings if repo_warning is None or w != WARN_NO_REPO)
-        if closure.entries:  # an empty closure matches nothing: do not touch the claims cache
-            candidates += _claims_stream(layout, bundle, closure, phase, warnings)
-            candidates += _sections_stream(layout, bundle, closure, phase, warnings)
-    try:
-        declared = declared_repositories(layout)
-    except (OSError, WorkspaceError):
-        declared = {}  # the closure path above already warned about the manifest
-    fallback_repo = next(iter(declared)) if len(declared) == 1 else None
-    try:
-        ledger, ledger_warnings = ledger_candidates(bundle.root, items, item, fallback_repo=fallback_repo)
-    except OSError as exc:
-        warnings.append(f"decision ledgers unreadable: {exc}; ledger decisions skipped")
-    else:
-        candidates += ledger
-        warnings.extend(ledger_warnings)
-    return build_guidance(candidates, phase=phase, item_path=item.path, warnings=warnings, budget=budget)
+    count = TokenCounter()
+    kept = _Kept(records_dir, log_path, refresh, now if now is not None else datetime.now(UTC), judge)
+    chosen = _select_claims(layout, bundle, items, item, phase, kept)
+    warnings = chosen.warnings
+    ledger, ledger_warnings = ledger_candidates(bundle.root, items, item, stage=phase, count=count)
+    candidates = ledger + (selected_candidates(chosen.half, count) if chosen.half is not None else [])
+    warnings.extend(ledger_warnings)
+    return build_guidance(
+        candidates,
+        phase=phase,
+        item_path=item.path,
+        warnings=warnings,
+        selection=chosen.selection,
+        judged=None if chosen.half is None else chosen.half.judged,
+        reused=chosen.reused,
+        count=count,
+    )

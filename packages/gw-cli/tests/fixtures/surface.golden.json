@@ -416,7 +416,7 @@
     },
     {
       "name": "gw config set",
-      "help": "Set a catalog key and refresh `.gw/cache/config.json`.",
+      "help": "Set a catalog key and refresh `.gw/cache/config.json`.\n\nTurning `workflow.guidance.judge` on prints the consent wording (and, while\nguidance is off, that the judge has no effect yet) to stderr, or as the\n`--json` payload's `notices` array, which is empty for every other key.",
       "short_help": "Set a catalog key and refresh `.gw/cache/config.json`.",
       "usage": [
         "[OPTIONS]",
@@ -1356,7 +1356,7 @@
     },
     {
       "name": "gw next",
-      "help": "Compute what to dispatch for PATH, and what advancing would change.\n\nWrites: the canonical design-source repair reported as `normalized` -- it\nis applied, not previewed, so the next read agrees with this one -- and,\nonly when `workflow.guidance` is `on` (the default is `off`), the\nassembled guidance file (when it admitted anything and has a target; `--file`\ndefaults to `auto`) plus the claims cache under `<cache_dir>/claims/`.\n`--file \"\"` skips the guidance file, not the assembly. While\n`workflow.guidance` is `off`, `--file` does nothing.",
+      "help": "Compute what to dispatch for PATH, and what advancing would change.\n\nWrites: the canonical design-source repair reported as `normalized` -- it\nis applied, not previewed, so the next read agrees with this one -- and,\nonly when `workflow.guidance.enabled` is true (the default is false), the\nassembled guidance file (when it admitted anything, has a target and its\ncontent changed; `--file` defaults to `auto`, and at `auto` an empty packet\nremoves a stale file) plus the claims cache under `<cache_dir>/claims/` and,\nat plan and execute, the stage's kept selection under\n`<cache_dir>/guidance/records/` and one line in `<cache_dir>/guidance/log.jsonl`\nper selection computed. A kept selection is reused while the stage query is\nunchanged; `--refresh-guidance` selects again. `--file \"\"` skips the\nguidance file, not the assembly. While `workflow.guidance.enabled` is false,\n`--file` and `--refresh-guidance` do nothing. With `workflow.guidance.judge`\nalso true, plan and execute ask the hosted judge, using\n`AI_GATEWAY_API_KEY` from this process's environment; when it cannot run,\nthe offline top three are sent with one warning.",
       "short_help": "Compute what to dispatch for PATH, and what advancing would change.",
       "usage": [
         "[OPTIONS]",
@@ -1387,10 +1387,21 @@
             "--file"
           ],
           "secondary_opts": [],
-          "help": "Where to write the assembled guidance when workflow.guidance is on: 'auto' (the item's references/), a path, or '' to skip writing. Does nothing while workflow.guidance is off (the default).",
+          "help": "Where to write the assembled guidance when workflow.guidance.enabled is true: 'auto' (the item's references/), a path, or '' to skip writing. Does nothing while workflow.guidance.enabled is false (the default).",
           "required": false,
           "default": "auto",
           "is_flag": false
+        },
+        {
+          "name": "refresh_guidance",
+          "opts": [
+            "--refresh-guidance"
+          ],
+          "secondary_opts": [],
+          "help": "Select guidance claims again even when this stage's kept selection still matches, and keep the new one. Does nothing at design or finish, or while workflow.guidance.enabled is false.",
+          "required": false,
+          "default": false,
+          "is_flag": true
         },
         {
           "name": "workspace",
@@ -5727,7 +5738,7 @@
     },
     {
       "name": "gw work next",
-      "help": "Compute what to dispatch for PATH, and what advancing would change.\n\nWrites: the canonical design-source repair reported as `normalized` -- it\nis applied, not previewed, so the next read agrees with this one -- and,\nonly when `workflow.guidance` is `on` (the default is `off`), the\nassembled guidance file (when it admitted anything and has a target; `--file`\ndefaults to `auto`) plus the claims cache under `<cache_dir>/claims/`.\n`--file \"\"` skips the guidance file, not the assembly. While\n`workflow.guidance` is `off`, `--file` does nothing.",
+      "help": "Compute what to dispatch for PATH, and what advancing would change.\n\nWrites: the canonical design-source repair reported as `normalized` -- it\nis applied, not previewed, so the next read agrees with this one -- and,\nonly when `workflow.guidance.enabled` is true (the default is false), the\nassembled guidance file (when it admitted anything, has a target and its\ncontent changed; `--file` defaults to `auto`, and at `auto` an empty packet\nremoves a stale file) plus the claims cache under `<cache_dir>/claims/` and,\nat plan and execute, the stage's kept selection under\n`<cache_dir>/guidance/records/` and one line in `<cache_dir>/guidance/log.jsonl`\nper selection computed. A kept selection is reused while the stage query is\nunchanged; `--refresh-guidance` selects again. `--file \"\"` skips the\nguidance file, not the assembly. While `workflow.guidance.enabled` is false,\n`--file` and `--refresh-guidance` do nothing. With `workflow.guidance.judge`\nalso true, plan and execute ask the hosted judge, using\n`AI_GATEWAY_API_KEY` from this process's environment; when it cannot run,\nthe offline top three are sent with one warning.",
       "short_help": "Compute what to dispatch for PATH, and what advancing would change.",
       "usage": [
         "[OPTIONS]",
@@ -5758,10 +5769,21 @@
             "--file"
           ],
           "secondary_opts": [],
-          "help": "Where to write the assembled guidance when workflow.guidance is on: 'auto' (the item's references/), a path, or '' to skip writing. Does nothing while workflow.guidance is off (the default).",
+          "help": "Where to write the assembled guidance when workflow.guidance.enabled is true: 'auto' (the item's references/), a path, or '' to skip writing. Does nothing while workflow.guidance.enabled is false (the default).",
           "required": false,
           "default": "auto",
           "is_flag": false
+        },
+        {
+          "name": "refresh_guidance",
+          "opts": [
+            "--refresh-guidance"
+          ],
+          "secondary_opts": [],
+          "help": "Select guidance claims again even when this stage's kept selection still matches, and keep the new one. Does nothing at design or finish, or while workflow.guidance.enabled is false.",
+          "required": false,
+          "default": false,
+          "is_flag": true
         },
         {
           "name": "workspace",

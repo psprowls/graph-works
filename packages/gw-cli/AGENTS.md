@@ -74,14 +74,26 @@ loads everything (the walkers need that). The entries are:
 
   `gw work next --file auto|<path>|""` only parses into core's `GuidanceRequest`
   (`""` → no write); assembly and the write are `run_next`'s, gated by the
-  `workflow.guidance` setting (default off). With `--json` the
-  three guidance keys are payload data and nothing extra reaches stderr; text
-  mode prints one summary line and routes each guidance warning through
+  `workflow.guidance.enabled` setting (default false); `run_next` gets
+  `os.environ` so the hosted judge (`workflow.guidance.judge`) can read
+  `AI_GATEWAY_API_KEY`, the only variable it reads. `--refresh-guidance` only sets
+  `GuidanceRequest.refresh`: the stage's kept selection (gw-pipeline's
+  `guidance/record`) is computed again and overwritten instead of reused.
+  With `--json` the five guidance keys (`guidance`, entries `{path, id, kind,
+  why, tokens, score}`; `guidance_warnings`; `guidance_file`;
+  `guidance_judged`; `guidance_reused`) are payload data and nothing extra
+  reaches stderr; text mode prints one summary line, `guidance: N ledger
+  decisions, M selected (not judged|judged[, reused]), T tokens → <file>`
+  (`rendering._guidance_summary`), and routes each guidance warning through
   `rendering.warn`.
 - `repo_cli` — `gw repo add|restore|advance`, reference repositories in the `repositories/` lane (routes to `gw_wiki.repositories`); it injects a structural rescan into `run_repo_advance`.
 - `config_cli` — `gw config get|list|set|unset|sync|hooks enable|disable`, the sole programmatic
   writer for catalog keys: `workspace.yaml` for manifest keys, the workflow file `workflow_config`
-  names for `workflow.*` keys. `set`/`unset --local` write the gitignored, per-machine overlay
+  names for `workflow.*` keys. `set` asks the kernel's `guidance_setting.set_notices` for notices on the
+  key just set (the consent wording, and a no-effect note, when `workflow.guidance.judge` turns on) and
+  prints them to stderr, or as the `--json` payload's `notices` array (empty for every other key);
+  `unset workflow.guidance` removes the refused old scalar through `remove_old_guidance_setting`.
+  `set`/`unset --local` write the gitignored, per-machine overlay
   instead (`workspace.local.yaml`, or the workflow file's `.local` sibling for `workflow.*`). `set`/`unset` refresh `.gw/cache/config.json`
   automatically; `sync` is the manual refresh after a hand edit.
 - `agent_config_cli` — `gw agent-config show`, a read-only report over core's agent configuration

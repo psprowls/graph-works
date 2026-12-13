@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 from gw_kernel.workspace.errors import WorkspaceError
-from gw_pipeline.guidance.assembly import covered_epic
+from gw_pipeline.guidance.ledger import EPIC_BRIEF_STAGES, covered_epic, ledger_candidates
 from gw_pipeline.landed import BaselineComparison
+from gw_work import carried
 from gw_work import epic_brief as eb
 from okf_io import load_bundle
 from test_run_next_carried import _layout
@@ -378,3 +379,50 @@ def test_an_undecodable_epic_ledger_warns_once_and_flags(tmp_path: Path, monkeyp
     assert damage[0].startswith(f"epic_brief: epic ledger: {ledger} is not valid UTF-8")
     assert brief.data["flags"] == [flag, "own index row not found"]
     assert brief.lines[-1] == eb.FLAG_PREFIX + f"{flag}; own index row not found."
+
+
+@pytest.mark.parametrize(
+    ("scope", "applies"),
+    [
+        (None, True),
+        (CHILD, True),
+        ("feature-a", True),
+        ("work/feature-a", True),  # its path before it moved under the epic
+        ("feature-b", False),
+        ("feature-a-two", False),
+        ("feature-b, work/feature-a", True),
+    ],
+)
+def test_the_brief_applies_the_shared_name_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scope: str | None, applies: bool
+) -> None:
+    layout, items, child = _world(tmp_path)
+    (layout.bundle_dir / EPIC / "references" / "00-decisions.md").write_text(
+        "# Decisions\n\n" + _answered(1, "Scoped?", affects=scope), encoding="utf-8", newline="\n"
+    )
+    _no_git(monkeypatch)
+    brief = eb.epic_brief(layout, items, child)
+    assert [d["id"] for d in brief.data["decisions"]] == (["D-001"] if applies else [])  # type: ignore[index, union-attr]
+
+
+def test_a_missing_answer_counts_only_when_the_decision_applies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout, items, child = _world(tmp_path)
+    (layout.bundle_dir / EPIC / "references" / "00-decisions.md").write_text(
+        "# Decisions\n\n" + _answered(1, "Theirs?", None, affects="feature-b"), encoding="utf-8", newline="\n"
+    )
+    _no_git(monkeypatch)
+    brief = eb.epic_brief(layout, items, child)
+    assert not any("no **Answer:**" in w for w in brief.warnings)
+
+
+@pytest.mark.parametrize("stage", ["design", "plan", "execute", "finish"])
+def test_the_nearest_epic_decision_arrives_by_exactly_one_route(tmp_path: Path, stage: str) -> None:
+    layout, items, child = _world(tmp_path)
+    slot = next(s for s in carried.SLOTS if s.name == "epic_brief")
+    by_brief = stage in slot.phases
+    got, _ = ledger_candidates(layout.bundle_dir, items, child, stage=stage, count=count_tokens)
+    by_guidance = any(c.entry.path == f"/{EPIC}/references/00-decisions.md" for c in got)
+    assert by_brief != by_guidance
+    assert slot.phases == EPIC_BRIEF_STAGES

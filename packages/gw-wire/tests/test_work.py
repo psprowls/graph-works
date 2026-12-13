@@ -917,6 +917,14 @@ def test_next_payload_projects_assembled_guidance_without_text() -> None:
     json.dumps(payload)
 
 
+def test_next_payload_projects_null_token_counts() -> None:
+    result = next_result(full=True)
+    result.guidance.entries[0].tokens = None  # a SimpleNamespace sample
+    payload = work.next_payload(result, bundle_root=BUNDLE)
+    assert payload["guidance"][0]["tokens"] is None
+    assert json.loads(json.dumps(payload))["guidance"][0]["tokens"] is None
+
+
 def test_next_payload_always_carries_the_empty_guidance_form() -> None:
     payload = work.next_payload(next_result(full=False), bundle_root=BUNDLE)
     assert (payload["guidance"], payload["guidance_warnings"], payload["guidance_file"]) == ([], [], None)

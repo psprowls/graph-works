@@ -877,12 +877,13 @@ def _with_guidance(
     """Assemble for the selected leaf at the dispatched stage -- only for a usable
     dispatch (the same test `next_payload` uses to null `action`).
 
-    Guidance never changes routing (design spec section 3.6): an `OSError` or
-    `ValueError` escaping assembly -- e.g. the tokenizer failing to fetch its
-    encoding -- becomes an empty `Guidance` carrying one warning, and no file
-    is written. `workflow.guidance: off` (the default) short-circuits both
-    assembly and the write, whatever the request's target, returning an empty
-    `Guidance` carrying `OFF_WARNING`; an invalid value raises `WorkspaceError`."""
+    Guidance never changes routing (design spec section 3.6). Assembly degrades
+    on its own, a failed token count included (it sends guidance without
+    counts); any `OSError` or `ValueError` that still escapes it becomes an
+    empty `Guidance` carrying one warning, and no file is written.
+    `workflow.guidance: off` (the default) short-circuits both assembly and the
+    write, whatever the request's target, returning an empty `Guidance`
+    carrying `OFF_WARNING`; an invalid value raises `WorkspaceError`."""
     dispatch = result.route.dispatch
     if (
         request is None

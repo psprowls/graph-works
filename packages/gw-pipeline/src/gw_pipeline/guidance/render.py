@@ -32,7 +32,7 @@ class GuidanceEntry:
     id: str  # entry id or ledger id
     why: str
     text: str  # the rendered block
-    tokens: int  # count_tokens(text)
+    tokens: int | None  # count_tokens(text); None when counting failed
 
 
 @dataclass(frozen=True, slots=True)

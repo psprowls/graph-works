@@ -168,89 +168,6 @@ def _ledger_world(root: Path, epic_type: str = "Feature"):
     return bundle, items, next(i for i in items if i.path == LEAF)
 
 
-def test_the_covered_epic_ledger_is_skipped(tmp_path: Path) -> None:
-    bundle, items, leaf = _ledger_world(tmp_path, epic_type="Epic")
-    got, warnings = ga.ledger_candidates(bundle.root, items, leaf)
-    assert [(c.entry.path, c.entry.why) for c in got] == [
-        (f"/{LEAF}/references/00-decisions.md", "own ledger"),
-        ("/work/feature-overlap/references/00-decisions.md", "affects overlap with work/feature-overlap"),
-    ]
-    assert warnings == ()  # the missing-answer entry lived in the epic ledger
-
-
-def test_the_covered_epic_does_not_return_through_affects_overlap(tmp_path: Path) -> None:
-    _item(tmp_path, EPIC, type="Epic", affects=("packages/a",))  # non-terminal, overlapping affects
-    _item(tmp_path, LEAF)
-    _ledger(tmp_path, EPIC, _answered(1, "Epic?"))
-    bundle = load_bundle(tmp_path, ignore=IGNORE)
-    items = tuple(load_items(bundle))
-    leaf = next(i for i in items if i.path == LEAF)
-    got, _ = ga.ledger_candidates(bundle.root, items, leaf)
-    assert [c.entry.path for c in got] == []
-
-
-def test_an_outer_epic_above_the_covered_one_still_contributes(tmp_path: Path) -> None:
-    outer = "work/epic-o"
-    inner = f"{outer}/children/epic-i"
-    leaf_path = f"{inner}/children/feature-l"
-    _item(tmp_path, outer, type="Epic", affects=())
-    _item(tmp_path, inner, type="Epic", affects=())
-    _item(tmp_path, leaf_path)
-    _ledger(tmp_path, outer, _answered(1, "Outer?"))
-    _ledger(tmp_path, inner, _answered(1, "Inner?"))
-    bundle = load_bundle(tmp_path, ignore=IGNORE)
-    items = tuple(load_items(bundle))
-    got, _ = ga.ledger_candidates(bundle.root, items, next(i for i in items if i.path == leaf_path))
-    assert [(c.entry.path, c.entry.why) for c in got] == [(f"/{outer}/references/00-decisions.md", "ancestor ledger")]
-
-
-def test_ledgers_are_own_then_ancestors_then_overlapping_items(tmp_path: Path) -> None:
-    bundle, items, leaf = _ledger_world(tmp_path)
-    got, warnings = ga.ledger_candidates(bundle.root, items, leaf)
-    assert [(c.entry.path, c.entry.id, c.entry.why) for c in got] == [
-        (f"/{LEAF}/references/00-decisions.md", "D-001", "own ledger"),
-        (f"/{EPIC}/references/00-decisions.md", "D-001", "ancestor ledger"),
-        ("/work/feature-overlap/references/00-decisions.md", "D-001", "affects overlap with work/feature-overlap"),
-    ]
-    assert got[0].stream == "ledger" and got[0].entry.kind == "ledger"
-    assert got[0].entry.text == "- **D-001** Own? — Yes."
-    assert got[0].group == f"### [T {LEAF}](/{LEAF}/references/00-decisions.md)"
-    assert warnings == (ga.MISSING_ANSWER_WARNING.format(count=1),)
-
-
-def test_overlap_compares_resolved_repos_so_an_inherited_repo_counts(tmp_path: Path) -> None:
-    _item(tmp_path, "work/epic-g", type="Epic", affects=())
-    _item(tmp_path, "work/epic-g/children/feature-h", repo=None)
-    _item(tmp_path, "work/epic-u", type="Epic", affects=(), repo="ui")
-    _item(tmp_path, "work/epic-u/children/feature-v", repo=None)
-    _item(tmp_path, "work/feature-leaf")
-    for owner in ("work/epic-g/children/feature-h", "work/epic-u/children/feature-v"):
-        _ledger(tmp_path, owner, _answered(1, f"{owner}?"))
-    bundle = load_bundle(tmp_path, ignore=IGNORE)
-    items = tuple(load_items(bundle))
-    leaf = next(i for i in items if i.path == "work/feature-leaf")
-    got, _ = ga.ledger_candidates(bundle.root, items, leaf)
-    assert [c.entry.why for c in got] == ["affects overlap with work/epic-g/children/feature-h"]
-
-
-def test_workspace_only_items_never_overlap_in_the_ledger_stream(tmp_path: Path) -> None:
-    _item(tmp_path, "work/feature-ws-a", affects=("gw:workspace",))
-    _item(tmp_path, "work/feature-ws-b", affects=("gw:workspace",))
-    _ledger(tmp_path, "work/feature-ws-b", _answered(1, "B?"))
-    bundle = load_bundle(tmp_path, ignore=IGNORE)
-    items = tuple(load_items(bundle))
-    leaf = next(i for i in items if i.path == "work/feature-ws-a")
-    got, _ = ga.ledger_candidates(bundle.root, items, leaf)
-    assert got == []
-
-
-def test_an_absent_ledger_is_empty_not_an_error(tmp_path: Path) -> None:
-    _item(tmp_path, "work/feature-lonely")
-    bundle = load_bundle(tmp_path, ignore=IGNORE)
-    items = tuple(load_items(bundle))
-    assert ga.ledger_candidates(bundle.root, items, items[0]) == ([], ())
-
-
 # -- Task 5: assemble_guidance ------------------------------------------------
 
 
@@ -328,7 +245,7 @@ def test_the_claim_matching_the_design_is_selected_without_a_code_graph(tmp_path
     assert [(e.kind, e.path, e.id, e.why) for e in g.entries[:1]] == [
         ("claim", "/explanations/a.md", "C1", "text match")
     ]
-    assert [e.kind for e in g.entries] == ["claim", "ledger", "ledger", "ledger"]
+    assert [e.kind for e in g.entries] == ["claim", "ledger", "ledger"]
     assert _notes(g) == ()
     assert g.selection is not None
     assert g.selection.query.endswith("\n" + WALK)
@@ -344,7 +261,7 @@ def test_design_and_finish_select_nothing_and_still_send_ledgers(tmp_path: Path,
     _claims(layout, ("C1", "The walker parses tokens."))
     g = _assemble(layout, phase)
     assert g.selection is None and _notes(g) == ()
-    assert [e.kind for e in g.entries] == ["ledger", "ledger", "ledger"]
+    assert [e.kind for e in g.entries] == ["ledger", "ledger"]
     assert _claims_cache_untouched(layout)
 
 
@@ -355,7 +272,7 @@ def test_an_item_without_a_design_selects_nothing_with_one_warning(tmp_path: Pat
     g = _assemble(layout)
     assert g.selection is None
     assert _notes(g) == (ga.NO_TEXT_WARNING,)
-    assert [e.kind for e in g.entries] == ["ledger", "ledger", "ledger"]
+    assert [e.kind for e in g.entries] == ["ledger", "ledger"]
     assert _claims_cache_untouched(layout)
 
 
@@ -372,7 +289,7 @@ def test_a_missing_or_blank_design_counts_as_absent_and_is_named(
     g = _assemble(layout)
     assert g.selection is None
     assert _notes(g) == (f"{ga.NO_TEXT_WARNING} (design document /{DESIGN} {problem})",)
-    assert len(g.entries) == 3
+    assert len(g.entries) == 2
 
 
 def test_an_undecodable_design_counts_as_absent_and_is_named(tmp_path: Path) -> None:
@@ -382,7 +299,7 @@ def test_an_undecodable_design_counts_as_absent_and_is_named(tmp_path: Path) -> 
     (layout.bundle_dir / DESIGN).write_bytes(b"\xff\xfe not utf-8")
     g = _assemble(layout)
     assert _notes(g) == (f"{ga.NO_TEXT_WARNING} (design document /{DESIGN} could not be read)",)
-    assert len(g.entries) == 3
+    assert len(g.entries) == 2
 
 
 PATHS = "docs/guide/intro.md packages/gw-pipeline/src/walker.py"  # the plan's paths, sorted and unique
@@ -462,7 +379,7 @@ def test_the_warning_names_every_registered_document_that_could_not_be_read(tmp_
     assert _notes(g) == (
         f"{ga.NO_TEXT_WARNING} (design document /{DESIGN} could not be read; plan document /{PLAN} is blank)",
     )
-    assert len(g.entries) == 3  # ledger decisions are still sent
+    assert len(g.entries) == 2  # ledger decisions are still sent
 
 
 def test_only_the_registered_plan_is_read_never_ticket_files_beside_it(tmp_path: Path) -> None:
@@ -488,7 +405,7 @@ def test_no_resolved_repository_warns_once_and_keeps_ledgers(tmp_path: Path, mon
     monkeypatch.setattr(ga, "_item_repo", lambda *a: (None, None))
     g = _assemble(layout)
     assert g.selection is None and _notes(g) == (ga.NO_REPO_WARNING,)
-    assert len(g.entries) == 3 and _claims_cache_untouched(layout)
+    assert len(g.entries) == 2 and _claims_cache_untouched(layout)
 
 
 def test_a_repo_less_item_in_a_multi_repo_workspace_warns_once(tmp_path: Path) -> None:
@@ -527,7 +444,7 @@ def test_a_malformed_workspace_manifest_degrades_to_a_warning(tmp_path: Path, mo
     monkeypatch.setattr(ga, "_item_repo", bad)
     g = _assemble(layout)
     assert _notes(g) == ("repository unresolved: workspace.yaml is malformed; claims skipped",)
-    assert len(g.entries) == 3
+    assert len(g.entries) == 2
 
 
 def test_a_claims_index_os_error_drops_only_claims(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -560,21 +477,6 @@ def test_malformed_claim_entries_are_counted_in_one_warning(tmp_path: Path) -> N
     assert g.entries[0].id == "C1"
 
 
-def test_an_unreadable_ledger_drops_only_ledgers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    layout = _ws(tmp_path)
-    _ledger_world(layout.bundle_dir)
-    _design(layout)
-    _claims(layout, ("C1", "The walker parses tokens."))
-
-    def boom(*a, **k):
-        raise OSError("ledger locked")
-
-    monkeypatch.setattr(ga, "ledger_candidates", boom)
-    g = _assemble(layout)
-    assert g.warnings == ("decision ledgers unreadable: ledger locked; ledger decisions skipped",)
-    assert [e.id for e in g.entries] == ["C1"]
-
-
 def test_two_runs_are_byte_identical(tmp_path: Path) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
@@ -585,31 +487,67 @@ def test_two_runs_are_byte_identical(tmp_path: Path) -> None:
     assert first.selection == second.selection
 
 
-def test_a_tokenizer_failure_is_not_reported_as_a_read_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_without_a_token_counter_guidance_is_sent_with_no_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
     _design(layout)
+    _claims(layout, ("C1", "The walker parses tokens."))
+    calls: list[str] = []
 
     def no_tokenizer(text: str) -> int:
+        calls.append(text)
         raise OSError("ProxyError")
 
     monkeypatch.setattr(ga, "count_tokens", no_tokenizer)
-    with pytest.raises(ga.TokenizerUnavailable, match="token counting failed: ProxyError") as caught:
-        _assemble(layout)
-    assert isinstance(caught.value, ValueError) and not isinstance(caught.value, OSError)
+    g = _assemble(layout)
+    assert [e.kind for e in g.entries] == ["claim", "ledger", "ledger"]
+    assert {e.tokens for e in g.entries} == {None} and g.tokens is None
+    assert g.rendered and "**C1**" in g.rendered
+    assert _notes(g) == (ga.TOKENS_UNAVAILABLE_WARNING.format(cause="ProxyError"),)
+    assert len(calls) == 1  # no further count is tried once one failed
 
 
-def test_an_undecodable_ledger_is_reported_and_the_others_still_run(tmp_path: Path) -> None:
+def test_a_counter_that_fails_partway_leaves_no_entry_counted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout)
+    _claims(layout, ("C1", "The walker parses tokens."))
+    calls: list[str] = []
+
+    def flaky(text: str) -> int:
+        calls.append(text)
+        if len(calls) > 1:
+            raise ValueError("encoding vanished")
+        return 1
+
+    monkeypatch.setattr(ga, "count_tokens", flaky)
+    g = _assemble(layout)
+    assert len(g.entries) == 3 and {e.tokens for e in g.entries} == {None} and g.tokens is None
+    assert _notes(g) == (ga.TOKENS_UNAVAILABLE_WARNING.format(cause="encoding vanished"),)
+
+
+def test_the_whole_render_failing_to_count_drops_every_count() -> None:
+    counter = ga.TokenCounter()
+    counter.failure = "late"
+    g = ga.build_guidance([_cand("C1", 3)], phase="plan", item_path="work/a", count=counter)
+    assert g.entries[0].tokens is None and g.tokens is None
+    assert g.warnings == (ga.TOKENS_UNAVAILABLE_WARNING.format(cause="late"),)
+
+
+def test_an_undecodable_ledger_is_named_and_the_others_still_run(tmp_path: Path) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
     ledger = layout.bundle_dir / LEAF / "references" / "00-decisions.md"
     ledger.write_bytes(b"# Decisions\n\n\xff\xfe bad\n")
     bundle, items, leaf = _load(layout)
     g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    damaged = [w for w in g.warnings if w.startswith("decision ledgers unreadable: ")]
+    damaged = [w for w in g.warnings if "not valid UTF-8" in w]
     assert len(damaged) == 1
+    assert damaged[0].startswith(f"decision ledger /{LEAF}/references/00-decisions.md: ")
     assert str(ledger) in damaged[0]
-    assert [e.kind for e in g.entries] == ["ledger", "ledger"]
+    assert [(e.kind, e.why) for e in g.entries] == [("ledger", "ancestor ledger")]
 
 
 def test_a_damaged_ledger_keeps_its_recovered_entries(tmp_path: Path) -> None:
@@ -619,11 +557,11 @@ def test_a_damaged_ledger_keeps_its_recovered_entries(tmp_path: Path) -> None:
     ledger.write_bytes(ledger.read_bytes() + b"\ncaf\xe9\n")
     bundle, items, leaf = _load(layout)
     g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert any(w.startswith("decision ledgers unreadable: ") for w in g.warnings)
-    assert [e.kind for e in g.entries] == ["ledger", "ledger", "ledger"]
+    assert any("not valid UTF-8" in w for w in g.warnings)
+    assert [e.why for e in g.entries] == ["own ledger", "ancestor ledger"]
 
 
-def test_a_ledger_that_cannot_be_read_drops_only_ledgers(tmp_path: Path) -> None:
+def test_a_ledger_that_cannot_be_read_drops_only_that_ledger(tmp_path: Path) -> None:
     layout = _ws(tmp_path)
     _ledger_world(layout.bundle_dir)
     ledger = layout.bundle_dir / LEAF / "references" / "00-decisions.md"
@@ -631,66 +569,7 @@ def test_a_ledger_that_cannot_be_read_drops_only_ledgers(tmp_path: Path) -> None
     ledger.mkdir()
     bundle, items, leaf = _load(layout)
     g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert any(w.startswith("decision ledgers unreadable: ") for w in g.warnings)
-    assert g.entries == ()
-
-
-def test_an_archived_overlapping_item_contributes_no_ledger(tmp_path: Path) -> None:
-    _item(tmp_path, "work/_archive/feature-old")
-    _ledger(tmp_path, "work/_archive/feature-old", _answered(1, "Old?"))
-    _item(tmp_path, "work/feature-live")
-    _ledger(tmp_path, "work/feature-live", _answered(1, "Live?"))
-    _item(tmp_path, "work/feature-leaf")
-    bundle = load_bundle(tmp_path, ignore=IGNORE)
-    items = tuple(load_items(bundle))
-    assert next(i for i in items if i.path == "work/_archive/feature-old").archived
-    leaf = next(i for i in items if i.path == "work/feature-leaf")
-    got, _ = ga.ledger_candidates(bundle.root, items, leaf)
-    assert [c.entry.why for c in got] == ["affects overlap with work/feature-live"]
-
-
-def test_ledger_overlap_falls_back_to_the_given_repo_on_both_sides(tmp_path: Path) -> None:
-    _item(tmp_path, "work/feature-norepo", repo=None)
-    _ledger(tmp_path, "work/feature-norepo", _answered(1, "No repo?"))
-    _item(tmp_path, "work/feature-leaf")
-    bundle = load_bundle(tmp_path, ignore=IGNORE)
-    items = tuple(load_items(bundle))
-    leaf = next(i for i in items if i.path == "work/feature-leaf")
-    assert ga.ledger_candidates(bundle.root, items, leaf)[0] == []
-    got, _ = ga.ledger_candidates(bundle.root, items, leaf, fallback_repo="r")
-    assert [c.entry.why for c in got] == ["affects overlap with work/feature-norepo"]
-    assert ga.ledger_candidates(bundle.root, items, leaf, fallback_repo="ui")[0] == []
-
-
-def _declare_sole_repo(layout: WorkspaceLayout, name: str) -> None:
-    text = layout.manifest_path.read_text(encoding="utf-8")
-    assert '  "repo":\n' in text
-    layout.manifest_path.write_text(text.replace('  "repo":\n', f'  "{name}":\n'), encoding="utf-8", newline="\n")
-
-
-def test_assembly_overlaps_a_repo_less_item_with_the_sole_declared_repo(tmp_path: Path) -> None:
-    layout = _ws(tmp_path)
-    _declare_sole_repo(layout, "r")
-    _item(layout.bundle_dir, LEAF.replace("/children/feature-f", ""), type="Epic")
-    _item(layout.bundle_dir, LEAF)
-    _item(layout.bundle_dir, "work/feature-norepo", repo=None)
-    _ledger(layout.bundle_dir, "work/feature-norepo", _answered(1, "No repo?"))
-    bundle, items, leaf = _load(layout)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert [(e.kind, e.why) for e in g.entries] == [("ledger", "affects overlap with work/feature-norepo")]
-
-
-def test_an_unreadable_manifest_drops_only_the_overlap_fallback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    layout = _ws(tmp_path)
-    _ledger_world(layout.bundle_dir)
-    bundle, items, leaf = _load(layout)
-
-    def bad(*a):
-        raise WorkspaceConfigError("workspace.yaml is malformed")
-
-    monkeypatch.setattr(ga, "declared_repositories", bad)
-    g = ga.assemble_guidance(layout, bundle, items, leaf, phase="plan")
-    assert not any("malformed" in w for w in g.warnings)
-    assert len(g.entries) == 3
+    unreadable = [w for w in g.warnings if "unreadable" in w]
+    assert len(unreadable) == 1
+    assert unreadable[0].startswith(f"decision ledger /{LEAF}/references/00-decisions.md unreadable: ")
+    assert [(e.kind, e.why) for e in g.entries] == [("ledger", "ancestor ledger")]

@@ -21,7 +21,7 @@ Application slice over resolved kernel paths. Imports are stdlib, this package, 
 - `finish`, `execute_return`, `landed`: finish evidence and return journals. Cleanup is not here: it runs through `gw work place --remove` against the computed placement.
 - `gate_config`, `decision_owner`: repository gate settings and owner locks.
 - `repo_context`: repository observations; `members`: bundle-member confinement.
-- `guidance/selection`: pure, no IO — claim candidates, the stage query and the BM25 ranking that admits the top three (`Selection`); `guidance/assembly`, `guidance/render`: guidance assembly (reads the design and plan documents through `sources[]` and the claims index, calls selection) and rendering; affecting overlap remains `gw_kernel.guidance.closure`.
+- `guidance/selection`: pure, no IO — claim candidates, the stage query and the BM25 ranking that admits the top three (`Selection`); `guidance/assembly`, `guidance/render`: guidance assembly (reads the design and plan documents through `sources[]` and the claims index, calls selection) and rendering; `guidance/ledger`: the ledger rule guidance and `gw_work.epic_brief` share — the nearest covered epic, the stages the Epic brief covers (`EPIC_BRIEF_STAGES`), which answered decisions apply to an item, and the binding ledger decisions guidance sends; affecting overlap remains `gw_kernel.guidance.closure`.
 - `transcript_capture`: the only production discovery exemption. It delegates to
   `gw_kernel.workspace.discovery.resolve`; it never reads workspace.yaml or
   implements another root resolver. No other production module may use discovery,

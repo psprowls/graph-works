@@ -226,9 +226,10 @@ def render_next(result: NextResult, payload: dict[str, Any]) -> None:
     if payload["artifact"]:
         typer.echo(f"  artifact: {payload['artifact']['path']}")
     if payload["guidance"]:
-        tokens = result.guidance.tokens if result.guidance is not None else 0
+        tokens = result.guidance.tokens if result.guidance is not None else None
         where = payload["guidance_file"] or "not written"
-        typer.echo(f"  guidance: {len(payload['guidance'])} entries, {tokens:,} tokens → {where}")
+        size = f", {tokens:,} tokens" if tokens is not None else ""
+        typer.echo(f"  guidance: {len(payload['guidance'])} entries{size} → {where}")
     else:
         typer.echo("  guidance: none")
     for warning in payload["guidance_warnings"]:

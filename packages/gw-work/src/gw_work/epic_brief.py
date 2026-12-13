@@ -25,12 +25,12 @@ from typing import Final
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.repos import resolve_item_repo
-from gw_pipeline.guidance.assembly import covered_epic
+from gw_pipeline.guidance.ledger import applicable_decisions, covered_epic
 from gw_pipeline.landed import LandedMemo, compare_to_baseline, has_landed
 from tokens_io import count_tokens
 from work_tracker_okf import decisions as _decisions
 from work_tracker_okf.affects import code_affects
-from work_tracker_okf.decisions import Decision, ledger_ref, prose_block
+from work_tracker_okf.decisions import ledger_ref
 from work_tracker_okf.items import WorkItem
 
 type JsonValue = bool | int | float | str | list[JsonValue] | dict[str, JsonValue] | None
@@ -109,14 +109,6 @@ def _index_row(bundle_root: Path, sources: Mapping[str, str], item: WorkItem) ->
     return None
 
 
-def _applies(decision: Decision, item: WorkItem) -> bool:
-    """Unscoped entries apply to every child; scoped ones only when they name this item."""
-    if not decision.affects:
-        return True
-    names = {item.path, item.path.rsplit("/", 1)[-1]}
-    return any(entry.strip().lstrip("/").removesuffix(".md") in names for entry in decision.affects)
-
-
 def _code_repo(layout: WorkspaceLayout, items: Sequence[WorkItem], item: WorkItem) -> Path | None:
     """The item's code repository (test seam); `WorkspaceError` propagates to the caller."""
     return resolve_item_repo(layout, item, {other.path: other for other in items}).path
@@ -149,20 +141,15 @@ def epic_brief(
         lines.extend(f"- {header}: {cell}" for header, cell in row.items())
 
     decisions: list[JsonValue] = []
-    missing = 0
     parsed = _decisions.load(ledger.path(root))
     warnings.extend(f"epic_brief: epic ledger: {warning}" for warning in parsed.warnings)
     if parsed.damage is not None:
         flags.append("epic ledger is not valid UTF-8; its decisions may be missing or garbled")
-    for decision in parsed.entries:
-        if decision.status != "answered" or not _applies(decision, item):
-            continue
-        answer = prose_block(decision, "Answer")
-        if not answer:
-            missing += 1
-            continue
-        answer = " ".join(answer.split())
-        decisions.append({"id": decision.id, "question": decision.question, "answer": answer})
+    applicable = applicable_decisions(parsed, item)
+    missing = applicable.missing
+    for chosen in applicable.decisions:
+        answer = " ".join(chosen.answer.split())
+        decisions.append({"id": chosen.decision.id, "question": chosen.decision.question, "answer": answer})
     if missing:
         warnings.append(f"epic_brief: answered epic decisions with no **Answer:** paragraph, skipped: {missing}")
     lines.append("Epic decisions (answered):" if decisions else "No answered epic decision applies.")

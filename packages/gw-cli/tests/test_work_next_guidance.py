@@ -133,7 +133,7 @@ def test_a_claim_matching_the_design_is_selected_at_plan(workspace: Path) -> Non
     )
 
 
-def test_a_tokenizer_failure_never_changes_the_exit_code(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_tokenizer_failure_sends_guidance_with_null_counts(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = _seed(workspace)
     baseline = _run(workspace, "--json", "--file", "")
     assert baseline.exit_code == 0, baseline.output
@@ -145,10 +145,23 @@ def test_a_tokenizer_failure_never_changes_the_exit_code(workspace: Path, monkey
     result = _run(workspace, "--json")
     assert result.exit_code == baseline.exit_code, result.output
     payload = json.loads(result.stdout)
-    assert payload["guidance"] == [] and payload["guidance_file"] is None
-    assert payload["guidance_warnings"] == ["guidance unavailable: token counting failed: ProxyError"]
+    assert [(e["id"], e["tokens"]) for e in payload["guidance"]] == [("D-001", None)]
+    assert payload["guidance_file"] == str(target) and target.exists()
+    assert payload["guidance_warnings"] == [assembly.TOKENS_UNAVAILABLE_WARNING.format(cause="ProxyError")]
     assert payload["action"] == json.loads(baseline.stdout)["action"]
-    assert not target.exists()
+
+
+def test_the_text_line_leaves_out_an_unknown_token_figure(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _seed(workspace)
+
+    def no_tokenizer(text: str) -> int:
+        raise OSError("ProxyError")
+
+    monkeypatch.setattr(assembly, "count_tokens", no_tokenizer)
+    result = _run(workspace)
+    assert result.exit_code == 0, result.output
+    assert f"guidance: 1 entries → {target}" in result.stdout
+    assert "tokens →" not in result.stdout
 
 
 def test_off_by_default_json(workspace: Path) -> None:

@@ -202,10 +202,11 @@ def _no_tokenizer(text: str) -> int:
     raise OSError("ProxyError: cannot fetch o200k_base")
 
 
-def test_a_tokenizer_failure_is_a_warning_and_leaves_routing_alone(
+def test_a_tokenizer_failure_sends_guidance_without_counts_and_leaves_routing_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Design spec section 3.6: guidance never raises and never changes routing.
+    # Design spec section 3.6 and this item's D-004: guidance never changes routing,
+    # and a failed token count no longer discards it.
     layout = _layout(tmp_path)
     _write(layout, CHILD)
     _ledger(layout, CHILD)
@@ -213,12 +214,28 @@ def test_a_tokenizer_failure_is_a_warning_and_leaves_routing_alone(
     monkeypatch.setattr(assembly, "count_tokens", _no_tokenizer)
     result = work.run_next(layout, CHILD, guidance=GuidanceRequest("auto"))
     assert result.guidance is not None
-    assert result.guidance.entries == () and result.guidance.rendered == "" and result.guidance.tokens == 0
+    assert result.guidance.entries and {e.tokens for e in result.guidance.entries} == {None}
+    assert result.guidance.tokens is None and result.guidance.rendered
     assert result.guidance.warnings == (
-        "guidance unavailable: token counting failed: ProxyError: cannot fetch o200k_base",
+        assembly.TOKENS_UNAVAILABLE_WARNING.format(cause="ProxyError: cannot fetch o200k_base"),
     )
-    assert result.guidance_file is None
-    assert not list((layout.bundle_dir / CHILD / "references").glob("guidance-*.md"))
+    assert result.guidance_file == layout.bundle_dir / CHILD / "references" / "guidance-design.md"
+    assert result.guidance_file.read_text(encoding="utf-8") == result.guidance.rendered
     assert result.route == baseline.route
     assert result.dispatch_resolution == baseline.dispatch_resolution
     assert result.dispatch_preflight == baseline.dispatch_preflight
+
+
+def test_an_assembly_error_that_escapes_is_one_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout = _layout(tmp_path)
+    _write(layout, CHILD)
+    _ledger(layout, CHILD)
+
+    def boom(*a: object, **k: object) -> None:
+        raise ValueError("unexpected")
+
+    monkeypatch.setattr(work, "assemble_guidance", boom)
+    result = work.run_next(layout, CHILD, guidance=GuidanceRequest("auto"))
+    assert result.guidance is not None
+    assert result.guidance.entries == () and result.guidance.warnings == ("guidance unavailable: unexpected",)
+    assert result.guidance_file is None

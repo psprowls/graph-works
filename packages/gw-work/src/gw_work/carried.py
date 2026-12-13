@@ -32,12 +32,13 @@ from typing import Final
 
 from gw_kernel.workspace import provenance
 from gw_kernel.workspace.layout import WorkspaceLayout
+from gw_pipeline.guidance.ledger import EPIC_BRIEF_STAGES
 from gw_pipeline.landed import LandedMemo, landed_since
 from gw_pipeline.members import confined_member
 from okf_io import Bundle
 from work_tracker_okf.affects import code_affects
 from work_tracker_okf.items import WorkItem
-from work_tracker_okf.pipeline import DESIGN, EXECUTE, PLAN
+from work_tracker_okf.pipeline import EXECUTE
 
 from gw_work.epic_brief import epic_brief
 
@@ -225,7 +226,7 @@ def _execute_return(inp: SlotInput) -> SlotFill:
 
 
 SLOTS: Final[tuple[Slot, ...]] = (
-    Slot("epic_brief", "Epic brief", frozenset({DESIGN, PLAN, EXECUTE}), _epic_brief),
+    Slot("epic_brief", "Epic brief", EPIC_BRIEF_STAGES, _epic_brief),
     Slot("execute_return", "Returned scope", frozenset({EXECUTE}), _execute_return),
     Slot("landed_since", "Landed since your design", frozenset({"plan"}), _landed_since),
     Slot("finish_obligations", "Finish obligations", frozenset({"finish"}), _finish_obligations),

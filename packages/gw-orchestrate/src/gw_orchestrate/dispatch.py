@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from gw_kernel.workspace.layout import WorkspaceLayout
+from gw_kernel.workspace.loadouts import is_content_hash, run_loadout_show
 from gw_kernel.workspace.provenance import probe_git
 from gw_pipeline.execute_return import pending_return, return_dispatch_admission
 from gw_pipeline.placement import Placement, PlacementNotifier
@@ -30,6 +31,8 @@ from work_tracker_okf.pipeline import code_phases
 
 from gw_orchestrate import delivery
 from gw_orchestrate import dispatch_record as dr
+from gw_orchestrate import loadout_delivery as ld
+from gw_orchestrate import loadout_receipt as lr
 from gw_orchestrate.orca_port import OrcaPort, OrcaWorker
 from gw_orchestrate.placing import Refused, realize, resolve
 from gw_orchestrate.stage_advance import AdvanceRequest, run_stage_advance
@@ -52,6 +55,7 @@ FAILURE_REASONS: frozenset[str] = frozenset(
         "task-update-failed",
         "recovery-inspection",
         "record-invalid",
+        "loadout-failed",
         "no-task",
         "reroute-live",
         "reason-missing",
@@ -106,6 +110,8 @@ class DispatchResult:
     recorded: str | None = None
     probe: str | None = None
     delivery: str | None = None
+    #: Whether the worker really got its loadout; `None` for a dispatch with no loadout.
+    loadout: lr.LoadoutOutcome | None = None
     record_path: str | None = None
     failure: DispatchFailure | None = None
 
@@ -212,6 +218,8 @@ def _validate(c: _Dispatch, plan: object) -> None:
         or (entry.get("repo") is not None and not isinstance(entry["repo"], dict))
     ):
         raise _Stop("plan-invalid", "dispatch entry has invalid launch fields")
+    if not _planned_loadout(entry.get("loadout")):
+        raise _Stop("plan-invalid", "dispatch entry has an invalid loadout (a name and a content hash, or null)")
     if "placement" not in entry or not _planned_placement(entry["placement"]):
         raise _Stop("plan-invalid", "dispatch entry needs a placement (branch, worktree, parents, repo) or null")
     if pending_return(c.layout, entry["path"]) is not None:
@@ -246,6 +254,51 @@ def _validate(c: _Dispatch, plan: object) -> None:
 
 def _string(value: object) -> bool:
     return isinstance(value, str)
+
+
+def _planned_loadout(value: object) -> bool:
+    """A planned loadout identity (name and content hash), or `None` for a dispatch with no loadout."""
+    if value is None:
+        return True
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("name"), str)
+        and bool(value["name"])
+        and isinstance(value.get("content_hash"), str)
+        and is_content_hash(value["content_hash"])
+    )
+
+
+def _check_loadout(c: _Dispatch) -> None:
+    """Refuse a fresh dispatch whose loadout resolves differently now than when the plan was made.
+
+    Runs before any placement or Orca call. Resuming an interrupted attempt never gets here.
+    """
+    assert c.entry is not None
+    planned = c.entry.get("loadout")
+    if planned is None or _dropped_by_reroute(c) is not None:
+        return
+    name = planned["name"]
+    resolved = run_loadout_show(c.layout, name).resolved
+    if resolved is None or resolved.content_hash != planned["content_hash"]:
+        change = "no longer resolves" if resolved is None else "changed"
+        raise _Stop("plan-invalid", f"loadout {name!r} {change} since this plan was made; replan")
+
+
+def _dropped_by_reroute(c: _Dispatch) -> str | None:
+    """Why a reroute drops the planned loadout (an `--agent` other than the loadout's), else `None`.
+
+    With a loadout in force the plan's agent is the loadout's agent, so a differing override agent means
+    the worker no longer runs what the loadout describes. The loadout file is then not consulted at all.
+    """
+    planned = c.item.get("loadout")
+    overrides = c.journal.latest_overrides()
+    if planned is None or overrides is None or overrides.agent is None or overrides.agent == c.item["agent"]:
+        return None
+    return (
+        f"loadout {planned['name']!r} is dropped: the reroute runs {overrides.agent}, "
+        f"but the loadout is for {c.item['agent']}; no loadout note is left for this worker"
+    )
 
 
 _PLACEMENT_FIELDS = ("branch", "worktree", "parent_branch", "parent_worktree")
@@ -421,9 +474,12 @@ def _validate_persisted(a: dr.Attempt, key: str) -> None:
         elif name == "settle" and legacy:
             optional = {"start_sha": _nullable_string}
         elif name == "encode":
-            optional = {"receipt": _valid_receipt}
+            optional = {"receipt": _valid_receipt, "loadout": ld.valid_journal_loadout}
         elif name == "probe":
-            optional = {"delivery": lambda v: v in delivery.DELIVERY_OUTCOMES}
+            optional = {
+                "delivery": lambda v: v in delivery.DELIVERY_OUTCOMES,
+                "loadout": lr.valid_journal_outcome,
+            }
         elif name == "task-update":
             optional = {"task_status": lambda v: v in _SETTLED_STATUSES}
         _shape(state.result, f"{name}.result", schema, optional)
@@ -487,6 +543,7 @@ def _restore(c: _Dispatch) -> None:
             "delivery",
             "skipped" if probe_step.state == "skipped" else ("unverified" if probe_step.state == "done" else None),
         ),
+        loadout=lr.outcome_from_journal(probed.get("loadout")),
     )
 
 
@@ -783,12 +840,45 @@ def _retry_place(c: _Dispatch, prior: dr.Attempt) -> tuple[dict[str, Any], tuple
     return {**placed, "start_sha": start_sha}, notes
 
 
+def _deliver_loadout(
+    c: _Dispatch, placed: Mapping[str, Any], loadout: Mapping[str, Any] | None, *, use_snapshot: bool = False
+) -> ld.Delivery:
+    """Leave, replace or remove the loadout note for the worktree this attempt launches into.
+
+    Called with the key's execution lock held and before any attempt is journaled or Task created, so a
+    failure stops dispatch with nothing journaled. `loadout` is the identity to deliver, `None` to remove.
+    """
+    c.step = "encode"
+    try:
+        return ld.deliver(
+            c.layout,
+            key=c.result.key,
+            worktree=Path(placed["path"]),
+            placed=c.item["placement"] is not None,
+            loadout=loadout,
+            use_snapshot=use_snapshot,
+        )
+    except ld.LoadoutChanged as exc:
+        raise _Stop("plan-invalid", str(exc)) from exc
+    except ld.LoadoutDeliveryError as exc:
+        raise _Stop("loadout-failed", str(exc)) from exc
+
+
 def _journal_retry(c: _Dispatch, prior: dr.Attempt, retry_of: str) -> None:
     """Place verify-only, then journal a new attempt on the same Task with `create` skipped."""
     placed, notes = _retry_place(c, prior)
+    # The retried attempt's own loadout, from its launch snapshot, under a new token; never the plan's.
+    before = ld.journaled_loadout(prior)
+    identity = None if before is None else {"name": before["name"], "content_hash": before["content_hash"]}
+    delivered = _deliver_loadout(c, placed, identity, use_snapshot=True)
+    notes = (*notes, *delivered.warnings)
     at = c.clock().isoformat()
     envelope = {**dict(prior.envelope), "placement_argv": placed["placement_argv"], "worktree_path": placed["path"]}
     encoded = prior.steps.get("encode", dr.StepState("attempted")).result
+    if delivered.journal is not None or before is not None:
+        encoded = {k: v for k, v in (encoded or {}).items() if k != "loadout"}
+        if delivered.journal is not None:
+            encoded["loadout"] = delivered.journal
     steps = {
         "validate": dr.StepState("done", at=at),
         "place": dr.StepState("done", at=at, result={"notes": list(notes)}),
@@ -1006,8 +1096,31 @@ def _delivery(c: _Dispatch, sleep: Callable[[float], None], seconds: float, *, r
     return outcome
 
 
+def _loadout_outcome(
+    c: _Dispatch, probed: bool, seconds: float, sleep: Callable[[float], None], *, reads: int = 1
+) -> lr.LoadoutOutcome | None:
+    """What to report about this attempt's loadout; `None` when it has none. Warns, never stops the worker."""
+    placed = c.attempt.placement or {}
+    if not isinstance(placed.get("path"), str):
+        return None
+    return lr.report(
+        c.layout,
+        ld.journaled_loadout(c.attempt),
+        Path(placed["path"]),
+        c.result.terminal,
+        probed=probed,
+        seconds=seconds,
+        sleep=sleep,
+        reads=reads,
+    )
+
+
 def _recheck_delivery(c: _Dispatch) -> None:
-    """Upgrade only the exact completed attempt; never downgrade or launch."""
+    """Upgrade only the exact completed attempt; never downgrade or launch.
+
+    Delivery `verified` and loadout `applied` are the upgrades: a verified delivery is never re-read, but a
+    loadout still `unconfirmed` is read again even then.
+    """
     if (
         not c.journal.attempts
         or c.result.task_id is None
@@ -1018,23 +1131,53 @@ def _recheck_delivery(c: _Dispatch) -> None:
     ):
         return
     probe_step = c.attempt.steps.get("probe")
-    if probe_step is None or probe_step.state != "done" or c.result.delivery == "verified":
+    if probe_step is None or probe_step.state not in ("done", "skipped"):
         return
-    if _delivery(c, lambda _s: None, 0.0, reads=1) == "verified":
-        c.step = "probe"
-        c.mark("done", result={**(probe_step.result or {}), "delivery": "verified"})
+    result = dict(probe_step.result or {})
+    upgraded = False
+    if (
+        probe_step.state == "done"
+        and c.result.delivery != "verified"
+        and _delivery(c, lambda _s: None, 0.0, reads=1) == "verified"
+    ):
+        result["delivery"] = "verified"
         c.result = replace(c.result, delivery="verified")
+        upgraded = True
+    if c.result.loadout is not None and c.result.loadout.outcome == lr.UNCONFIRMED:
+        again = _loadout_outcome(c, True, 0.0, lambda _s: None, reads=1)
+        if again is not None and again.outcome == lr.APPLIED:
+            result["loadout"] = again.journal()
+            c.result = replace(c.result, loadout=again)
+            upgraded = True
+    if upgraded:
+        c.step = "probe"
+        c.mark(probe_step.state, result=result, reason=probe_step.reason)
 
 
 def _probe(c: _Dispatch, enabled: bool, seconds: float, sleep: Callable[[float], None]) -> None:
     def finish(outcome: str) -> None:
+        # The delivery check and the receipt check share one wait: DELIVERY_READS - 1 settle sleeps. The receipt
+        # reads once more for each sleep the delivery check left unused, so a dispatch with a loadout sleeps no
+        # longer in this step than one without.
+        waits = 0
+
+        def counted(delay: float) -> None:
+            nonlocal waits
+            waits += 1
+            sleep(delay)
+
         delivered = (
-            outcome if outcome in ("skipped", "inconclusive") else _delivery(c, sleep, seconds, reads=DELIVERY_READS)
+            outcome if outcome in ("skipped", "inconclusive") else _delivery(c, counted, seconds, reads=DELIVERY_READS)
         )
-        c.result = replace(c.result, probe=outcome, delivery=delivered)
+        loadout = _loadout_outcome(c, outcome != "skipped", seconds, sleep, reads=DELIVERY_READS - waits)
+        c.result = replace(c.result, probe=outcome, delivery=delivered, loadout=loadout)
         c.mark(
             "skipped" if outcome == "skipped" else "done",
-            result={"probe": outcome, "delivery": delivered},
+            result={
+                "probe": outcome,
+                "delivery": delivered,
+                **({} if loadout is None else {"loadout": loadout.journal()}),
+            },
             reason="probe-disabled" if outcome == "skipped" else None,
         )
 
@@ -1112,6 +1255,7 @@ def _begin(c: _Dispatch) -> bool:
     if not c.journal.attempts or c.attempt.task_id in c.journal.superseded:
         # Nothing to resume: reject overrides, then place, before any Orca call.
         c.step = "encode"
+        _check_loadout(c)
         profile = _profile(c)
         placed, notes = _place(c)
     resuming = _resolve(c)
@@ -1124,13 +1268,18 @@ def _begin(c: _Dispatch) -> bool:
             profile = _profile(c)
             placed, notes = _place(c)
         envelope = _encode(c, placed, profile)
+        # After the existing-Task lookup, before the attempt is journaled or a Task exists.
+        dropped = _dropped_by_reroute(c)
+        delivered = _deliver_loadout(c, placed, None if dropped is not None else c.item.get("loadout"))
+        notes = (*notes, *([dropped] if dropped is not None else []), *delivered.warnings)
         at = c.clock().isoformat()
         steps = {name: dr.StepState("done", at=at) for name in ("validate", "place", "encode")}
         steps["place"] = dr.StepState("done", at=at, result={"notes": list(notes)})
         token = delivery.receipt_token(c.result.key, c.item["prompt"])
-        steps["encode"] = dr.StepState(
-            "done", at=at, result={"receipt": {"version": delivery.RECEIPT_VERSION, "token": token}}
-        )
+        encoded: dict[str, Any] = {"receipt": {"version": delivery.RECEIPT_VERSION, "token": token}}
+        if delivered.journal is not None:
+            encoded["loadout"] = delivered.journal
+        steps["encode"] = dr.StepState("done", at=at, result=encoded)
         steps["create"] = dr.StepState("attempted", at=at)
         attempt = dr.Attempt(None, None, c.result.display_name or "", envelope, placed, steps)
         c.save(c.journal.with_attempt(attempt))

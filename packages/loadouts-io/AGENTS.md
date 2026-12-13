@@ -19,6 +19,8 @@ The design is `okf/work/epic-loadouts/children/feature-loadout-core/references/0
 - `render.py` -- `render_launch(resolved) -> LaunchMaterial` (`args`, `plugin_dirs`, `settings`, `env`, `warnings`, never joined here). Pure: it reads only the resolved loadout. One renderer per agent; the only place a loadout field maps to a provider flag or settings key.
 - `snapshot.py` -- `snapshot_data(resolved)` (JSON-native plain form, keys are every `ResolvedLoadout` field plus `version`), `restore_snapshot(data)` (never raises; `None` means not usable) and `is_content_hash`. A new `ResolvedLoadout` field must be added to both, or `tests/test_snapshot.py` fails.
 
+- `launch_arguments.py` -- the pure half of applying launch material to a Claude command line: `merge_settings(base, overlay)` (objects merge key by key, overlay wins, lists under `hooks` kept from both), `take_settings_argument(argv)` (removes every `--settings` in either form before a `--`, returns the last value; `SettingsArgumentError` has a fixed message), `insert_arguments(argv, extra)` (before the first `--`) and `parse_settings_object(text)` (`None`, never an exception, so no parser text that could quote a value).
+
 ## Gotchas
 
 - **Content hash** = SHA-256 of `canonical_form(values)`: ASCII JSON, sorted keys, `,`/`:` separators, `{"env": [sorted env names], "values": {every resolved value but env}}`. No paths, sources, layer or name enter it, so it is host-independent; `env` values are left out on purpose (the hash reaches the journal).

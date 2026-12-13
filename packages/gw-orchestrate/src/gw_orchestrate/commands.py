@@ -48,6 +48,7 @@ from gw_kernel.workspace.dispatch import (
 )
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
+from gw_kernel.workspace.loadout_dispatch import LoadoutDispatch, decide_loadout_dispatch
 from gw_kernel.workspace.pipeline import ASK_LINE, FINDINGS_LINE
 from gw_kernel.workspace.repos import ItemRepo
 from gw_pipeline.decision_owner import HoldReport, LedgerReading, holds_by_path_in, open_holds_in
@@ -192,6 +193,8 @@ class OrchestratePlan:
     max_attend: int = 1
     attend_slots_free: int = 0
     live_finishes: tuple[LiveFinish, ...] = ()
+    #: Dispatch key to what its loadout gives that worker; a key whose profile has no loadout is absent.
+    loadouts: Mapping[str, LoadoutDispatch] = field(default_factory=lambda: MappingProxyType({}))
 
 
 #: The character budget for a session name. Orca renders it in a task row and
@@ -872,6 +875,7 @@ def plan(observation: Observation) -> OrchestratePlan:
     placements: dict[str, Placement] = {}
     finish_targets: dict[str, tuple[FinishTarget, ...]] = {}
     human_checkpoints: dict[str, HumanCheckpoints] = {}
+    loadouts: dict[str, LoadoutDispatch] = {}
 
     def _emit(
         item: WorkItem,
@@ -897,6 +901,9 @@ def plan(observation: Observation) -> OrchestratePlan:
             dispatch_repos[key] = item_repo
         if placement is not None:
             placements[key] = placement
+        if entry.loadout is not None:
+            reachable = places.reaches is None or placement is None or places.reaches(Path(placement.worktree))
+            loadouts[key] = decide_loadout_dispatch(entry.loadout, placed=placement is not None, reachable=reachable)
         dispatches.append(
             PlannedDispatch(
                 key=key,
@@ -1138,6 +1145,7 @@ def plan(observation: Observation) -> OrchestratePlan:
         placements=MappingProxyType(placements),
         finish_targets=MappingProxyType(finish_targets),
         human_checkpoints=MappingProxyType(human_checkpoints),
+        loadouts=MappingProxyType(loadouts),
         max_attend=max_attend,
         attend_slots_free=attend_slots_free,
         live_finishes=tuple(
@@ -1235,6 +1243,10 @@ class OrchestrateResult:
     @property
     def placements(self) -> Mapping[str, Placement]:
         return self.plan.placements
+
+    @property
+    def loadouts(self) -> Mapping[str, LoadoutDispatch]:
+        return self.plan.loadouts
 
     @property
     def advances(self) -> tuple[PlannedAdvance, ...]:

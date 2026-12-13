@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from gw_kernel.workspace.dispatch import DispatchRule
@@ -65,6 +65,7 @@ def observation(
     finish_plans: Mapping[str, FinishPlan] = {},
     checkpoints: Mapping[str, HumanCheckpoints] = {},
     override: ItemRepo | None = None,
+    reaches: Callable[[Path], bool] | None = None,
 ) -> Observation:
     """One observation of *items* planned at *root*. With `item_repos=None` no item has a code repository."""
     snapshot = as_snapshot(items)
@@ -81,7 +82,7 @@ def observation(
             max_attend=max_attend,
             supervise_merges=supervise_merges,
         ),
-        places=Places(workspace=workspace, worktrees_dir=worktrees_dir, default_base=default_base),
+        places=Places(workspace=workspace, worktrees_dir=worktrees_dir, default_base=default_base, reaches=reaches),
         repositories=RepositoryObservation(
             item_repos=item_repos,
             contexts=repo_contexts,

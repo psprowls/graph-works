@@ -44,7 +44,7 @@ spans packages.
 | `subagents-io`     | 1        | Bounded async fan-out pool for role-bound model dispatch.                                                                                                      |
 | `tokens-io`        | 1        | Local LLM token counting: `count_tokens` over tiktoken's `o200k_base` encoding.                                                                                 |
 | `code-graph-io`    | 1        | Code-graph core: SQLite store, tree-sitter parsing, manifest scanning, read-only queries.                                                                      |
-| `loadouts-io`      | 1        | Loadouts: reads a folder of agent launch profiles (shared and local layers) into a listing, findings as data; stdlib and `ruamel.yaml` only.                  |
+| `loadouts-io`      | 1        | Loadouts: reads a folder of agent launch profiles (shared and local layers) into a listing, findings as data, and renders a resolved loadout into launch material and merges it into a Claude command line (launch rendering and argument merging); stdlib and `ruamel.yaml` only.                  |
 | `workflow-local`   | beside 1 | Subprocess `DispatchBackend` for `subagents-io`.                                                                                                               |
 | `workflow-orca`    | beside 1 | Orca-Run `DispatchBackend` for `subagents-io`.                                                                                                                 |
 | `okf-ext`          | 2        | Beyond-spec capabilities over any OKF v0.2 bundle — extends `okf-io`, never modifies it.                                                                       |
@@ -58,7 +58,7 @@ spans packages.
 | `gw-work` | 3, application slice | Work-item commands and archive operations over kernel and pipeline services. |
 | `gw-wiki` | 3, application slice | Wiki scan, ingest, query, lint, proposals, display reads, repository operations and agent support over resolved kernel primitives. |
 | `gw-wire` | 4        | Every typed result projected to plain JSON data — the one copy the CLI and gw-serve emit. Pure: no interface framework, no I/O, no encoding. |
-| `gw-cli`  | 4        | `gw`: a thin Typer interface over the five application slices (ADR-0013 — logic stays in the slices, this package routes/parses/formats/traces).                              |
+| `gw-cli`  | 4        | `gw`: a thin Typer interface over the five application slices (ADR-0013 — logic stays in the slices, this package routes/parses/formats/traces). Also ships `gw-claude`, a separate console command that stands in front of Orca's Claude workers and applies a dispatched loadout.                              |
 | `gw-serve` | 4      | `gw-serve`: loopback HTTP sidecar over the application slices — read and plan/apply mutation routes, guard, `serve.json`, route catalog. |
 
 

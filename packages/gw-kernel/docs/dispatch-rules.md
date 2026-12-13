@@ -83,6 +83,7 @@ An omitted `attributes` declaration enables the full vocabulary. An explicit dec
 | `agent` | `claude` or `codex`; permissions come from this agent's existing settings |
 | `model` | Opaque model ID; null selects the agent default |
 | `reasoning_effort` | Opaque launch effort, sent as Orca `--effort`; null uses defaults; a non-null value requires a model |
+| `loadout` | Name of a loadout in the workspace's `loadouts/` folder, or null to clear one; its agent, model and effort become base values of the profile (see Loadouts) |
 
 A rule must set at least one profile field. `permission_mode`, `backend`, and all other unknown fields are rejected. Python model-pool `roles.*`, including `roles.*.model_id`, remain a separate unchanged configuration surface.
 
@@ -191,15 +192,46 @@ Routing variants are retired. A `variant` key in any dispatch rule's match, or `
 | `planned` | {stage: execute, has_plan: true} |
 | `branch` | {stage: finish} |
 
+## Loadouts
+
+A rule may say `loadout: <name>` (or `loadout: null`). The loadout's agent, model and effort are applied as base values, and only the ones it sets, so an earlier `model: opus` survives a loadout with no model. Four fold rules:
+
+1. A matching `loadout` applies its agent, model and effort as base values. If its agent differs from the current one, model and effort reset first, as for any agent change. Fields on the same rule override the loadout's.
+2. Later rules override single fields and keep the loadout.
+3. Only the last loadout counts. A later `loadout`, or `loadout: null`, gives the result as if the earlier one had never been written: `model: opus`, then loadout A (haiku), then `loadout: null` gives opus.
+4. A later rule that changes `agent` away from the loadout's agent clears the loadout and resets model and effort.
+
+A rule that sets both `loadout` and a different `agent` is a config error, and so is effort without a model, whichever of the two came from a loadout. Config load reads the `loadouts/` folder only when some rule names a loadout, and refuses when any rule, matching or not, names a loadout that is missing or has errors; the message names the file, the rule and the loadout's findings.
+
+```yaml
+pipeline:
+  rules:
+    - match: {stage: execute}
+      loadout: careful-coder
+      reasoning_effort: high    # overrides the loadout's effort
+    - match: {stage: finish}
+      loadout: null             # as if no loadout had been named above
+```
+
 ## Explanation, freshness, and launch accounting
 
-`gw work next <path> --json` exposes `dispatch.profile` plus per-field `dispatch.provenance`. Orchestration dispatches expose the same fields and provenance. Each origin names `packaged` or the absolute filename, zero-based rule index, optional name, and reason: `set`, `explicit-null`, or `agent-change`. Human output explains agent/model/effort and resets. Attended workflow reports this profile; it does not change the current session's agent or model.
+`gw work next <path> --json` exposes `dispatch.profile` plus per-field `dispatch.provenance`. Orchestration dispatches expose the same fields and provenance. Each origin names `packaged` or the absolute filename, zero-based rule index, optional name, and reason: `set`, `explicit-null`, `agent-change`, or `loadout` (a value the named loadout supplied, with the loadout's name beside it). A loadout in force also appears as `dispatch.profile.loadout` and a `loadout` provenance entry. Human output explains agent/model/effort, the loadout and resets. Attended workflow reports this profile; it does not change the current session's agent or model.
 
-Run `gw config sync --workspace /path/to/workspace` after external edits. The derived `.gw/cache/config.json` includes a top-level `workflow` block (the merged `workflow:` values, present when the workflow file sets any), ordered custom rules, `dispatch.path` (the full path fold, packaged first, each rule with its `origin`), `dispatch.artifacts` (each stage's resolved `file`, `source`, `required` and `origin`), and `_meta.dispatch_inputs` fingerprints for both manifests and both workflow-file layers. The fingerprints already cover the `path` and `artifacts` blocks. Existence and content hashes detect optional-file creation/removal and unchanged-mtime edits. The routing hook requests a sync for missing or stale metadata; it never evaluates rules. Invalid input leaves the previous projection intact. A malformed `rules`, `path` or `artifacts` block blocks routing; it never falls back to packaged defaults. Never hand-edit the cache.
+Run `gw config sync --workspace /path/to/workspace` after external edits. The derived `.gw/cache/config.json` includes a top-level `workflow` block (the merged `workflow:` values, present when the workflow file sets any), ordered custom rules, `dispatch.path` (the full path fold, packaged first, each rule with its `origin`), `dispatch.artifacts` (each stage's resolved `file`, `source`, `required` and `origin`), and `_meta.dispatch_inputs` fingerprints for both manifests and both workflow-file layers, plus (as `loadout:<file>`) the shared and local file of every loadout a rule names and of each loadout it extends; an absent local file is recorded as absent, so adding one is a change. Staleness checks, planned writes and the sidecar's watcher treat those files like the rules themselves. The fingerprints already cover the `path` and `artifacts` blocks. Existence and content hashes detect optional-file creation/removal and unchanged-mtime edits. The routing hook requests a sync for missing or stale metadata; it never evaluates rules. Invalid input leaves the previous projection intact. A malformed `rules`, `path` or `artifacts` block blocks routing; it never falls back to packaged defaults. Never hand-edit the cache.
 
 Both Python Orca and the plugin launch recipe persist `GW_LAUNCH_V1` plus the unchanged prompt before starting a worker. The envelope freezes agent, model, reasoning effort, dispatch key, and exact placement argv. They compare explicit choices against both `launch.requested` and `launch.effective` (`effort` is the receipt field). Null preferences make no claim about provider-resolved defaults. Missing or mismatched evidence remains unverified, with task/dispatch identity retained. A successful completion needs durable proof before ack/release.
 
 Retries read the original full task spec after restart, rather than resolving edited rules. Recovery must authorize retry and identify placement; a retry may reuse an already allocated worktree. Ambiguous starts never justify a duplicate worker or a second allocation. `worker_done` owns Orca settlement. Terminal access is optional; orchestration handles questions, replies, and completion.
+
+A retry (`gw work dispatch <key> --retry-of <dispatch_id>`, which is also how a parked worker resumes) continues the same Task, so it keeps the loadout that attempt started with: it restores the launch snapshot named by the attempt's journaled hash, even if the loadout file has changed since, and writes a new note with a new token before relaunching. A retry of a retry does the same, and an attempt journaled without a loadout (including one from before loadouts existed) is retried without one, removing any note left in its worktree. If the snapshot is gone, dispatch resolves the loadout file again, journals the new hash and warns; if the file cannot be resolved either, the retry is refused before anything is relaunched.
+
+A reroute is a fresh launch, so the next dispatch reads the loadout file again (a file changed since the plan was made still needs a replan, as for any dispatch). The reroute's `--model` and `--effort` win over the loadout's, and the rest of the loadout still applies. A reroute `--agent` that differs from the loadout's agent drops the loadout: no note is written, an earlier one is removed, and the dispatch result says so in its notes; naming the same agent keeps it. There is no `--loadout` option on reroute or retry.
+
+## Setting up `gw-claude` as Orca's Claude command
+
+A dispatched Claude worker gets a loadout's plugins, skills, output style, context scripts, `env` and raw settings only through `gw-claude`, a command installed with `gw-cli`. Set it once, by hand: in Orca, Settings, Agents, Claude, Command, enter the absolute path of the `gw-claude` executable (`which gw-claude`). gw never changes Orca's settings and cannot check beforehand that this was done.
+
+`gw-claude` stands in front of every Claude worker and chat Orca starts. It becomes the real `claude` with the arguments it was given, adding the loadout only when dispatch left a note for the worktree it starts in and the start is a worker's (an interactive start in an Orca terminal, or a chat whose handle starts with `structworker_`). `-p`, `--print`, `--version`, help, a `claude` subcommand and a user's own chat pass straight through. Any failure starts plain `claude` with the original arguments. Next to the note it leaves a receipt that says `applied` or `failed` and why (never quoting a settings or `env` value); with no receipt, the usual cause is that `gw-claude` is not Orca's Claude command. gw-orca's own terminal launches and its Resume action ignore that command.
 
 ## Initialization and explicit cutover
 

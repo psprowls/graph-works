@@ -9,7 +9,7 @@ The interface band's shared projection layer. Band: interface (above
 
 | Module | Holds |
 |---|---|
-| `work` | `gw work` projections (`next_payload`, `advance_payload`, `item_payload`, …) plus `next_blockers` and the private fragments they share. |
+| `work` | `gw work` projections (`next_payload`, `advance_payload`, `item_payload`, …) plus `next_blockers` and the private fragments they share. Loadout keys: `loadout` on `next_payload` (`NextResult.loadout`, present only when a loadout is in force: name, content hash, dropped parts, warnings), on each `orchestrate_payload` dispatch (null when none), on `dispatch_payload`'s result (`applied` or `unconfirmed`, detail, warnings) and, inside a dispatch profile, as the loadout name with provenance reason `loadout`; never an `env` value. |
 | `wiki` | bootstrap, scan, ingest, query, lint, drift, stats, proposal, tag and `page_payload` projections. |
 | `config` | `resolved_payload`, `resolved_list_payload`, `hooks_payload`, `projection_payload`. |
 | `errors` | `REASONS` and `error_envelope()` — the refusal envelope both interfaces emit. |

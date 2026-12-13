@@ -4,6 +4,13 @@ from __future__ import annotations
 
 from loadouts_io.fields import LIST_FIELDS, PluginEntry
 from loadouts_io.findings import Finding, Severity
+from loadouts_io.launch_arguments import (
+    SettingsArgumentError,
+    insert_arguments,
+    merge_settings,
+    parse_settings_object,
+    take_settings_argument,
+)
 from loadouts_io.load import load_loadouts, validate_loadouts
 from loadouts_io.loadout import (
     KNOWN_AGENTS,
@@ -40,14 +47,19 @@ __all__ = [
     "PluginEntry",
     "Resolution",
     "ResolvedLoadout",
+    "SettingsArgumentError",
     "Severity",
     "Source",
     "canonical_form",
+    "insert_arguments",
     "is_content_hash",
     "load_loadouts",
+    "merge_settings",
+    "parse_settings_object",
     "render_launch",
     "resolve_loadout",
     "restore_snapshot",
     "snapshot_data",
+    "take_settings_argument",
     "validate_loadouts",
 ]

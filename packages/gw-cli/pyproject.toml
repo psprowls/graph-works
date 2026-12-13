@@ -33,6 +33,7 @@ dependencies = [
 
 [project.scripts]
 gw = "gw_cli.cli:main"
+gw-claude = "gw_cli.claude_launch:run"
 
 [dependency-groups]
 # Test-only: tests build code-wiki-okf and repositories-okf results directly, and

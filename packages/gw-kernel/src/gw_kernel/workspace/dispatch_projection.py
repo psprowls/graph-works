@@ -33,6 +33,7 @@ def build_dispatch_projection(layout: WorkspaceLayout) -> dict[str, object]:
     resolve_checked_all(layout, environ={})
     payload = workspace_store(layout).read_explicit()
     config = load_dispatch_config(layout)
+    documents = {layout.manifest_path, layout.local_manifest_path, config.shared_path, config.local_path}
     inputs = {
         name: {
             "path": str(path),
@@ -44,6 +45,7 @@ def build_dispatch_projection(layout: WorkspaceLayout) -> dict[str, object]:
             ("manifest_local", layout.local_manifest_path),
             ("shared", config.shared_path),
             ("local", config.local_path),
+            *((f"loadout:{path.name}", path) for path in config.source_fingerprints if path not in documents),
         )
         for fingerprint in (config.source_fingerprints[path],)
     }

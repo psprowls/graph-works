@@ -20,6 +20,7 @@ from config_io import (
     resolve_key,
     unset_key,
 )
+from loadouts_io import ResolvedLoadout, load_loadouts
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 from work_tracker_okf.paths import MANAGED_ARTIFACTS
@@ -33,9 +34,18 @@ from work_tracker_okf.pipeline import (
     parse_path_rules,
 )
 
-from gw_kernel.workspace.dispatch import ATTRIBUTES, DispatchRule, RuleOrigin, packaged_rules, parse_rules
+from gw_kernel.workspace.dispatch import (
+    ATTRIBUTES,
+    DispatchRule,
+    RuleOrigin,
+    bind_loadouts,
+    loadout_names,
+    packaged_rules,
+    parse_rules,
+)
 from gw_kernel.workspace.errors import WorkspaceError
 from gw_kernel.workspace.layout import WorkspaceLayout
+from gw_kernel.workspace.loadouts import loadouts_dir, run_loadout_show
 from gw_kernel.workspace.manifest import WORKFLOW_KEYS, dispatch_store, workspace_store
 from gw_kernel.workspace.workflow_file import (
     RETIRED_KEYS,
@@ -82,6 +92,11 @@ class DispatchConfig:
     source_fingerprints: Mapping[Path, Fingerprint | None]
     path_rules: tuple[LayeredPathRule, ...]
     artifacts: Mapping[str, ResolvedArtifact]
+
+    @property
+    def loadout_names(self) -> tuple[str, ...]:
+        """Every loadout a rule names, matching or not, in first-named order."""
+        return loadout_names(self.rules)
 
     @property
     def definition(self) -> PipelineDefinition:
@@ -310,7 +325,55 @@ def _resolve_artifacts(
     return MappingProxyType(resolved)
 
 
+def _bind_loadouts(layout: WorkspaceLayout, rules: tuple[DispatchRule, ...]) -> tuple[DispatchRule, ...]:
+    """Resolve every loadout a rule names (matching or not); the folder is read only when one is named."""
+
+    def resolve(name: str, origin: RuleOrigin) -> ResolvedLoadout:
+        shown = run_loadout_show(layout, name)
+        if shown.resolved is None:
+            findings = "; ".join(f"{finding.file}: {finding.message}" for finding in shown.findings)
+            raise WorkspaceError(
+                f"{origin.source}: rule {origin.index}: loadout {name!r} cannot be used: {findings or 'not found'}"
+            )
+        errors = [finding for finding in shown.resolved.findings if finding.is_error]
+        if errors:
+            findings = "; ".join(f"{finding.file}: {finding.message}" for finding in errors)
+            raise WorkspaceError(f"{origin.source}: rule {origin.index}: loadout {name!r} has errors: {findings}")
+        return shown.resolved
+
+    if not loadout_names(rules):
+        return rules
+    return bind_loadouts(rules, resolve)
+
+
+def loadout_input_paths(layout: WorkspaceLayout, names: tuple[str, ...]) -> tuple[Path, ...]:
+    """The shared and local file of each named loadout and of every loadout it extends.
+
+    Both layers of every name in the closure, present or not, so a local file that starts
+    shadowing a shared one is a change. Reads the folder only when a name is given.
+    """
+    if not names:
+        return ()
+    folder = loadouts_dir(layout)
+    listing = load_loadouts(folder)
+    seen: dict[str, None] = {}
+    queue = list(names)
+    while queue:
+        name = queue.pop(0)
+        if name in seen:
+            continue
+        seen[name] = None
+        item = listing.get(name)
+        while item is not None:
+            parent = item.fields.get("extends")
+            if isinstance(parent, str) and parent not in seen:
+                queue.append(parent)
+            item = item.shadowed
+    return tuple(folder / f"{name}{suffix}.md" for name in seen for suffix in ("", ".local"))
+
+
 def _compose(
+    layout: WorkspaceLayout,
     shared_path: Path,
     local_path: Path,
     shared: Mapping[str, object],
@@ -347,9 +410,18 @@ def _compose(
     if unknown:
         note = "; routing variants are retired — remove `variant`" if "variant" in unknown else ""
         raise WorkspaceError(f"{declaration_source}: unknown declared attributes: {sorted(unknown)}{note}")
-    rules = _rules(shared, source=shared_path, attributes=attributes) + _rules(
+    unbound = _rules(shared, source=shared_path, attributes=attributes) + _rules(
         local, source=local_path, attributes=attributes
     )
+    loadout_files = {path: source_fingerprint(path) for path in loadout_input_paths(layout, loadout_names(unbound))}
+    rules = _bind_loadouts(layout, unbound)
+    # The closure and its files are read again after binding: an edit in between must not slip through.
+    after = {path: source_fingerprint(path) for path in loadout_input_paths(layout, loadout_names(unbound))}
+    check_dispatch_inputs(loadout_files)
+    if after != loadout_files:
+        changed = next(path for path in after if after[path] != loadout_files.get(path))
+        raise WorkspaceError(f"{changed}: configuration changed since reading; re-plan or run gw config sync")
+    fingerprints = {**fingerprints, **loadout_files}
     path_rules = (
         _packaged_path_rules()
         + _path_rules(shared, source=shared_path, attributes=attributes)
@@ -407,9 +479,25 @@ def load_prospective_dispatch_config(
         raise missing_workflow_file(store.base.path)
     shared = seed if seed is not None and fingerprints[store.base.path] is None else _strict_read(store.base.path)
     local = _strict_read(store.overlay.path, optional=True)
-    result = _compose(store.base.path, store.overlay.path, shared, local, fingerprints)
+    result = _compose(layout, store.base.path, store.overlay.path, shared, local, fingerprints)
     check_dispatch_inputs(fingerprints)
     return result
+
+
+def dispatch_document_paths(layout: WorkspaceLayout) -> tuple[Path, Path]:
+    """The shared and local workflow files, found without reading either or any loadout.
+
+    The sidecar needs them to watch a file whose rules or loadouts are broken, so that
+    fixing it is noticed.
+    """
+    manifest = workspace_store(layout)
+    try:
+        base = manifest.read_base_explicit()
+        overlay = manifest.read_overlay_explicit()
+    except StoreValidationError as exc:
+        raise WorkspaceError(str(exc)) from exc
+    store = dispatch_store(validate_workspace_dispatch_layers(layout, base=base, overlay=overlay))
+    return store.base.path, store.overlay.path
 
 
 def load_dispatch_config(layout: WorkspaceLayout) -> DispatchConfig:
@@ -425,6 +513,11 @@ def load_dispatch_config(layout: WorkspaceLayout) -> DispatchConfig:
     return result
 
 
+def _document_paths(layout: WorkspaceLayout, config: DispatchConfig) -> frozenset[Path]:
+    """The four files every config reads: the manifest pair and the dispatch pair."""
+    return frozenset({layout.manifest_path, layout.local_manifest_path, config.shared_path, config.local_path})
+
+
 def plan_dispatch_write(
     layout: WorkspaceLayout,
     *,
@@ -436,12 +529,18 @@ def plan_dispatch_write(
     local = _strict_read(current.local_path, optional=True)
     prospective_shared = document if layer == "shared" else shared
     prospective_local = document if layer == "local" else local
-    _compose(
+    document_fingerprints = {
+        path: fingerprint
+        for path, fingerprint in current.source_fingerprints.items()
+        if path in _document_paths(layout, current)
+    }
+    prospective = _compose(
+        layout,
         current.shared_path,
         current.local_path,
         prospective_shared,
         prospective_local,
-        current.source_fingerprints,
+        document_fingerprints,
     )
     path = current.shared_path if layer == "shared" else current.local_path
     copied = deepcopy(dict(document))
@@ -452,7 +551,7 @@ def plan_dispatch_write(
         current.shared_path,
         current.local_path,
         MappingProxyType(copied),
-        current.source_fingerprints,
+        prospective.source_fingerprints,
     )
 
 
@@ -465,7 +564,7 @@ def apply_dispatch_write(plan: DispatchWritePlan) -> None:
         dispatch.base.path: dispatch.base.fingerprint(),
         dispatch.overlay.path: dispatch.overlay.fingerprint(),
     }
-    if fingerprints != dict(plan.source_fingerprints):
+    if fingerprints != {path: plan.source_fingerprints.get(path) for path in fingerprints}:
         raise WorkspaceError(f"{plan.path}: dispatch configuration changed since planning; re-plan")
     load_dispatch_config(plan.layout)
     target = dispatch.base if plan.layer == "shared" else dispatch.overlay
@@ -518,8 +617,10 @@ __all__ = [
     "ResolvedArtifact",
     "apply_dispatch_write",
     "check_dispatch_inputs",
+    "dispatch_document_paths",
     "load_dispatch_config",
     "load_prospective_dispatch_config",
+    "loadout_input_paths",
     "plan_dispatch_write",
     "restore_owned_snapshot",
     "run_dispatch_rules",

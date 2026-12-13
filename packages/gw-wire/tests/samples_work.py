@@ -94,6 +94,7 @@ def next_result(*, full: bool) -> object:
         ),
         dispatch_resolution=RESOLUTION,
         dispatch_preflight=None if full else "malformed skill",
+        loadout=None,
         artifact=ns(path=lambda root: root / "work/a/references/01-design.md") if full else None,
         child_rollup=ROLLUP if full else None,
         descent=(
@@ -413,6 +414,13 @@ def orchestrate(*, busy: bool) -> object:
             dispatch_resolutions={dispatch.key: RESOLUTION},
             human_checkpoints={dispatch.key: ns(status="declared", items=("Task 2: skim",))},
             placements={dispatch.key: placement} if busy else {},
+            loadouts={
+                dispatch.key: ns(
+                    name="fast", content_hash="a" * 64, dropped=("env",), warnings=("loadout 'fast': env is dropped",)
+                )
+            }
+            if busy
+            else {},
         ),
         dispatch_repos={dispatch.key: ns(name="ui", path=Path("/ui"), source="item")},
         advances=(ns(path="work/b", reason="done", mode="return"),) if busy else (),

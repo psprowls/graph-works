@@ -195,3 +195,5 @@ The CLI supports POSIX and Windows. `gw agent-config show` injects the current
 POSIX user ID to resolve Claude's ownership-sensitive local settings location;
 Windows uses Claude's starting-directory location and does not call `os.getuid`.
 Run `gw util platform` for the live per-capability platform report.
+
+`gw-claude` (a second console command, not a `gw` verb) is the one platform difference in launching: on POSIX it replaces its own process with `claude` (`os.execv`); on Windows a process cannot replace itself, so it runs `claude` as a child and passes on its exit code. It imports only the standard library until it has found a workspace, and any failure starts `claude` with the original arguments. `gw_cli/__init__.py` must stay free of imports, because a console script imports its module's parent packages before its own code runs.

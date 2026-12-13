@@ -278,6 +278,7 @@ def test_dense_human_renderers_cover_every_optional_group(capsys: pytest.Capture
                     "provenance": {},
                     "model": "m",
                     "placement": {"branch": "feature/x-1a2b3c4d", "worktree": "/wt/code/feature/x-1a2b3c4d"},
+                    "loadout": None,
                 }
             ],
             "advances": [{"path": "work/a", "reason": "ready", "mode": "advance"}],
@@ -479,6 +480,7 @@ def test_render_orchestrate_prints_branch_at_worktree(capsys: pytest.CaptureFixt
                     "provenance": {},
                     "model": "m",
                     "placement": placement,
+                    "loadout": None,
                 }
             ],
             "advances": [],

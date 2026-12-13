@@ -10,7 +10,7 @@ Application slice over resolved kernel primitives. May import the declared `gw_p
 
 ## Modules
 
-- `commands`: work filing, routing, display reads, lint, indexes, decision ledgers and path mutations.
+- `commands`: work filing, routing, display reads, lint, indexes, decision ledgers and path mutations. `NextResult.loadout` (`run_next`) is what a dispatched worker would get of the loadout in force (`LoadoutDispatch`, decided with `decide_loadout_dispatch` as the orchestrate plan decides it); it is `None` when no loadout is in force, and the wire omits the key then.
 - `place`: `run_place`, item and repository resolution for `gw work place` over the gw-pipeline engine.
 - `carried`, `epic_brief`: inherited epic guidance.
 - `ingest_brief`: the read-only whole-item ingest brief (`run_ingest_brief`) and the eligibility decision (`refusal_for`) the ingest queue in `commands` shares; composes `work_tracker_okf.manifest` with `doc_wiki_okf.sources`.

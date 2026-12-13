@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 import typing
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 
+from loadouts_io import ResolvedLoadout
 from subagents_io.dispatch import DISPATCH_MODES
 from work_tracker_okf.pipeline import ATTRIBUTES as _ATTRIBUTE_VALUES
 from work_tracker_okf.pipeline import matches, variant_refusal
@@ -20,8 +22,8 @@ AttributeValue = str | bool | None
 ProfileValue = str | None
 
 ATTRIBUTES: frozenset[str] = frozenset(_ATTRIBUTE_VALUES)
-_PROFILE_FIELDS = frozenset({"skill", "mode", "prompt_tail", "agent", "model", "reasoning_effort"})
-_OPTIONAL_FIELDS = frozenset({"prompt_tail", "model", "reasoning_effort"})
+_PROFILE_FIELDS = frozenset({"skill", "mode", "prompt_tail", "agent", "model", "reasoning_effort", "loadout"})
+_OPTIONAL_FIELDS = frozenset({"prompt_tail", "model", "reasoning_effort", "loadout"})
 _AGENTS = frozenset({"claude", "codex"})
 
 
@@ -34,8 +36,11 @@ class RuleOrigin:
 
 @dataclass(frozen=True, slots=True)
 class FieldOrigin:
+    """Where one profile value came from. Reason `loadout` means the named loadout supplied it."""
+
     rule: RuleOrigin
     reason: str
+    loadout: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +48,9 @@ class DispatchRule:
     match: Mapping[str, str | bool | tuple[str | bool, ...]]
     fields: Mapping[str, ProfileValue]
     origin: RuleOrigin
+    #: The loadout `fields["loadout"]` names, once config load has bound it (`bind_loadouts`).
+    #: Not in `repr`: its values hold `env` values.
+    loadout: ResolvedLoadout | None = dataclasses.field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +61,9 @@ class DispatchProfile:
     agent: str
     model: str | None
     reasoning_effort: str | None
+    #: The loadout whose values are the profile's base, when a rule's loadout is still in force.
+    #: Not in `repr`: its values hold `env` values.
+    loadout: ResolvedLoadout | None = dataclasses.field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +182,43 @@ def parse_rules(raw: object, *, source: str, attributes: frozenset[str]) -> tupl
     return tuple(parsed)
 
 
+def loadout_names(rules: tuple[DispatchRule, ...]) -> tuple[str, ...]:
+    """Every loadout the rules name, matching or not, in first-named order and without repeats."""
+    names: dict[str, None] = {}
+    for rule in rules:
+        name = rule.fields.get("loadout")
+        if name is not None:
+            names[name] = None
+    return tuple(names)
+
+
+def bind_loadouts(
+    rules: tuple[DispatchRule, ...], resolve: Callable[[str, RuleOrigin], ResolvedLoadout]
+) -> tuple[DispatchRule, ...]:
+    """Attach each named loadout to its rule. `resolve` raises for a missing or broken loadout.
+
+    A rule that names a loadout and a different `agent` is refused here, because only now is the
+    loadout's agent known.
+    """
+    bound: list[DispatchRule] = []
+    for rule in rules:
+        name = rule.fields.get("loadout")
+        if name is None:
+            bound.append(rule)
+            continue
+        resolved = resolve(name, rule.origin)
+        agent = rule.fields.get("agent")
+        if agent is not None and agent != resolved.agent:
+            _refuse(
+                rule.origin.source,
+                rule.origin.index,
+                f"loadout {name!r} runs {resolved.agent}, but the rule sets agent {agent}; "
+                "set one or the other, or the loadout's own agent",
+            )
+        bound.append(replace(rule, loadout=resolved))
+    return tuple(bound)
+
+
 def rule_matches(
     constraints: Mapping[str, str | bool | tuple[str | bool, ...]],
     attributes: Mapping[str, AttributeValue],
@@ -219,17 +267,47 @@ def resolve_dispatch(
         for field, value in rule.fields.items():
             values[field] = value
             origins[field] = FieldOrigin(rule.origin, "explicit-null" if value is None else "set")
-    for rule in rules:
-        if not rule_matches(rule.match, attributes):
-            continue
-        fields = rule.fields
+    matching = [rule for rule in rules if rule_matches(rule.match, attributes)]
+    # Only the last loadout counts: every earlier one is skipped, as if never written.
+    last = max((i for i, rule in enumerate(matching) if "loadout" in rule.fields), default=None)
+    loadout: ResolvedLoadout | None = None
+    loadout_origin: FieldOrigin | None = None
+    for position, rule in enumerate(matching):
+        fields = {field: value for field, value in rule.fields.items() if field != "loadout"}
+        if position == last:
+            if rule.fields["loadout"] is None:
+                loadout, loadout_origin = None, None
+            else:
+                if rule.loadout is None:
+                    where = f"{rule.origin.source}: rule {rule.origin.index}"
+                    raise WorkspaceError(f"{where}: loadout {rule.fields['loadout']!r} was not resolved")
+                loadout = rule.loadout
+                loadout_origin = FieldOrigin(rule.origin, "set", loadout.name)
+                if loadout.agent != values["agent"]:
+                    for field in ("model", "reasoning_effort"):
+                        values[field] = None
+                        origins[field] = FieldOrigin(rule.origin, "agent-change")
+                supplied: dict[str, str] = {"agent": loadout.agent}
+                supplied.update(
+                    {
+                        field: typing.cast(str, loadout.values[key])
+                        for field, key in (("model", "model"), ("reasoning_effort", "effort"))
+                        if key in loadout.values
+                    }
+                )
+                for field, value in supplied.items():
+                    values[field] = value
+                    origins[field] = FieldOrigin(rule.origin, "loadout", loadout.name)
         if "agent" in fields and fields["agent"] != values["agent"]:
+            loadout, loadout_origin = None, None
             for field in ("model", "reasoning_effort"):
                 values[field] = None
                 origins[field] = FieldOrigin(rule.origin, "agent-change")
         for field, value in fields.items():
             values[field] = value
             origins[field] = FieldOrigin(rule.origin, "explicit-null" if value is None else "set")
+    if loadout_origin is not None:
+        origins["loadout"] = loadout_origin
     if values["reasoning_effort"] is not None and values["model"] is None:
         raise DispatchProfileError("Set a model or clear reasoning_effort.")
     if values["mode"] == "relay" and values["prompt_tail"] is None:
@@ -245,6 +323,7 @@ def resolve_dispatch(
         agent=typing.cast(str, values["agent"]),
         model=values["model"],
         reasoning_effort=values["reasoning_effort"],
+        loadout=loadout,
     )
     return DispatchResolution(profile, MappingProxyType(origins))
 
@@ -259,7 +338,9 @@ __all__ = [
     "FieldOrigin",
     "ProfileValue",
     "RuleOrigin",
+    "bind_loadouts",
     "dispatch_attributes",
+    "loadout_names",
     "packaged_rules",
     "packaged_rules_matching",
     "parse_rules",

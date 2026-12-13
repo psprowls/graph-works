@@ -231,6 +231,10 @@ unconditionally to `layout.cache_dir / "traces"`. There is no write-side CLI fla
 util trace <file>` (`util_cli/trace.py`) is a read-side renderer for whatever JSONL file the caller
 points it at; it was never wired to a write-side flag and there is nothing to build here.
 
+### `gw-claude` (`claude_launch.py`) — must never stop Claude from starting (D-006)
+
+A separate console command (`gw-claude = gw_cli.claude_launch:run`), not a `gw` verb and not in `ROOT_REGISTRY`. It stands in front of every Claude worker and chat Orca starts, so: standard library only at module level; `gw_cli/__init__.py` stays import-free (a console script imports parent packages before its own code, so anything imported there runs on every start and can break it); anything that needs gw imports lazily inside `apply_loadout`, the single place where a found workspace is acted on, because `_arguments` falls back to the original arguments on any exception. `find_claude` never returns itself, including a `claude` that links to `gw-claude`. POSIX replaces the process (`os.execv`); Windows runs a child and returns its exit code. Tests (`test_claude_launch.py`) run it as a process against a stand-in `claude` on a controlled `PATH`. `worker_handle` (stdlib) decides whether a start can be a worker's (`ORCA_TERMINAL_HANDLE` set; not `-p`/`--print`/`--version`/help/a subcommand); only then does `apply_loadout` import `claude_loadout.py`, which finds the note (`find_note`, a separate step so a lookup by chat id can be added) and applies it (`apply_note`): render the snapshot named by the note, merge its settings into Orca's last `--settings` (text or file, either flag form), write the private settings file via the kernel, add `--plugin-dir`s, insert before `--`, write the receipt. Failures record a fixed sentence, never exception text, because parser errors can quote a settings value. `test_claude_loadout.py` covers the cases as processes.
+
 ### The provenance guard (`provenance.py`)
 
 `warn_if_stale_routing()` warns — through `json_output.diagnostic()`, so on stderr in human mode

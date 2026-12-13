@@ -16,6 +16,7 @@ from typing import Any, Protocol, cast
 
 from gw_kernel.workspace.commits import CommitOutcome
 from gw_kernel.workspace.dispatch import DispatchResolution
+from gw_kernel.workspace.loadout_dispatch import LoadoutDispatch
 from gw_orchestrate.accept_integration import AcceptIntegrationResult
 from gw_orchestrate.asks import AskAnswerResult, AskResult
 from gw_orchestrate.commands import OrchestrateResult
@@ -23,6 +24,7 @@ from gw_orchestrate.dispatch import DispatchFailure, DispatchResult, ObservedPla
 from gw_orchestrate.gate import GateCheckResult, GateRunResult, GateWaitResult, NotifyResult
 from gw_orchestrate.gate_receipts import GateEvidence, UnitEvidence
 from gw_orchestrate.integrate import IntegrateResult
+from gw_orchestrate.loadout_receipt import LoadoutOutcome
 from gw_orchestrate.orca_port import OrcaMessage
 from gw_orchestrate.reroute import RerouteResult
 from gw_orchestrate.stage_advance import StageAdvance
@@ -261,6 +263,13 @@ def descent_payload(result: NextResult) -> dict[str, Any] | None:
     }
 
 
+def _dispatch_loadout(outcome: LoadoutOutcome | None) -> dict[str, Any] | None:
+    """`applied` or `unconfirmed` with its detail and warnings; `None` for a dispatch with no loadout."""
+    if outcome is None:
+        return None
+    return {"outcome": outcome.outcome, "detail": outcome.detail, "warnings": list(outcome.warnings)}
+
+
 def dispatch_payload(resolution: DispatchResolution | DispatchResult) -> dict[str, Any]:
     """Project either the existing dispatch profile or a worker dispatch result.
 
@@ -282,6 +291,7 @@ def dispatch_payload(resolution: DispatchResolution | DispatchResult) -> dict[st
             "recorded": resolution.recorded,
             "probe": resolution.probe,
             "delivery": resolution.delivery,
+            "loadout": _dispatch_loadout(resolution.loadout),
             "record_path": resolution.record_path,
             "failure": _dispatch_failure(resolution.failure),
         }
@@ -294,11 +304,14 @@ def dispatch_payload(resolution: DispatchResolution | DispatchResult) -> dict[st
             "agent": profile.agent,
             "model": profile.model,
             "reasoning_effort": profile.reasoning_effort,
+            # Present only while a rule's loadout is in force, so a workspace without one projects as before.
+            **({} if profile.loadout is None else {"loadout": profile.loadout.name}),
         },
         "provenance": {
             field: {
                 "rule": {"source": origin.rule.source, "index": origin.rule.index, "name": origin.rule.name},
                 "reason": origin.reason,
+                **({} if origin.loadout is None else {"loadout": origin.loadout}),
             }
             for field, origin in resolution.provenance.items()
         },
@@ -569,6 +582,8 @@ def next_payload(result: NextResult, *, bundle_root: Path) -> dict[str, Any]:
         "guidance_file": None if result.guidance_file is None else str(result.guidance_file),
         "repository_notes": list(result.repository_notes),
         "carried_context": _carried_context(result.carried),
+        # Present only while a loadout is in force, so a workspace without one projects as before.
+        **({} if result.loadout is None else {"loadout": _loadout_dispatch(result.loadout)}),
     }
 
 
@@ -1128,6 +1143,18 @@ def _checkpoints(value: object | None) -> dict[str, Any] | None:
     return {"status": view.status, "items": list(view.items)}
 
 
+def _loadout_dispatch(decision: LoadoutDispatch | None) -> dict[str, Any] | None:
+    """Project a dispatch's loadout decision, or null for a dispatch with no loadout. Never an `env` value."""
+    if decision is None:
+        return None
+    return {
+        "name": decision.name,
+        "content_hash": decision.content_hash,
+        "dropped": list(decision.dropped),
+        "warnings": list(decision.warnings),
+    }
+
+
 def orchestrate_payload(result: OrchestrateResult) -> dict[str, Any]:
     return {
         "path": result.path,
@@ -1176,6 +1203,7 @@ def orchestrate_payload(result: OrchestrateResult) -> dict[str, Any]:
                 "merge_target": dispatch.merge_target,
                 "auto_merge": dispatch.auto_merge,
                 "human_checkpoints": _checkpoints(result.plan.human_checkpoints.get(dispatch.key)),
+                "loadout": _loadout_dispatch(result.plan.loadouts.get(dispatch.key)),
                 "prompt": dispatch.prompt,
             }
             for dispatch in result.dispatches

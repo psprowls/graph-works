@@ -1,4 +1,4 @@
-"""`gw work next --file`: auto / path / skip, text summary, exit code unaffected, and `workflow.guidance` off."""
+"""`gw work next --file`: auto / path / skip, text summary, exit code unaffected, guidance off, and the judge."""
 
 from __future__ import annotations
 
@@ -23,7 +23,9 @@ def _seed(workspace: Path, *, ledger: bool = True, guidance: bool = True, phase:
     if guidance:
         workflow = workspace / "workflow.yaml"
         workflow.write_text(
-            "workflow:\n  guidance: 'on'\n" + workflow.read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+            "workflow:\n  guidance: {enabled: true}\n" + workflow.read_text(encoding="utf-8"),
+            encoding="utf-8",
+            newline="\n",
         )
     bundle = workspace / "okf"
     page = bundle / f"{ITEM}.md"
@@ -139,6 +141,65 @@ def test_a_claim_matching_the_design_is_selected_at_plan(workspace: Path) -> Non
     )
 
 
+def _walker_claims(workspace: Path) -> None:
+    claims = workspace / "okf" / "explanations" / "walker.md"
+    claims.parent.mkdir(parents=True, exist_ok=True)
+    claims.write_text(
+        "---\ntype: Explanation\ntitle: Overview\nstatus: stable\nclaims:\n"
+        "  - id: C1\n    claim: The walker parses tokens.\n    about: [pkg:o/r/a]\n"
+        "  - id: C2\n    claim: Unrelated cheese.\n    about: [pkg:o/r/a]\n---\n\n# Overview\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def _judge_on(workspace: Path) -> None:
+    workflow = workspace / "workflow.yaml"
+    text = workflow.read_text(encoding="utf-8").replace("{enabled: true}", "{enabled: true, judge: true}")
+    workflow.write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_a_judged_plan_end_to_end(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _seed(workspace, ledger=False, phase="plan")
+    _walker_claims(workspace)
+    _judge_on(workspace)
+    keys: list[str] = []
+
+    def fake_post(body: dict[str, object], api_key: str, timeout: float) -> object:
+        keys.append(api_key)
+        questions = body["questions"]
+        assert isinstance(questions, dict)
+        scores = {key: 0.92 if "cheese" in str(q) else 0.3 for key, q in questions.items()}
+        return {"answers": {key: {"type": "noul", "noul": value} for key, value in scores.items()}}
+
+    monkeypatch.setattr("gw_pipeline.guidance.judge.post", fake_post)
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "the-key")
+    result = _run(workspace, "--json")
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert keys == ["the-key"]
+    assert payload["guidance_warnings"] == []
+    assert [(e["id"], e["why"], e["score"]) for e in payload["guidance"]] == [("C2", "judged", 0.92)]
+    assert payload["guidance_judged"] is True
+    packet = target.read_text(encoding="utf-8")
+    assert f"{render.JUDGED_SENTENCE}\n\n- Unrelated cheese. ([Overview](/explanations/walker.md), C2)\n" in packet
+    text = _run(workspace, "--refresh-guidance")
+    assert "guidance: 1 selected (judged), " in text.stdout
+
+
+def test_a_judge_with_no_key_warns_and_sends_the_offline_pick(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _seed(workspace, ledger=False, phase="plan")
+    _walker_claims(workspace)
+    _judge_on(workspace)
+    monkeypatch.delenv("AI_GATEWAY_API_KEY", raising=False)
+    result = _run(workspace, "--json")
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["guidance_warnings"] == [assembly.JUDGE_SKIPPED_WARNING]
+    assert [(e["id"], e["why"], e["score"]) for e in payload["guidance"]] == [("C1", "text match", None)]
+    assert payload["guidance_judged"] is False
+
+
 def test_a_tokenizer_failure_sends_guidance_with_null_counts(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = _seed(workspace)
     baseline = _run(workspace, "--json", "--file", "")
@@ -176,7 +237,7 @@ def test_off_by_default_json(workspace: Path) -> None:
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["guidance"] == []
-    assert payload["guidance_warnings"] == ["guidance off (workflow.guidance)"]
+    assert payload["guidance_warnings"] == ["guidance off (workflow.guidance.enabled)"]
     assert "guidance_judged" in payload and payload["guidance_judged"] is None
     assert payload["guidance_warnings"] == [OFF_WARNING]
     assert payload["guidance_file"] is None

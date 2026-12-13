@@ -21,14 +21,16 @@ WALK = "The walker parses tokens from source files."
 ANSWERED = "# Decisions\n\n## D-001 — Which?\nstatus: answered\n\n**Answer:** This one.\n"
 
 
-def _layout(tmp_path: Path, *, guidance: str = "on"):
+def _layout(tmp_path: Path, *, guidance: str = "true"):
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     layout = apply_init(plan_init(repo / ".works", today=TODAY, topic="Next")).layout
     (layout.bundle_dir / "work").mkdir(parents=True, exist_ok=True)
     workflow = layout.root / "workflow.yaml"
     workflow.write_text(
-        f"workflow:\n  guidance: '{guidance}'\n" + workflow.read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+        f"workflow:\n  guidance: {{enabled: {guidance}}}\n" + workflow.read_text(encoding="utf-8"),
+        encoding="utf-8",
+        newline="\n",
     )
     return layout
 
@@ -235,7 +237,7 @@ def test_design_and_finish_keep_nothing_and_ignore_refresh(tmp_path: Path, phase
 
 
 def test_refresh_does_nothing_while_guidance_is_off(tmp_path: Path) -> None:
-    layout = _layout(tmp_path, guidance="off")
+    layout = _layout(tmp_path, guidance="false")
     _item(layout)
     result = _next(layout, refresh=True)
     assert result.guidance is not None and result.guidance.reused is None
@@ -339,7 +341,7 @@ def test_an_empty_packet_leaves_an_explicit_file(tmp_path: Path) -> None:
 
 
 def test_guidance_off_leaves_an_earlier_file(tmp_path: Path) -> None:
-    layout = _layout(tmp_path, guidance="off")
+    layout = _layout(tmp_path, guidance="false")
     _item(layout)
     _text(layout, f"{ITEM}/references/guidance-plan.md", "earlier\n")
     result = _next(layout)
@@ -358,3 +360,61 @@ def test_a_failed_removal_is_a_warning(tmp_path: Path, monkeypatch: pytest.Monke
     result = _next(layout)
     assert result.guidance_file is None
     assert result.guidance.warnings[-1] == f"stale guidance file not removed: {_packet(layout)}: busy"
+
+
+# -- the hosted judge ------------------------------------------------------------
+
+
+def _judge_on(layout) -> None:
+    workflow = layout.root / "workflow.yaml"
+    text = workflow.read_text(encoding="utf-8").replace(
+        "guidance: {enabled: true}", "guidance: {enabled: true, judge: true}"
+    )
+    workflow.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _scored(calls: list[tuple[str, float]]):
+    def sender(body, api_key, timeout):
+        calls.append((api_key, timeout))
+        return {"answers": {key: {"type": "noul", "noul": 0.9} for key in body["questions"]}}
+
+    return sender
+
+
+def test_the_judge_reads_the_key_from_the_environment_run_next_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _world(tmp_path)
+    _judge_on(layout)
+    calls: list[tuple[str, float]] = []
+    monkeypatch.setattr("gw_pipeline.guidance.judge.post", _scored(calls))
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "from-os-environ")  # never read: only the passed mapping is
+    request = GuidanceRequest("auto")
+    result = work.run_next(layout, ITEM, dry_run=False, guidance=request, environ={"AI_GATEWAY_API_KEY": "passed"})
+    assert [key for key, _ in calls] == ["passed"]
+    assert result.guidance.judged is True and _ids(result) == ["C1", "C2"]
+    assert {entry.score for entry in result.guidance.entries} == {0.9}
+
+
+def test_the_judge_with_no_environment_is_skipped_with_the_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _world(tmp_path)
+    _judge_on(layout)
+    calls: list[tuple[str, float]] = []
+    monkeypatch.setattr("gw_pipeline.guidance.judge.post", _scored(calls))
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "from-os-environ")
+    result = _next(layout)
+    assert calls == []
+    assert result.guidance.judged is False and _ids(result) == ["C1"]
+    assert assembly.JUDGE_SKIPPED_WARNING in result.guidance.warnings
+
+
+def test_the_judge_setting_off_never_calls_the_judge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout = _world(tmp_path)
+    calls: list[tuple[str, float]] = []
+    monkeypatch.setattr("gw_pipeline.guidance.judge.post", _scored(calls))
+    result = work.run_next(
+        layout, ITEM, dry_run=False, guidance=GuidanceRequest("auto"), environ={"AI_GATEWAY_API_KEY": "k"}
+    )
+    assert calls == [] and result.guidance.judged is False

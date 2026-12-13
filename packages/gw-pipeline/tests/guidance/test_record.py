@@ -175,8 +175,62 @@ def test_append_log_writes_one_json_line_per_call(tmp_path: Path) -> None:
         "judged": False,
         "judge_latency_ms": None,
         "judge_failure": False,
+        "judge_model": None,
+        "judge_outcome": None,
+        "judge_retries": None,
+        "judge_input_tokens": None,
+        "judge_cost": None,
         "admitted": [{"id": "C1", "page": "explanations/a", "text_score": 2.5, "jev_score": None}],
     }
+
+
+def test_a_judge_attempt_logs_model_outcome_time_retries_tokens_and_cost(tmp_path: Path) -> None:
+    path = tmp_path / "log.jsonl"
+    line = gr.LogLine(
+        at="2026-12-13T00:00:00.000000Z",
+        item_path="work/a",
+        phase="execute",
+        query_hash="h",
+        mode=gr.JUDGED,
+        judged=False,
+        judge_latency_ms=5012.0,
+        judge_failure=True,
+        admitted=(),
+        judge_model="typesafe-ai/jev-1.14.0",
+        judge_outcome="failed: timeout",
+        judge_retries=1,
+        judge_input_tokens=0,
+        judge_cost=0.0,
+    )
+    gr.append_log(path, line)
+    logged = json.loads(path.read_text(encoding="utf-8"))
+    assert {key: logged[key] for key in logged if key.startswith("judge_")} == {
+        "judge_latency_ms": 5012.0,
+        "judge_failure": True,
+        "judge_model": "typesafe-ai/jev-1.14.0",
+        "judge_outcome": "failed: timeout",
+        "judge_retries": 1,
+        "judge_input_tokens": 0,
+        "judge_cost": 0.0,
+    }
+
+
+def test_an_admitted_entry_keeps_its_judge_score(tmp_path: Path) -> None:
+    entry = gr.RecordedEntry("claim", "C1", "explanations/a", "A", "Walk it.", (), score=0.81)
+    record = _record(mode=gr.JUDGED, judged=True, admitted=(entry,))
+    path = tmp_path / "r.json"
+    gr.write_record(path, record)
+    assert gr.read_record(path) == record
+
+
+def test_a_record_written_before_the_judge_reads_with_no_score(tmp_path: Path) -> None:
+    raw = _record().to_json()
+    for entry in raw["admitted"]:
+        del entry["score"]
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    record = gr.read_record(path)
+    assert record is not None and record.admitted[0].score is None
 
 
 def test_guidance_paths_sit_under_the_cache_guidance_directory() -> None:

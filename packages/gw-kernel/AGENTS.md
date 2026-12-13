@@ -174,9 +174,12 @@ path — a foreign version raises `WorkspaceError`), `initialized_at`,
 reads (`repositories.*.path`, `repositories.*.ignore`, `ignore`, `state_gate.*`),
 five `roles.*.<field>` wildcard entries (model/backend/region/max_tokens/max_concurrency
 overrides consumed by `gw_wiki.agent_substrate.roles`), `workflow_config` (the top-level
-pointer naming the workflow file), and the seven `workflow.*` keys
+pointer naming the workflow file), and the eight `workflow.*` keys
 (`auto_drive.max_parallel`/`max_attend`/`supervise_merges`,
-`gate.unit_jobs`/`gate.max_concurrent`, `workspace_commits`, `guidance`), which the catalog
+`gate.unit_jobs`/`gate.max_concurrent`, `workspace_commits`, `guidance.enabled`/`guidance.judge`;
+`workspace/guidance_setting.py` reads both and returns `gw config set`'s consent notices, and
+`workspace/guidance_keys.py` holds their keys, `JUDGE_CONSENT` and the refusal of the old
+`workflow.guidance: on|off` scalar, which `workflow_file.validate_workflow_document` raises), which the catalog
 declares but whose values are homed in the workflow file (`workflow:` block), not
 the manifest; a `workflow.*` key in either manifest layer is refused. So is any key outside the catalog (`manifest.check_unknown_manifest_keys`, a structural walk where `*` matches one mapping key): a hand-edited typo in `workspace.yaml` or `workspace.local.yaml` fails the read naming the file, the key and near misses, instead of its setting silently never applying; `workspace.dir` is `env-only` and refused in a file too. A
 manifest with no `workflow_config` refuses with "run `gw bootstrap`"; a

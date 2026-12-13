@@ -26,7 +26,8 @@ MOVED = (
     "workflow.gate.unit_jobs",
     "workflow.gate.max_concurrent",
     "workflow.workspace_commits",
-    "workflow.guidance",
+    "workflow.guidance.enabled",
+    "workflow.guidance.judge",
 )
 
 

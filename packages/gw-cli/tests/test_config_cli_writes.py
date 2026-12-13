@@ -396,3 +396,69 @@ def test_sync_refuses_invalid_rules_and_leaves_prior_projection_untouched(tmp_pa
     result = runner.invoke(config_app, ["sync", "--workspace", str(root)])
     assert result.exit_code == exit_codes.SCHEMA_MISMATCH
     assert target.read_bytes() == before
+
+
+# -- the guidance settings: consent notices and the old scalar ---------------------
+
+JUDGE = "workflow.guidance.judge"
+
+
+def _set(root: Path, key: str, value: str, *extra: str):
+    return runner.invoke(config_app, ["set", key, value, "--workspace", str(root), *extra])
+
+
+def test_turning_the_judge_on_with_guidance_off_prints_both_notices_to_stderr(tmp_path: Path) -> None:
+    from gw_kernel.workspace.guidance_setting import JUDGE_CONSENT, JUDGE_NO_EFFECT
+
+    root = _workspace(tmp_path)
+    result = _set(root, JUDGE, "true")
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "workflow.guidance.judge = True  (origin: workflow)\n"
+    assert result.stderr == f"{JUDGE_CONSENT}\n{JUDGE_NO_EFFECT}\n"
+
+
+def test_turning_the_judge_on_with_guidance_on_prints_only_the_consent(tmp_path: Path) -> None:
+    from gw_kernel.workspace.guidance_setting import JUDGE_CONSENT
+
+    root = _workspace(tmp_path)
+    _set(root, "workflow.guidance.enabled", "true")
+    result = _set(root, JUDGE, "true", "--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["notices"] == [JUDGE_CONSENT]
+    assert _load(root / "dispatch.yaml")["workflow"] == {"guidance": {"enabled": True, "judge": True}}
+
+
+def test_json_carries_both_notices_and_text_none_for_the_judge_off(tmp_path: Path) -> None:
+    from gw_kernel.workspace.guidance_setting import JUDGE_CONSENT, JUDGE_NO_EFFECT
+
+    root = _workspace(tmp_path)
+    assert json.loads(_set(root, JUDGE, "true", "--json").stdout)["notices"] == [JUDGE_CONSENT, JUDGE_NO_EFFECT]
+    off = _set(root, JUDGE, "false")
+    assert off.exit_code == 0 and off.stderr == ""
+    assert json.loads(_set(root, JUDGE, "false", "--json").stdout)["notices"] == []
+
+
+def test_every_other_key_has_an_empty_notices_array_and_no_stderr(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    text = _set(root, "workflow.auto_drive.max_parallel", "3")
+    assert text.stderr == ""
+    assert json.loads(_set(root, "workflow.guidance.enabled", "true", "--json").stdout)["notices"] == []
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_unset_removes_the_old_guidance_scalar(tmp_path: Path, local: bool) -> None:
+    root = _workspace(tmp_path)
+    target = root / ("dispatch.local.yaml" if local else "dispatch.yaml")
+    original = target.read_text(encoding="utf-8") if target.exists() else ""
+    target.write_text(original + "workflow:\n  guidance: 'on'\n", encoding="utf-8")
+    refused = runner.invoke(config_app, ["get", "workflow.guidance.enabled", "--workspace", str(root)])
+    assert refused.exit_code == exit_codes.SCHEMA_MISMATCH
+    assert "workflow.guidance: on|off was replaced by workflow.guidance.enabled (true/false)" in refused.output
+    listed = runner.invoke(config_app, ["list", "--workspace", str(root)])
+    assert listed.exit_code == exit_codes.SCHEMA_MISMATCH and "was replaced by" in listed.output
+    args = ["unset", "workflow.guidance", "--workspace", str(root), *(["--local"] if local else [])]
+    result = runner.invoke(config_app, args)
+    assert result.exit_code == 0, result.output
+    assert "workflow" not in _load(target)
+    after = runner.invoke(config_app, ["get", "workflow.guidance.enabled", "--workspace", str(root), "--json"])
+    assert after.exit_code == 0 and json.loads(after.stdout)["value"] is False

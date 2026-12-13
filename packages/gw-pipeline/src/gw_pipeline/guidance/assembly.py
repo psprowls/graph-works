@@ -13,7 +13,7 @@ fails, guidance is still sent, with no counts at all and one warning (D-004).
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,12 +28,16 @@ from tokens_io import count_tokens
 from work_tracker_okf.items import WorkItem, item_index
 from work_tracker_okf.pipeline import EXECUTE
 
+from gw_pipeline.guidance import judge as judge_module
+from gw_pipeline.guidance.judge import KEY_VARIABLE, Clock, JudgeOutcome, Sender, admit, entry_text
 from gw_pipeline.guidance.ledger import MISSING_ANSWER_WARNING, ledger_candidates
 from gw_pipeline.guidance.record import (
     GUIDANCE_SELECTOR_VERSION,
+    JUDGED,
     OFFLINE,
     GuidanceRecord,
     LogLine,
+    Mode,
     RecordedCandidate,
     RecordedEntry,
     RecordError,
@@ -49,10 +53,20 @@ from gw_pipeline.guidance.render import (
     claim_block,
     render_guidance,
 )
-from gw_pipeline.guidance.selection import SELECTING_STAGES, TEXT_MATCH, Selection, select, stage_query
+from gw_pipeline.guidance.selection import (
+    SELECTING_STAGES,
+    TEXT_MATCH,
+    Selection,
+    SelectionCandidate,
+    select,
+    stage_query,
+)
 from gw_pipeline.members import confined_member
 
 __all__ = [
+    "JUDGED_WHY",
+    "JUDGE_FAILED_WARNING",
+    "JUDGE_SKIPPED_WARNING",
     "MISSING_ANSWER_WARNING",
     "NO_REPO_WARNING",
     "NO_TEXT_WARNING",
@@ -61,6 +75,7 @@ __all__ = [
     "TOKENS_UNAVAILABLE_WARNING",
     "Guidance",
     "GuidanceEntry",
+    "JudgeRequest",
     "SelectedHalf",
     "TokenCounter",
     "assemble_guidance",
@@ -80,6 +95,14 @@ TOKENS_UNAVAILABLE_WARNING: Final = "token counting failed: {cause}; guidance se
 RECORD_UNUSABLE_WARNING: Final = "guidance record {path} unusable ({cause}); selection recomputed and overwritten"
 RECORD_NOT_WRITTEN_WARNING: Final = "guidance record not written: {path}: {cause}"
 LOG_NOT_WRITTEN_WARNING: Final = "guidance log not appended: {path}: {cause}"
+#: The judge's two warnings (D-009); neither changes routing or the exit code.
+JUDGE_SKIPPED_WARNING: Final = (
+    "judge skipped: AI_GATEWAY_API_KEY is not set; sent the offline top 3, not judged "
+    "(set workflow.guidance.judge: false in the local workflow file to stop this)"
+)
+JUDGE_FAILED_WARNING: Final = "judge failed ({reason}); sent the offline top 3, not judged"
+#: The `why` of an entry the judge admitted.
+JUDGED_WHY: Final = "judged"
 #: A repository file path named in backticks in a plan document.
 _PLAN_PATH: Final = re.compile(r"`([\w./\-]+/[\w.\-]+\.\w+)")
 
@@ -118,6 +141,17 @@ class Guidance:
     #: the selected half came from the stage's kept record, False when it was
     #: computed this run.
     reused: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class JudgeRequest:
+    """The judge setting is on. *environ* is the environment the caller passed;
+    only `AI_GATEWAY_API_KEY` is read from it (D-002). *sender* and *clock*
+    default to `judge.post`, looked up at call time, and the monotonic clock."""
+
+    environ: Mapping[str, str]
+    sender: Sender | None = None
+    clock: Clock | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,31 +236,43 @@ def _title(document: Document | None, fallback: str) -> str:
     return title if isinstance(title, str) and title.strip() else fallback
 
 
+def _recorded(chosen: SelectionCandidate, score: float | None = None) -> RecordedEntry:
+    return RecordedEntry(
+        kind=chosen.row.kind,
+        id=chosen.row.id,
+        page=chosen.row.page,
+        title=chosen.title,
+        claim=chosen.row.claim,
+        constrains=tuple(chosen.row.constrains),
+        score=score,
+    )
+
+
 def selected_half(selection: Selection, *, judged: bool = False) -> SelectedHalf:
     """The selected half of a fresh *selection*: its admitted entries, in rank order."""
-    entries = tuple(
-        RecordedEntry(
-            kind=chosen.row.kind,
-            id=chosen.row.id,
-            page=chosen.row.page,
-            title=chosen.title,
-            claim=chosen.row.claim,
-            constrains=tuple(chosen.row.constrains),
-        )
-        for chosen in selection.admitted
-    )
-    return SelectedHalf(entries, judged)
+    return SelectedHalf(tuple(_recorded(chosen) for chosen in selection.admitted), judged)
+
+
+def judged_half(selection: Selection, scores: Mapping[int, float]) -> SelectedHalf:
+    """The judge's selected half: `judge.admit` over *scores*, each entry carrying its score.
+
+    *scores* is keyed by index into `selection.candidates`, which is offline
+    rank order (`_judge` sends the texts in that order), so `admit`'s tie-break
+    by index is the tie-break by offline rank D-006 asks for.
+    """
+    return SelectedHalf(tuple(_recorded(selection.candidates[index], scores[index]) for index in admit(scores)), True)
 
 
 def selected_candidates(selected: SelectedHalf | Selection, count: TokenCounter | None = None) -> list[Candidate]:
-    """The admitted claims and ADR decisions of *selected*, in rank order, unscored."""
+    """The admitted claims and ADR decisions of *selected*, in packet order, each with its judge score if any."""
     count = count if count is not None else TokenCounter()
     half = selected_half(selected) if isinstance(selected, Selection) else selected
     candidates: list[Candidate] = []
     for chosen in half.entries:
         path = _member_link(chosen.page)
         text = claim_block(chosen.id, chosen.claim, chosen.constrains, title=chosen.title, path=path)
-        entry = GuidanceEntry(chosen.kind, path, chosen.id, TEXT_MATCH, text, count(text))
+        why = TEXT_MATCH if chosen.score is None else JUDGED_WHY
+        entry = GuidanceEntry(chosen.kind, path, chosen.id, why, text, count(text), chosen.score)
         candidates.append(Candidate("selected", None, entry))
     return candidates
 
@@ -281,6 +327,11 @@ class _Kept:
     log_path: Path | None
     refresh: bool
     now: datetime
+    judge: JudgeRequest | None = None
+
+    @property
+    def mode(self) -> Mode:
+        return OFFLINE if self.judge is None else JUDGED
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,25 +350,47 @@ def _stamp(now: datetime) -> str:
     return now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def _record_of(selection: Selection, digest: str, at: str) -> GuidanceRecord:
+def _record_of(
+    selection: Selection, half: SelectedHalf, digest: str, at: str, mode: Mode, scores: Mapping[int, float] | None
+) -> GuidanceRecord:
+    """The record of one computation: every candidate's text-match score beside its judge score, if judged."""
+    chosen = {(entry.page, entry.id) for entry in half.entries}
     return GuidanceRecord(
         selector_version=GUIDANCE_SELECTOR_VERSION,
         query_hash=digest,
-        mode=OFFLINE,
-        judged=False,
+        mode=mode,
+        judged=half.judged,
         computed_at=at,
-        admitted=selected_half(selection).entries,
+        admitted=half.entries,
         candidates=tuple(
-            RecordedCandidate(c.row.id, c.row.page, c.score, None, c.admitted) for c in selection.candidates
+            RecordedCandidate(
+                c.row.id,
+                c.row.page,
+                c.score,
+                None if scores is None else scores[index],
+                (c.row.page, c.row.id) in chosen,
+            )
+            for index, c in enumerate(selection.candidates)
         ),
     )
 
 
-def _keep(kept: _Kept, item: WorkItem, phase: str, selection: Selection, digest: str) -> list[str]:
-    """Overwrite the stage's record and log the computation; a warning per failure (D-004, D-007)."""
+def _keep(
+    kept: _Kept,
+    item: WorkItem,
+    phase: str,
+    record: GuidanceRecord,
+    outcome: JudgeOutcome | None,
+) -> list[str]:
+    """Log the computation, and overwrite the stage's record unless a judge that should have run did not.
+
+    A failed or skipped judge is logged but not kept, so the next run in the
+    stage tries the judge again (one packet per stage D-002). A warning per
+    failure to write (D-004, D-007).
+    """
     warnings: list[str] = []
-    record = _record_of(selection, digest, _stamp(kept.now))
-    if kept.records_dir is not None:
+    keep = outcome is None or outcome.status == "judged"
+    if kept.records_dir is not None and keep:
         path = record_path(kept.records_dir, item.path, phase)
         try:
             write_record(path, record)
@@ -328,12 +401,17 @@ def _keep(kept: _Kept, item: WorkItem, phase: str, selection: Selection, digest:
             at=record.computed_at,
             item_path=item.path,
             phase=phase,
-            query_hash=digest,
+            query_hash=record.query_hash,
             mode=record.mode,
             judged=record.judged,
-            judge_latency_ms=None,
-            judge_failure=False,
+            judge_latency_ms=None if outcome is None else outcome.wall_ms,
+            judge_failure=outcome is not None and outcome.status != "judged",
             admitted=tuple(c for c in record.candidates if c.admitted),
+            judge_model=None if outcome is None else outcome.model,
+            judge_outcome=None if outcome is None else outcome.outcome,
+            judge_retries=None if outcome is None else outcome.retries,
+            judge_input_tokens=None if outcome is None else outcome.input_tokens,
+            judge_cost=None if outcome is None else outcome.cost,
         )
         try:
             append_log(kept.log_path, line)
@@ -351,9 +429,34 @@ def _reusable(kept: _Kept, item: WorkItem, phase: str, digest: str) -> tuple[Gui
         record = read_record(path)
     except RecordError as exc:
         return None, [RECORD_UNUSABLE_WARNING.format(path=path, cause=exc)]
-    if record is not None and record.matches(query_hash=digest, mode=OFFLINE):
+    # With the judge on, only a judged record is reused (one packet per stage D-002).
+    if (
+        record is not None
+        and record.matches(query_hash=digest, mode=kept.mode)
+        and (kept.judge is None or record.judged)
+    ):
         return record, []
     return None, []
+
+
+def _judge(kept: _Kept, phase: str, selection: Selection) -> JudgeOutcome:
+    """Ask the judge to score every candidate of *selection*, zero text-match ones included (D-006)."""
+    assert kept.judge is not None
+    texts = [entry_text(candidate.title, candidate.row.claim) for candidate in selection.candidates]
+    return judge_module.judge(
+        phase,
+        selection.query,
+        texts,
+        api_key=kept.judge.environ.get(KEY_VARIABLE),
+        sender=kept.judge.sender,
+        clock=kept.judge.clock,
+    )
+
+
+def _judge_warning(outcome: JudgeOutcome) -> str:
+    if outcome.status == "skipped":
+        return JUDGE_SKIPPED_WARNING
+    return JUDGE_FAILED_WARNING.format(reason=outcome.reason)
 
 
 def _select_claims(
@@ -396,8 +499,21 @@ def _select_claims(
         warnings.append(SKIPPED_CLAIMS_WARNING.format(count=len(refresh.skipped)))
     titles = {row.page: _title(bundle.concepts.get(row.page), row.page) for row in rows}
     selection = select(rows, titles, repo=repo, stage=phase, query=query)
-    warnings.extend(_keep(kept, item, phase, selection, digest))
-    return _Selected(selection, selected_half(selection), False, warnings)
+    half = selected_half(selection)
+    outcome: JudgeOutcome | None = None
+    scores: Mapping[int, float] | None = None
+    mode = OFFLINE
+    if kept.judge is not None and selection.candidates:
+        outcome = _judge(kept, phase, selection)
+        mode = JUDGED
+        if outcome.scores is not None:
+            scores = outcome.scores
+            half = judged_half(selection, scores)
+        else:
+            warnings.append(_judge_warning(outcome))
+    record = _record_of(selection, half, digest, _stamp(kept.now), mode, scores)
+    warnings.extend(_keep(kept, item, phase, record, outcome))
+    return _Selected(selection, half, False, warnings)
 
 
 def assemble_guidance(
@@ -411,6 +527,7 @@ def assemble_guidance(
     log_path: Path | None = None,
     refresh: bool = False,
     now: datetime | None = None,
+    judge: JudgeRequest | None = None,
 ) -> Guidance:
     """The answered ledger decisions that bind *item* at *phase*, then the selected claims.
     Never raises for a content reason, a read failure or a tokenizer failure.
@@ -426,9 +543,15 @@ def assemble_guidance(
     reused while its key matches; *refresh* selects again and overwrites it.
     With *log_path*, every computation appends one line there. *now* stamps
     both; it defaults to the clock.
+
+    With *judge* (the judge setting is on), plan and execute ask the hosted
+    judge to score every candidate once selection has run with at least one,
+    and admit `judge.admit`'s entries; when it cannot run (no key, a failure),
+    the offline top three are sent with one warning and the result is not kept.
+    Design, finish and a stage whose selection was skipped make no call.
     """
     count = TokenCounter()
-    kept = _Kept(records_dir, log_path, refresh, now if now is not None else datetime.now(UTC))
+    kept = _Kept(records_dir, log_path, refresh, now if now is not None else datetime.now(UTC), judge)
     chosen = _select_claims(layout, bundle, items, item, phase, kept)
     warnings = chosen.warnings
     ledger, ledger_warnings = ledger_candidates(bundle.root, items, item, stage=phase, count=count)

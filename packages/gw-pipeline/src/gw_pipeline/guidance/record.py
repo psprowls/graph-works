@@ -28,6 +28,7 @@ from typing import Any, Final, Literal
 __all__ = [
     "GUIDANCE_SELECTOR_VERSION",
     "GUIDANCE_SUBDIR",
+    "JUDGED",
     "LOG_NAME",
     "OFFLINE",
     "RECORDS_SUBDIR",
@@ -52,7 +53,8 @@ RECORD_SCHEMA_VERSION: Final = 1
 #: Bumped by hand whenever selection or admission changes (the cap, the floor,
 #: the scorer, a pinned judge version): what changed is not part of the
 #: content key, so nothing else would retire a record made the old way. Modelled
-#: on `gw_kernel.guidance.claims.CLAIMS_SCHEMA_VERSION`.
+#: on `gw_kernel.guidance.claims.CLAIMS_SCHEMA_VERSION`. Pinned beside
+#: `judge.JUDGE_MODEL` by a test, so a model bump cannot land without it (D-012).
 GUIDANCE_SELECTOR_VERSION: Final = 1
 #: The cache's guidance directory, and the record directory and log inside it.
 GUIDANCE_SUBDIR: Final = "guidance"
@@ -60,8 +62,10 @@ RECORDS_SUBDIR: Final = "records"
 LOG_NAME: Final = "log.jsonl"
 
 Mode = Literal["offline", "judged"]
-#: The only mode until the hosted judge lands (D-013).
+#: The record's mode: `offline` when the judge setting is off, `judged` when it
+#: is on. A judged-mode record is kept only when the judge's result was used.
 OFFLINE: Final[Mode] = "offline"
+JUDGED: Final[Mode] = "judged"
 _MODES: Final = frozenset(("offline", "judged"))
 
 
@@ -79,6 +83,8 @@ class RecordedEntry:
     title: str
     claim: str
     constrains: tuple[str, ...]
+    #: The judge's 0 to 1 score when the judge admitted it; `None` for a text-match entry.
+    score: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +134,7 @@ class GuidanceRecord:
                     "title": entry.title,
                     "claim": entry.claim,
                     "constrains": list(entry.constrains),
+                    "score": entry.score,
                 }
                 for entry in self.admitted
             ],
@@ -147,7 +154,7 @@ class GuidanceRecord:
         return cls(
             selector_version=_int(data, "selector_version"),
             query_hash=_str(data, "query_hash"),
-            mode=OFFLINE if mode == "offline" else "judged",
+            mode=OFFLINE if mode == "offline" else JUDGED,
             judged=_bool(data, "judged"),
             computed_at=_str(data, "computed_at"),
             admitted=tuple(_entry(item) for item in _list(data, "admitted")),
@@ -168,6 +175,14 @@ class LogLine:
     judge_latency_ms: float | None
     judge_failure: bool
     admitted: tuple[RecordedCandidate, ...]
+    #: The judge attempt, all `None` when the judge setting is off (D-010): the
+    #: pinned model, `judged` / `failed: <reason>` / `skipped: no key`, the retry
+    #: count, and input tokens and cost summed over requests.
+    judge_model: str | None = None
+    judge_outcome: str | None = None
+    judge_retries: int | None = None
+    judge_input_tokens: int | None = None
+    judge_cost: float | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -179,6 +194,11 @@ class LogLine:
             "judged": self.judged,
             "judge_latency_ms": self.judge_latency_ms,
             "judge_failure": self.judge_failure,
+            "judge_model": self.judge_model,
+            "judge_outcome": self.judge_outcome,
+            "judge_retries": self.judge_retries,
+            "judge_input_tokens": self.judge_input_tokens,
+            "judge_cost": self.judge_cost,
             "admitted": [candidate.scores() for candidate in self.admitted],
         }
 
@@ -308,6 +328,8 @@ def _entry(raw: object) -> RecordedEntry:
         title=_str(data, "title"),
         claim=_str(data, "claim"),
         constrains=tuple(str(item) for item in constrains),
+        # Absent in a record written before the judge: a text-match entry.
+        score=_float(data, "score", nullable=True) if "score" in data else None,
     )
 
 

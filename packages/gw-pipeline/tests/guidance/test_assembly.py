@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from gw_kernel.workspace.errors import WorkspaceConfigError
 from gw_kernel.workspace.init import apply_init, plan_init
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_pipeline.guidance import assembly as ga
-from gw_pipeline.guidance.render import NOT_JUDGED_SENTENCE, Candidate, GuidanceEntry
+from gw_pipeline.guidance.render import JUDGED_SENTENCE, NOT_JUDGED_SENTENCE, Candidate, GuidanceEntry
 from gw_pipeline.guidance.selection import select
 from okf_io import load_bundle
 from tokens_io import count_tokens
@@ -629,3 +630,193 @@ def test_the_written_plan_packet_has_the_settled_shape(tmp_path: Path) -> None:
         f"{NOT_JUDGED_SENTENCE}\n\n"
         "- The walker parses tokens. ([A](/explanations/a.md), C1)\n"
     )
+
+
+# -- the hosted judge ----------------------------------------------------------
+
+KEY = {"AI_GATEWAY_API_KEY": "k"}
+
+
+class _Sender:
+    """A fake judge sender scoring each entry by a word in its text; records every body."""
+
+    def __init__(self, scores: dict[str, float] | None = None, *, fail: Exception | None = None) -> None:
+        self.scores = scores or {}
+        self.fail = fail
+        self.bodies: list[dict[str, object]] = []
+
+    def __call__(self, body: dict[str, object], api_key: str, timeout: float) -> object:
+        self.bodies.append(body)
+        if self.fail is not None:
+            raise self.fail
+        questions = body["questions"]
+        assert isinstance(questions, dict)
+        answers = {}
+        for key, question in questions.items():
+            text = question["instructions"]
+            score = next((value for word, value in self.scores.items() if word in text), 0.1)
+            answers[key] = {"type": "noul", "noul": score}
+        return {"answers": answers, "usage": {"input_tokens": 100}, "provider_metadata": {"gateway": {"cost": "0.5"}}}
+
+
+def _judged(
+    layout: WorkspaceLayout,
+    sender: _Sender,
+    phase: str = "plan",
+    environ: dict[str, str] | None = None,
+) -> ga.Guidance:
+    bundle, items, leaf = _load(layout)
+    records, log = layout.cache_dir / "guidance" / "records", layout.cache_dir / "guidance" / "log.jsonl"
+    request = ga.JudgeRequest(KEY if environ is None else environ, sender=sender)
+    return ga.assemble_guidance(
+        layout, bundle, items, leaf, phase=phase, records_dir=records, log_path=log, judge=request
+    )
+
+
+def _log(layout: WorkspaceLayout) -> list[dict[str, object]]:
+    path = layout.cache_dir / "guidance" / "log.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _record_file(layout: WorkspaceLayout, phase: str = "plan") -> Path:
+    return layout.cache_dir / "guidance" / "records" / LEAF / f"{phase}.json"
+
+
+FIVE = (
+    ("C1", "The walker parses tokens."),
+    ("C2", "The walker skips files."),
+    ("C3", "The walker emits tokens."),
+    ("C4", "The walker parses source."),
+    ("C5", "Unrelated cheese."),
+)
+
+
+@pytest.mark.parametrize("phase", ["plan", "execute"])
+def test_the_judge_admits_by_score_with_scores_and_the_judged_marker(tmp_path: Path, phase: str) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout)
+    _claims(layout, *FIVE)
+    sender = _Sender({"cheese": 0.9, "skips": 0.65, "emits": 0.6499, "parses source": 0.7})
+    g = _judged(layout, sender, phase)
+    selected = [e for e in g.entries if e.kind != "ledger"]
+    assert [(e.id, e.score, e.why) for e in selected] == [
+        ("C5", 0.9, "judged"),
+        ("C4", 0.7, "judged"),
+        ("C2", 0.65, "judged"),
+    ]
+    assert [e.kind for e in g.entries[:2]] == ["ledger", "ledger"]
+    assert g.judged is True and g.reused is False
+    assert JUDGED_SENTENCE in g.rendered and NOT_JUDGED_SENTENCE not in g.rendered
+    body = sender.bodies[0]
+    assert body["state"]["stage"].startswith(f"{phase}: ")  # type: ignore[index]
+    assert len(body["questions"]) == 5  # type: ignore[arg-type]
+    assert "(A) Unrelated cheese." in str(body["questions"])  # a zero text-match candidate is scored too
+    assert _notes(g) == ()
+
+
+def test_a_judged_record_keeps_both_scores_and_is_reused(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _design(layout)
+    _claims(layout, *FIVE)
+    sender = _Sender({"cheese": 0.9})
+    first = _judged(layout, sender)
+    record = json.loads(_record_file(layout).read_text(encoding="utf-8"))
+    assert (record["mode"], record["judged"]) == ("judged", True)
+    assert record["admitted"][0]["id"] == "C5" and record["admitted"][0]["score"] == 0.9
+    by_id = {c["id"]: c for c in record["candidates"]}
+    assert by_id["C5"]["jev_score"] == 0.9 and by_id["C5"]["text_score"] == 0.0 and by_id["C5"]["admitted"]
+    assert by_id["C1"]["jev_score"] == 0.1 and by_id["C1"]["text_score"] > 0 and not by_id["C1"]["admitted"]
+    second = _judged(layout, sender)
+    assert len(sender.bodies) == 1  # reused, not judged again
+    assert second.reused is True and second.judged is True and second.entries == first.entries
+    (line,) = _log(layout)
+    assert line["judge_model"] == "typesafe-ai/jev-1.14.0" and line["judge_outcome"] == "judged"
+    assert (line["judge_retries"], line["judge_input_tokens"], line["judge_cost"]) == (0, 100, 0.5)
+    assert line["judge_failure"] is False and line["mode"] == "judged" and line["judged"] is True
+
+
+def test_nothing_above_the_floor_is_a_judged_empty_result_and_is_kept(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _design(layout)
+    _claims(layout, *FIVE)
+    sender = _Sender()
+    g = _judged(layout, sender)
+    assert g.judged is True and g.entries == () and g.rendered == ""
+    assert _judged(layout, sender).reused is True and len(sender.bodies) == 1
+
+
+def test_no_key_sends_the_offline_top_three_and_is_not_kept(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout)
+    _claims(layout, *FIVE)
+    sender = _Sender({"cheese": 0.9})
+    g = _judged(layout, sender, environ={"AI_GATEWAY_API_KEY": ""})
+    assert sender.bodies == []
+    assert g.judged is False and [e.why for e in g.entries if e.kind != "ledger"] == ["text match"] * 3
+    assert [e.kind for e in g.entries[:2]] == ["ledger", "ledger"]
+    assert ga.JUDGE_SKIPPED_WARNING in g.warnings
+    assert ga.JUDGE_SKIPPED_WARNING == (
+        "judge skipped: AI_GATEWAY_API_KEY is not set; sent the offline top 3, not judged "
+        "(set workflow.guidance.judge: false in the local workflow file to stop this)"
+    )
+    assert not _record_file(layout).exists()
+    (line,) = _log(layout)
+    assert (line["judge_outcome"], line["judge_failure"], line["judged"]) == ("skipped: no key", True, False)
+    assert _judged(layout, sender, environ={}).reused is False  # tried again next run
+
+
+def test_a_failed_judge_falls_back_with_the_reason_and_is_tried_again(tmp_path: Path) -> None:
+    from gw_pipeline.guidance.judge import SendError
+
+    layout = _ws(tmp_path)
+    _ledger_world(layout.bundle_dir)
+    _design(layout)
+    _claims(layout, *FIVE)
+    failing = _Sender(fail=SendError("http 503", retryable=True))
+    g = _judged(layout, failing)
+    assert len(failing.bodies) == 2  # the one retry
+    assert "judge failed (http 503); sent the offline top 3, not judged" in g.warnings
+    assert g.judged is False and len([e for e in g.entries if e.kind == "ledger"]) == 2
+    assert len([e for e in g.entries if e.kind != "ledger"]) == 3
+    assert not _record_file(layout).exists()
+    assert _log(layout)[0]["judge_outcome"] == "failed: http 503" and _log(layout)[0]["judge_retries"] == 1
+    working = _Sender({"cheese": 0.9})
+    assert _judged(layout, working).judged is True and len(working.bodies) == 1
+
+
+def test_an_offline_record_is_not_reused_once_the_judge_is_on(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _design(layout)
+    _claims(layout, *FIVE)
+    bundle, items, leaf = _load(layout)
+    records, log = layout.cache_dir / "guidance" / "records", layout.cache_dir / "guidance" / "log.jsonl"
+    ga.assemble_guidance(layout, bundle, items, leaf, phase="plan", records_dir=records, log_path=log)
+    sender = _Sender({"cheese": 0.9})
+    assert _judged(layout, sender).reused is False and len(sender.bodies) == 1
+
+
+@pytest.mark.parametrize("phase", ["design", "finish"])
+def test_design_and_finish_make_no_judge_call(tmp_path: Path, phase: str) -> None:
+    layout = _ws(tmp_path)
+    _design(layout)
+    _claims(layout, *FIVE)
+    sender = _Sender()
+    assert _judged(layout, sender, phase).judged is None and sender.bodies == []
+
+
+def test_no_document_makes_no_judge_call(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _documents(layout)
+    _claims(layout, *FIVE)
+    sender = _Sender()
+    assert _judged(layout, sender).judged is None and sender.bodies == []
+
+
+def test_no_candidates_makes_no_judge_call(tmp_path: Path) -> None:
+    layout = _ws(tmp_path)
+    _design(layout)
+    sender = _Sender()
+    g = _judged(layout, sender)
+    assert sender.bodies == [] and g.judged is False and g.entries == ()

@@ -329,14 +329,32 @@
       "shadowed": null
     },
     {
-      "key": "workflow.guidance",
-      "value": "off",
+      "key": "workflow.guidance.enabled",
+      "value": false,
       "origin": "default",
       "entry": {
-        "key": "workflow.guidance",
-        "type": "str",
-        "default": "off",
-        "description": "Whether `gw work next` assembles guidance and writes `references/guidance-<phase>.md`: `on` or `off` (the default). When off, the JSON carries empty guidance and one `guidance off (workflow.guidance)` warning, and `--file` is ignored.",
+        "key": "workflow.guidance.enabled",
+        "type": "bool",
+        "default": false,
+        "description": "Whether `gw work next` computes a guidance packet and writes `references/guidance-<phase>.md`. When false (the default), the JSON carries empty guidance and one `guidance off (workflow.guidance.enabled)` warning, and `--file` is ignored.",
+        "kind": "manifest",
+        "env_var": null,
+        "allowed": [],
+        "secret": false,
+        "write_policy": "writable",
+        "write_hint": null
+      },
+      "shadowed": null
+    },
+    {
+      "key": "workflow.guidance.judge",
+      "value": false,
+      "origin": "default",
+      "entry": {
+        "key": "workflow.guidance.judge",
+        "type": "bool",
+        "default": false,
+        "description": "Whether plan and execute ask the hosted judge (default false); setting it to true is the consent to this: Sends this workspace's text to outside services. At plan and execute, `gw work next` sends the work item's title, description, tags, type and affects, its full design document, the file paths named in its plan (at execute), and the text and page title of every live claim and ADR decision about its repository. It goes to TypeSafe's Jev model through Vercel AI Gateway, billed to your `AI_GATEWAY_API_KEY`. Source files, ledger decisions and transcripts are not sent, but anything quoted in a design document is. Those companies' own terms govern what they keep.",
         "kind": "manifest",
         "env_var": null,
         "allowed": [],

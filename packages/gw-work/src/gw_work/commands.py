@@ -87,7 +87,7 @@ from gw_kernel.workspace.dispatch import (
 from gw_kernel.workspace.dispatch_artifacts import missing_design_source, routing_items
 from gw_kernel.workspace.dispatch_config import DispatchConfig, load_dispatch_config
 from gw_kernel.workspace.errors import WorkspaceError
-from gw_kernel.workspace.guidance_setting import guidance_enabled
+from gw_kernel.workspace.guidance_setting import guidance_settings
 from gw_kernel.workspace.lane_facts import gather_lane_facts, has_lane_pages, repository_notes, runner
 from gw_kernel.workspace.layout import WorkspaceLayout
 from gw_kernel.workspace.lint_repos import LintRepositories, work_lane_rules
@@ -106,7 +106,13 @@ from gw_pipeline.decision_owner import planned_write as _planned_write
 from gw_pipeline.decision_owner import write_plan as _write_plan
 from gw_pipeline.execute_return import pending_return
 from gw_pipeline.finish import FinishTarget, code_item_repo, descendant_receipt_repos, resolve_finish_targets
-from gw_pipeline.guidance.assembly import Guidance, assemble_guidance, remove_guidance, write_guidance
+from gw_pipeline.guidance.assembly import (
+    Guidance,
+    JudgeRequest,
+    assemble_guidance,
+    remove_guidance,
+    write_guidance,
+)
 from gw_pipeline.guidance.record import guidance_paths
 from gw_pipeline.landed import LandedMemo, stale_spec_for
 from gw_pipeline.mutate import Planned, Proposal, Round, apply_proposal, mutate
@@ -869,8 +875,8 @@ class GuidanceRequest:
     refresh: bool = False
 
 
-OFF_WARNING = "guidance off (workflow.guidance)"
-"""The one warning `run_next` returns when `workflow.guidance` is off."""
+OFF_WARNING = "guidance off (workflow.guidance.enabled)"
+"""The one warning `run_next` returns when `workflow.guidance.enabled` is false."""
 
 
 def _with_guidance(
@@ -879,6 +885,7 @@ def _with_guidance(
     bundle: Bundle,
     items: Sequence[WorkItem],
     request: GuidanceRequest | None,
+    environ: Mapping[str, str] | None = None,
 ) -> NextResult:
     """Assemble for the selected leaf at the dispatched stage -- only for a usable
     dispatch (the same test `next_payload` uses to null `action`).
@@ -887,10 +894,12 @@ def _with_guidance(
     on its own, a failed token count included (it sends guidance without
     counts); any `OSError` or `ValueError` that still escapes it becomes an
     empty `Guidance` carrying one warning, and no file is written.
-    `workflow.guidance: off` (the default) short-circuits both assembly and the
-    write, whatever the request's target, returning an empty `Guidance`
-    carrying `OFF_WARNING` and changing no file (D-012); an invalid value
-    raises `WorkspaceError`.
+    `workflow.guidance.enabled: false` (the default) short-circuits both assembly
+    and the write, whatever the request's target, returning an empty `Guidance`
+    carrying `OFF_WARNING` and changing no file (D-012); an invalid value, or
+    the old `workflow.guidance` scalar, raises `WorkspaceError`. With
+    `workflow.guidance.judge` also on, assembly asks the hosted judge, reading
+    only `AI_GATEWAY_API_KEY` from *environ*.
 
     At plan and execute the selected half is kept per stage under
     `<cache_dir>/guidance/records/` and reused while its key matches; every
@@ -909,7 +918,8 @@ def _with_guidance(
     if item is None:
         return result
     phase = dispatch.stage
-    if not guidance_enabled(layout):
+    settings = guidance_settings(layout)
+    if not settings.enabled:
         return replace(result, guidance=Guidance(phase, (), (OFF_WARNING,), "", 0), guidance_file=None)
     records_dir, log_path = guidance_paths(layout.cache_dir)
     try:
@@ -922,6 +932,7 @@ def _with_guidance(
             records_dir=records_dir,
             log_path=log_path,
             refresh=request.refresh,
+            judge=JudgeRequest(environ or {}) if settings.judge else None,
         )
     except (OSError, ValueError) as exc:
         unavailable = Guidance(phase, (), (f"guidance unavailable: {exc}",), "", 0)
@@ -1024,6 +1035,7 @@ def run_next(
     descend: bool = False,
     dry_run: bool = True,
     guidance: GuidanceRequest | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> NextResult:
     """Route with the workspace pipeline.path and optionally descend to *path*'s leaf.
 
@@ -1036,12 +1048,15 @@ def run_next(
     standalone CLI.
 
     Writes: the canonical design-source repair (applied branch only) and,
-    only when *guidance* is passed and `workflow.guidance` is `on`, the assembled guidance file (when it
+    only when *guidance* is passed and `workflow.guidance.enabled` is true, the assembled guidance file (when it
     admitted anything and has a target) plus the claims cache under
     `<cache_dir>/claims/`. With no *guidance* request it writes exactly what it
     always did; `test_run_next.py` and `test_run_next_guidance.py` pin both.
     The carried-context frame (`NextResult.carried`) is read-only and assembled
     on every call for a usable dispatch.
+    *environ* is the caller's environment (the CLI passes `os.environ`); only
+    the hosted judge reads it, and only `AI_GATEWAY_API_KEY` (D-002). `None`
+    is an empty one: no key, so a judge that is on is skipped with a warning.
     `path` / `artifacts` report the resolved path and every configured stage artifact;
     both are empty for terminal, invalid or unreadable-config items.
     """
@@ -1057,7 +1072,7 @@ def run_next(
             preview, dispatch_resolution=resolution, dispatch_preflight=preview.dispatch_preflight or preflight
         )
         items: Sequence[WorkItem] = load_items(bundle)
-        guided = _with_guidance(layout, resolved, bundle, items if guidance else (), guidance)
+        guided = _with_guidance(layout, resolved, bundle, items if guidance else (), guidance, environ)
         result = _with_repository_notes(layout, _with_carried(layout, guided, bundle, items, landed_memo), items)
         result = _with_loadout(layout, result, items)
         return replace(result, path=None, artifacts=()) if isinstance(config, WorkspaceError) else result
@@ -1099,7 +1114,7 @@ def run_next(
         warnings=warnings,
     )
     items = tuple(persisted_items)
-    guided = _with_guidance(layout, applied, persisted_bundle, items, guidance)
+    guided = _with_guidance(layout, applied, persisted_bundle, items, guidance, environ)
     result = _with_repository_notes(layout, _with_carried(layout, guided, persisted_bundle, items, landed_memo), items)
     result = _with_loadout(layout, result, items)
     return replace(result, path=None, artifacts=()) if isinstance(config, WorkspaceError) else result

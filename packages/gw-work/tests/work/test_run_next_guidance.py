@@ -26,7 +26,9 @@ def _layout(tmp_path: Path):
     (layout.bundle_dir / "work").mkdir(parents=True, exist_ok=True)
     workflow = layout.root / "workflow.yaml"
     workflow.write_text(
-        "workflow:\n  guidance: 'on'\n" + workflow.read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+        "workflow:\n  guidance: {enabled: true}\n" + workflow.read_text(encoding="utf-8"),
+        encoding="utf-8",
+        newline="\n",
     )
     return layout
 

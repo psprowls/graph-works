@@ -23,7 +23,8 @@ KEYS = frozenset(
         "workflow.gate.unit_jobs",
         "workflow.gate.max_concurrent",
         "workflow.workspace_commits",
-        "workflow.guidance",
+        "workflow.guidance.enabled",
+        "workflow.guidance.judge",
     }
 )
 MANIFEST = Path("/ws/workspace.yaml")

@@ -92,7 +92,9 @@ def test_a_raising_producer_is_a_slot_warning_and_leaves_routing_alone(
     layout = _layout(tmp_path)
     workflow = layout.root / "workflow.yaml"
     workflow.write_text(
-        "workflow:\n  guidance: 'on'\n" + workflow.read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+        "workflow:\n  guidance: {enabled: true}\n" + workflow.read_text(encoding="utf-8"),
+        encoding="utf-8",
+        newline="\n",
     )
     _write(layout, CHILD)
     baseline = work.run_next(layout, CHILD, guidance=GuidanceRequest(None))

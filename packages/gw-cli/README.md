@@ -183,16 +183,29 @@ and the explicit cutover procedure; no command translates old routing choices.
 
 `gw work next` (and `gw next`) also always requests guidance assembly for a
 usable dispatch (it runs only while `workflow.guidance` is on): the JSON always
-carries four keys, `guidance` (admitted entries in packet order, ledger
+carries five keys, `guidance` (admitted entries in packet order, ledger
 decisions first, as `{path, id, kind, why, tokens, score}`; `score` is null
-until a judge scores an entry), `guidance_warnings`, `guidance_file` and
+until a judge scores an entry), `guidance_warnings`, `guidance_file`,
 `guidance_judged` (null when selection did not run, false when it ran with no
-judge, true when a judge's result was used). Text mode prints one
-`guidance: N ledger decisions, M selected (not judged), T tokens → <file>`
+judge, true when a judge's result was used) and `guidance_reused` (null when
+selection did not run, true when the selection came from the stage's kept
+record, false when it was computed this run). Text mode prints one
+`guidance: N ledger decisions, M selected (not judged[, reused]), T tokens → <file>`
 line, leaving out a kind with no entries and the token figure when tokens
 could not be counted (or `guidance: none`). `--file` defaults to `auto`
 (`references/guidance-<phase>.md` under the item's owned directory); pass a
-path to write elsewhere, or `--file ""` to skip the write. Guidance warnings never change the exit code.
+path to write elsewhere, or `--file ""` to skip the write. The file is written
+only when its content changed; when the packet is empty, a stale file at the
+`auto` path is removed (an explicit path never is). Guidance warnings never change the exit code.
+
+At plan and execute a stage's selection is computed once and kept under
+`<cache_dir>/guidance/records/<item path>/<phase>.json`; every later run in
+that stage, dry runs and `--file ""` runs included, reuses it while the stage
+query (title, description, tags, type, `affects`, design, plan), the selection
+mode and the selector version are unchanged. The ledger decisions are rebuilt
+every run. `--refresh-guidance` selects again and overwrites the record; it
+does nothing at design or finish, or while guidance is off. Every selection
+computed, never a reuse, appends one line to `<cache_dir>/guidance/log.jsonl`.
 
 ## Loadouts: launch and resume
 

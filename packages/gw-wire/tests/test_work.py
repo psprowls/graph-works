@@ -920,6 +920,7 @@ def test_next_payload_projects_assembled_guidance_without_text() -> None:
         }
     ]
     assert payload["guidance_judged"] is False
+    assert payload["guidance_reused"] is True
     assert payload["guidance_warnings"] == ["no graph"]
     assert payload["guidance_file"] == str(Path("/ws/okf/work/a/references/guidance-design.md"))
     json.dumps(payload)
@@ -937,6 +938,7 @@ def test_next_payload_always_carries_the_empty_guidance_form() -> None:
     payload = work.next_payload(next_result(full=False), bundle_root=BUNDLE)
     assert (payload["guidance"], payload["guidance_warnings"], payload["guidance_file"]) == ([], [], None)
     assert "guidance_judged" in payload and payload["guidance_judged"] is None
+    assert "guidance_reused" in payload and payload["guidance_reused"] is None
     json.dumps(payload)
 
 

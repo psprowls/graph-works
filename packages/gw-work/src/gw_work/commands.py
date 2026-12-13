@@ -106,7 +106,8 @@ from gw_pipeline.decision_owner import planned_write as _planned_write
 from gw_pipeline.decision_owner import write_plan as _write_plan
 from gw_pipeline.execute_return import pending_return
 from gw_pipeline.finish import FinishTarget, code_item_repo, descendant_receipt_repos, resolve_finish_targets
-from gw_pipeline.guidance.assembly import Guidance, assemble_guidance, write_guidance
+from gw_pipeline.guidance.assembly import Guidance, assemble_guidance, remove_guidance, write_guidance
+from gw_pipeline.guidance.record import guidance_paths
 from gw_pipeline.landed import LandedMemo, stale_spec_for
 from gw_pipeline.mutate import Planned, Proposal, Round, apply_proposal, mutate
 from gw_pipeline.placement import EffectivePlacement, effective_placement, placement_for
@@ -858,9 +859,14 @@ def _plan_next(
 class GuidanceRequest:
     """Ask `run_next` to assemble guidance. `target`: `"auto"` is the selected
     item's `references/guidance-<phase>.md`; a `Path` is used as given; `None`
-    assembles without writing."""
+    assembles without writing the packet file. `refresh` selects again even
+    when the stage's kept record matches, and overwrites it (D-009).
+
+    The record and the log under `<cache_dir>/guidance/` are read and written
+    whatever the target (D-008)."""
 
     target: Literal["auto"] | Path | None = "auto"
+    refresh: bool = False
 
 
 OFF_WARNING = "guidance off (workflow.guidance)"
@@ -883,7 +889,14 @@ def _with_guidance(
     empty `Guidance` carrying one warning, and no file is written.
     `workflow.guidance: off` (the default) short-circuits both assembly and the
     write, whatever the request's target, returning an empty `Guidance`
-    carrying `OFF_WARNING`; an invalid value raises `WorkspaceError`."""
+    carrying `OFF_WARNING` and changing no file (D-012); an invalid value
+    raises `WorkspaceError`.
+
+    At plan and execute the selected half is kept per stage under
+    `<cache_dir>/guidance/records/` and reused while its key matches; every
+    computation is logged to `<cache_dir>/guidance/log.jsonl`. The packet file
+    is written only when its content changed (D-011); an empty packet removes
+    a stale file at the default `"auto"` path, never at an explicit one (D-008)."""
     dispatch = result.route.dispatch
     if (
         request is None
@@ -898,12 +911,23 @@ def _with_guidance(
     phase = dispatch.stage
     if not guidance_enabled(layout):
         return replace(result, guidance=Guidance(phase, (), (OFF_WARNING,), "", 0), guidance_file=None)
+    records_dir, log_path = guidance_paths(layout.cache_dir)
     try:
-        guidance = assemble_guidance(layout, bundle, items, item, phase=phase)
+        guidance = assemble_guidance(
+            layout,
+            bundle,
+            items,
+            item,
+            phase=phase,
+            records_dir=records_dir,
+            log_path=log_path,
+            refresh=request.refresh,
+        )
     except (OSError, ValueError) as exc:
         unavailable = Guidance(phase, (), (f"guidance unavailable: {exc}",), "", 0)
         return replace(result, guidance=unavailable, guidance_file=None)
     target = request.target
+    default = target == "auto"
     if target == "auto":
         target = layout.bundle_dir / references_dir(item.path).rel / f"guidance-{phase}.md"
     written: Path | None = None
@@ -912,6 +936,12 @@ def _with_guidance(
             written = write_guidance(guidance, target)
         except OSError as exc:
             guidance = replace(guidance, warnings=(*guidance.warnings, f"guidance file not written: {target}: {exc}"))
+        if not guidance.entries and default:
+            try:
+                remove_guidance(target)
+            except OSError as exc:
+                note = f"stale guidance file not removed: {target}: {exc}"
+                guidance = replace(guidance, warnings=(*guidance.warnings, note))
     return replace(result, guidance=guidance, guidance_file=written)
 
 

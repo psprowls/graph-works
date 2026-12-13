@@ -85,6 +85,7 @@ def test_render_next_uses_path_and_work_status(capsys: pytest.CaptureFixture[str
         "guidance_warnings": [],
         "guidance_file": None,
         "guidance_judged": None,
+        "guidance_reused": None,
         "repository_notes": [],
         "blockers": [],
         "carried_context": {"slots": {}, "warnings": []},
@@ -122,6 +123,7 @@ def test_render_next_guidance_line_when_assembled_but_not_written(capsys: pytest
         "guidance_warnings": [],
         "guidance_file": None,
         "guidance_judged": None,
+        "guidance_reused": None,
         "repository_notes": [],
         "blockers": [],
         "carried_context": {"slots": {}, "warnings": []},
@@ -146,6 +148,7 @@ def test_render_next_prints_repository_notes_after_warnings(capsys: pytest.Captu
         "guidance_warnings": ["no graph"],
         "guidance_file": None,
         "guidance_judged": None,
+        "guidance_reused": None,
         "repository_notes": ["repository demo: advance pin"],
         "carried_context": {"slots": {}, "warnings": []},
         "blockers": [],
@@ -204,6 +207,7 @@ def test_dense_human_renderers_cover_every_optional_group(capsys: pytest.Capture
             "guidance_warnings": ["no graph"],
             "guidance_file": "/tmp/guidance-design.md",
             "guidance_judged": False,
+            "guidance_reused": False,
             "repository_notes": [],
             "carried_context": {"slots": {}, "warnings": []},
             "blockers": ["one\ntwo"],
@@ -432,6 +436,7 @@ def _next_payload(carried: dict[str, object]) -> dict[str, object]:
         "guidance_warnings": [],
         "guidance_file": None,
         "guidance_judged": None,
+        "guidance_reused": None,
         "repository_notes": [],
         "blockers": [],
         "carried_context": carried,
@@ -601,8 +606,10 @@ def test_check_envelope_reason_is_the_verdict(verdict: Verdict, capsys: pytest.C
     assert (error["reason"], error["message"], error["payload"]) == (verdict, f"{verdict}-message", {"a": 1})
 
 
-def _summary(entries: list[dict[str, object]], *, judged: bool | None, file: str | None = "/g.md") -> dict[str, object]:
-    return {"guidance": entries, "guidance_judged": judged, "guidance_file": file}
+def _summary(
+    entries: list[dict[str, object]], *, judged: bool | None, file: str | None = "/g.md", reused: bool | None = None
+) -> dict[str, object]:
+    return {"guidance": entries, "guidance_judged": judged, "guidance_reused": reused, "guidance_file": file}
 
 
 LEDGER_ENTRY = {"path": "/l.md", "id": "D-001", "kind": "ledger", "why": "own ledger", "tokens": 3, "score": None}
@@ -630,6 +637,12 @@ def test_the_guidance_line_counts_ledger_decisions_and_selected_entries_apart(
     entries: list[dict[str, object]], judged: bool | None, tokens: int | None, line: str
 ) -> None:
     assert rendering._guidance_summary(_summary(entries, judged=judged), tokens) == line
+
+
+def test_the_guidance_line_says_a_reused_selection() -> None:
+    assert rendering._guidance_summary(
+        _summary([LEDGER_ENTRY, LEDGER_ENTRY, CLAIM_ENTRY, ADR_ENTRY, CLAIM_ENTRY], judged=False, reused=True), 812
+    ) == ("2 ledger decisions, 3 selected (not judged, reused), 812 tokens → /g.md")
 
 
 def test_the_guidance_line_names_an_unwritten_packet() -> None:

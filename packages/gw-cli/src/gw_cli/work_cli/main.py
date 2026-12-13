@@ -381,6 +381,14 @@ def next_stage(
             " references/), a path, or '' to skip writing. Does nothing while workflow.guidance is off (the default)."
         ),
     ),
+    refresh_guidance: bool = typer.Option(
+        False,
+        "--refresh-guidance",
+        help=(
+            "Select guidance claims again even when this stage's kept selection still matches, and keep"
+            " the new one. Does nothing at design or finish, or while workflow.guidance is off."
+        ),
+    ),
     workspace: str = typer.Option("", "--workspace", help="Workspace path."),
     json_output: bool = rendering.json_option("Emit the routing decision as JSON."),
 ) -> None:
@@ -389,15 +397,22 @@ def next_stage(
     Writes: the canonical design-source repair reported as `normalized` -- it
     is applied, not previewed, so the next read agrees with this one -- and,
     only when `workflow.guidance` is `on` (the default is `off`), the
-    assembled guidance file (when it admitted anything and has a target; `--file`
-    defaults to `auto`) plus the claims cache under `<cache_dir>/claims/`.
-    `--file ""` skips the guidance file, not the assembly. While
-    `workflow.guidance` is `off`, `--file` does nothing.
+    assembled guidance file (when it admitted anything, has a target and its
+    content changed; `--file` defaults to `auto`, and at `auto` an empty packet
+    removes a stale file) plus the claims cache under `<cache_dir>/claims/` and,
+    at plan and execute, the stage's kept selection under
+    `<cache_dir>/guidance/records/` and one line in `<cache_dir>/guidance/log.jsonl`
+    per selection computed. A kept selection is reused while the stage query is
+    unchanged; `--refresh-guidance` selects again. `--file ""` skips the
+    guidance file, not the assembly. While `workflow.guidance` is `off`, `--file`
+    and `--refresh-guidance` do nothing.
     """
     warn_if_stale_routing()
     layout = resolve_workspace(workspace)
     # An explicit path resolves against the cwd here, so `guidance_file` is always absolute.
-    request = work.GuidanceRequest("auto" if file == "auto" else None if file == "" else Path(file).resolve())
+    request = work.GuidanceRequest(
+        "auto" if file == "auto" else None if file == "" else Path(file).resolve(), refresh=refresh_guidance
+    )
     try:
         result = work.run_next(layout, path, descend=descend, dry_run=False, guidance=request)
     except WorkspaceError as exc:

@@ -74,13 +74,16 @@ loads everything (the walkers need that). The entries are:
 
   `gw work next --file auto|<path>|""` only parses into core's `GuidanceRequest`
   (`""` → no write); assembly and the write are `run_next`'s, gated by the
-  `workflow.guidance` setting (default off). With `--json` the
-  four guidance keys (`guidance`, entries `{path, id, kind, why, tokens,
-  score}`; `guidance_warnings`; `guidance_file`; `guidance_judged`) are
-  payload data and nothing extra reaches stderr; text mode prints one summary
-  line, `guidance: N ledger decisions, M selected (not judged|judged), T tokens
-  → <file>` (`rendering._guidance_summary`), and routes each guidance warning
-  through `rendering.warn`.
+  `workflow.guidance` setting (default off). `--refresh-guidance` only sets
+  `GuidanceRequest.refresh`: the stage's kept selection (gw-pipeline's
+  `guidance/record`) is computed again and overwritten instead of reused.
+  With `--json` the five guidance keys (`guidance`, entries `{path, id, kind,
+  why, tokens, score}`; `guidance_warnings`; `guidance_file`;
+  `guidance_judged`; `guidance_reused`) are payload data and nothing extra
+  reaches stderr; text mode prints one summary line, `guidance: N ledger
+  decisions, M selected (not judged|judged[, reused]), T tokens → <file>`
+  (`rendering._guidance_summary`), and routes each guidance warning through
+  `rendering.warn`.
 - `repo_cli` — `gw repo add|restore|advance`, reference repositories in the `repositories/` lane (routes to `gw_wiki.repositories`); it injects a structural rescan into `run_repo_advance`.
 - `config_cli` — `gw config get|list|set|unset|sync|hooks enable|disable`, the sole programmatic
   writer for catalog keys: `workspace.yaml` for manifest keys, the workflow file `workflow_config`

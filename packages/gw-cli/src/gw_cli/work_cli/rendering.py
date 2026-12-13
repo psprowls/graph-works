@@ -210,7 +210,7 @@ def _plural(count: int, word: str) -> str:
 
 
 def _guidance_summary(payload: dict[str, Any], tokens: int | None) -> str:
-    """`N ledger decisions, M selected (not judged), T tokens → <file>`; a kind
+    """`N ledger decisions, M selected (not judged[, reused]), T tokens → <file>`; a kind
     with no entries and a null token figure are left out (D-004)."""
     ledger = sum(1 for entry in payload["guidance"] if entry["kind"] == "ledger")
     selected = len(payload["guidance"]) - ledger
@@ -218,7 +218,10 @@ def _guidance_summary(payload: dict[str, Any], tokens: int | None) -> str:
     if ledger:
         parts.append(_plural(ledger, "ledger decision"))
     if selected:
-        parts.append(f"{selected} selected ({'judged' if payload['guidance_judged'] else 'not judged'})")
+        marks = ["judged" if payload["guidance_judged"] else "not judged"]
+        if payload["guidance_reused"]:
+            marks.append("reused")
+        parts.append(f"{selected} selected ({', '.join(marks)})")
     if tokens is not None:
         parts.append(f"{tokens:,} tokens")
     return f"{', '.join(parts)} → {payload['guidance_file'] or 'not written'}"

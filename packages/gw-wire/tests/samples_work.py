@@ -119,6 +119,7 @@ def next_result(*, full: bool) -> object:
                 ),
                 warnings=("no graph",),
                 judged=False,
+                reused=True,
             )
             if full
             else None

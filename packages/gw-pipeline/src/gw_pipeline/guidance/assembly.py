@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
@@ -28,6 +29,20 @@ from work_tracker_okf.items import WorkItem, item_index
 from work_tracker_okf.pipeline import EXECUTE
 
 from gw_pipeline.guidance.ledger import MISSING_ANSWER_WARNING, ledger_candidates
+from gw_pipeline.guidance.record import (
+    GUIDANCE_SELECTOR_VERSION,
+    OFFLINE,
+    GuidanceRecord,
+    LogLine,
+    RecordedCandidate,
+    RecordedEntry,
+    RecordError,
+    append_log,
+    query_hash,
+    read_record,
+    record_path,
+    write_record,
+)
 from gw_pipeline.guidance.render import (
     Candidate,
     GuidanceEntry,
@@ -41,14 +56,18 @@ __all__ = [
     "MISSING_ANSWER_WARNING",
     "NO_REPO_WARNING",
     "NO_TEXT_WARNING",
+    "RECORD_UNUSABLE_WARNING",
     "SKIPPED_CLAIMS_WARNING",
     "TOKENS_UNAVAILABLE_WARNING",
     "Guidance",
     "GuidanceEntry",
+    "SelectedHalf",
     "TokenCounter",
     "assemble_guidance",
     "build_guidance",
+    "remove_guidance",
     "selected_candidates",
+    "selected_half",
     "write_guidance",
 ]
 
@@ -58,6 +77,9 @@ SKIPPED_CLAIMS_WARNING: Final = (
 NO_REPO_WARNING: Final = "no repository resolved for the item; no claims selected"
 NO_TEXT_WARNING: Final = "no claims selected: there was no text to match"
 TOKENS_UNAVAILABLE_WARNING: Final = "token counting failed: {cause}; guidance sent without token counts"
+RECORD_UNUSABLE_WARNING: Final = "guidance record {path} unusable ({cause}); selection recomputed and overwritten"
+RECORD_NOT_WRITTEN_WARNING: Final = "guidance record not written: {path}: {cause}"
+LOG_NOT_WRITTEN_WARNING: Final = "guidance log not appended: {path}: {cause}"
 #: A repository file path named in backticks in a plan document.
 _PLAN_PATH: Final = re.compile(r"`([\w./\-]+/[\w.\-]+\.\w+)")
 
@@ -92,6 +114,21 @@ class Guidance:
     #: None when selection did not run; False when it ran and no judge's result
     #: was used, even if nothing was admitted; True only when one was (D-003).
     judged: bool | None = None
+    #: None when selection did not run (the cases `judged` is None); True when
+    #: the selected half came from the stage's kept record, False when it was
+    #: computed this run.
+    reused: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SelectedHalf:
+    """The packet's selected half: the admitted claims and ADR decisions in rank
+    order, each with everything the packet shows for it, and whether a judge's
+    result was used. Made by a fresh selection (`selected_half`) or read back
+    from a stage's record; rendering takes either alike."""
+
+    entries: tuple[RecordedEntry, ...]
+    judged: bool
 
 
 def build_guidance(
@@ -102,6 +139,7 @@ def build_guidance(
     warnings: Sequence[str] = (),
     selection: Selection | None = None,
     judged: bool | None = None,
+    reused: bool | None = None,
     count: TokenCounter | None = None,
 ) -> Guidance:
     """The guidance for *candidates*. When *count* has failed, here or while
@@ -123,17 +161,36 @@ def build_guidance(
         tokens=tokens,
         selection=selection,
         judged=judged,
+        reused=reused,
     )
 
 
 def write_guidance(guidance: Guidance, target: Path) -> Path | None:
     """Write *guidance* to *target*; `None`, writing nothing, when it has no entry.
-    Propagates `OSError`: the caller turns it into a warning."""
+
+    A file already holding exactly the rendered packet is left untouched, so
+    its mtime does not move (D-011); `target` is still returned. Propagates
+    `OSError`: the caller turns it into a warning."""
     if not guidance.entries:
         return None
+    try:
+        if target.read_bytes() == guidance.rendered.encode("utf-8"):
+            return target
+    except FileNotFoundError:
+        pass
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(guidance.rendered, encoding="utf-8", newline="\n")
     return target
+
+
+def remove_guidance(target: Path) -> bool:
+    """Remove a stale packet file at *target*; whether one was there.
+    Propagates `OSError`: the caller turns it into a warning."""
+    try:
+        target.unlink()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def _member_link(concept_id: str) -> str:
@@ -145,15 +202,31 @@ def _title(document: Document | None, fallback: str) -> str:
     return title if isinstance(title, str) and title.strip() else fallback
 
 
-def selected_candidates(selection: Selection, count: TokenCounter | None = None) -> list[Candidate]:
-    """The admitted claims and ADR decisions of *selection*, in rank order, unscored."""
+def selected_half(selection: Selection, *, judged: bool = False) -> SelectedHalf:
+    """The selected half of a fresh *selection*: its admitted entries, in rank order."""
+    entries = tuple(
+        RecordedEntry(
+            kind=chosen.row.kind,
+            id=chosen.row.id,
+            page=chosen.row.page,
+            title=chosen.title,
+            claim=chosen.row.claim,
+            constrains=tuple(chosen.row.constrains),
+        )
+        for chosen in selection.admitted
+    )
+    return SelectedHalf(entries, judged)
+
+
+def selected_candidates(selected: SelectedHalf | Selection, count: TokenCounter | None = None) -> list[Candidate]:
+    """The admitted claims and ADR decisions of *selected*, in rank order, unscored."""
     count = count if count is not None else TokenCounter()
+    half = selected_half(selected) if isinstance(selected, Selection) else selected
     candidates: list[Candidate] = []
-    for chosen in selection.admitted:
-        row = chosen.row
-        path = _member_link(row.page)
-        text = claim_block(row.id, row.claim, row.constrains, title=chosen.title, path=path)
-        entry = GuidanceEntry(row.kind, path, row.id, TEXT_MATCH, text, count(text))
+    for chosen in half.entries:
+        path = _member_link(chosen.page)
+        text = claim_block(chosen.id, chosen.claim, chosen.constrains, title=chosen.title, path=path)
+        entry = GuidanceEntry(chosen.kind, path, chosen.id, TEXT_MATCH, text, count(text))
         candidates.append(Candidate("selected", None, entry))
     return candidates
 
@@ -200,36 +273,131 @@ def _stage_documents(root: Path, item: WorkItem, phase: str) -> tuple[tuple[str,
     return (design,), None
 
 
-def _select_claims(
-    layout: WorkspaceLayout, bundle: Bundle, items: Sequence[WorkItem], item: WorkItem, phase: str
-) -> tuple[Selection | None, list[str]]:
-    """The claims selection for *item* at *phase* and its warnings, at most one per failure.
+@dataclass(frozen=True, slots=True)
+class _Kept:
+    """Where a stage's selection is kept and logged, and whether to select again regardless."""
 
-    `None` when the stage selects nothing or no selection could be made. The
-    claims index is read only once a repository and some text are in hand.
+    records_dir: Path | None
+    log_path: Path | None
+    refresh: bool
+    now: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class _Selected:
+    selection: Selection | None  # None when reused, or when nothing was selected
+    half: SelectedHalf | None  # None when selection did not run
+    reused: bool | None
+    warnings: list[str]
+
+
+def _skipped(warning: str | None = None) -> _Selected:
+    return _Selected(None, None, None, [warning] if warning else [])
+
+
+def _stamp(now: datetime) -> str:
+    return now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _record_of(selection: Selection, digest: str, at: str) -> GuidanceRecord:
+    return GuidanceRecord(
+        selector_version=GUIDANCE_SELECTOR_VERSION,
+        query_hash=digest,
+        mode=OFFLINE,
+        judged=False,
+        computed_at=at,
+        admitted=selected_half(selection).entries,
+        candidates=tuple(
+            RecordedCandidate(c.row.id, c.row.page, c.score, None, c.admitted) for c in selection.candidates
+        ),
+    )
+
+
+def _keep(kept: _Kept, item: WorkItem, phase: str, selection: Selection, digest: str) -> list[str]:
+    """Overwrite the stage's record and log the computation; a warning per failure (D-004, D-007)."""
+    warnings: list[str] = []
+    record = _record_of(selection, digest, _stamp(kept.now))
+    if kept.records_dir is not None:
+        path = record_path(kept.records_dir, item.path, phase)
+        try:
+            write_record(path, record)
+        except OSError as exc:
+            warnings.append(RECORD_NOT_WRITTEN_WARNING.format(path=path, cause=exc))
+    if kept.log_path is not None:
+        line = LogLine(
+            at=record.computed_at,
+            item_path=item.path,
+            phase=phase,
+            query_hash=digest,
+            mode=record.mode,
+            judged=record.judged,
+            judge_latency_ms=None,
+            judge_failure=False,
+            admitted=tuple(c for c in record.candidates if c.admitted),
+        )
+        try:
+            append_log(kept.log_path, line)
+        except OSError as exc:
+            warnings.append(LOG_NOT_WRITTEN_WARNING.format(path=kept.log_path, cause=exc))
+    return warnings
+
+
+def _reusable(kept: _Kept, item: WorkItem, phase: str, digest: str) -> tuple[GuidanceRecord | None, list[str]]:
+    """The stage's record when its key matches this run's, and a warning when it was unusable (D-005)."""
+    if kept.records_dir is None or kept.refresh:
+        return None, []
+    path = record_path(kept.records_dir, item.path, phase)
+    try:
+        record = read_record(path)
+    except RecordError as exc:
+        return None, [RECORD_UNUSABLE_WARNING.format(path=path, cause=exc)]
+    if record is not None and record.matches(query_hash=digest, mode=OFFLINE):
+        return record, []
+    return None, []
+
+
+def _select_claims(
+    layout: WorkspaceLayout,
+    bundle: Bundle,
+    items: Sequence[WorkItem],
+    item: WorkItem,
+    phase: str,
+    kept: _Kept,
+) -> _Selected:
+    """The selected half for *item* at *phase*, whether it was reused, and its warnings.
+
+    Nothing is selected at design or finish, or when no stage query can be
+    built. Otherwise the stage's record is reused when its key matches (D-002),
+    without reading the claims index; else claims are selected, and the record
+    is overwritten and the computation logged.
     """
     if phase not in SELECTING_STAGES:
-        return None, []
+        return _skipped()
     try:
         repo, repo_warning = _item_repo(layout, item, item_index(tuple(items)))
     except (OSError, WorkspaceError) as exc:
-        return None, [f"repository unresolved: {exc}; claims skipped"]
+        return _skipped(f"repository unresolved: {exc}; claims skipped")
     if repo is None:
-        return None, [repo_warning or NO_REPO_WARNING]
+        return _skipped(repo_warning or NO_REPO_WARNING)
     documents, problem = _stage_documents(bundle.root, item, phase)
     if not documents:
-        return None, [f"{NO_TEXT_WARNING} ({problem})" if problem else NO_TEXT_WARNING]
-    warnings: list[str] = []
+        return _skipped(f"{NO_TEXT_WARNING} ({problem})" if problem else NO_TEXT_WARNING)
+    query = stage_query(item, documents)
+    digest = query_hash(query)
+    record, warnings = _reusable(kept, item, phase, digest)
+    if record is not None:
+        return _Selected(None, SelectedHalf(record.admitted, record.judged), True, warnings)
     try:
         refresh = refresh_claims(bundle, layout.cache_dir)
         rows = read_claims(bundle, layout.cache_dir)
     except OSError as exc:
-        return None, [f"claims index unavailable: {exc}; claims skipped"]
+        return _Selected(None, None, None, [*warnings, f"claims index unavailable: {exc}; claims skipped"])
     if refresh.skipped:
         warnings.append(SKIPPED_CLAIMS_WARNING.format(count=len(refresh.skipped)))
     titles = {row.page: _title(bundle.concepts.get(row.page), row.page) for row in rows}
-    selection = select(rows, titles, repo=repo, stage=phase, query=stage_query(item, documents))
-    return selection, warnings
+    selection = select(rows, titles, repo=repo, stage=phase, query=query)
+    warnings.extend(_keep(kept, item, phase, selection, digest))
+    return _Selected(selection, selected_half(selection), False, warnings)
 
 
 def assemble_guidance(
@@ -239,6 +407,10 @@ def assemble_guidance(
     item: WorkItem,
     *,
     phase: str,
+    records_dir: Path | None = None,
+    log_path: Path | None = None,
+    refresh: bool = False,
+    now: datetime | None = None,
 ) -> Guidance:
     """The answered ledger decisions that bind *item* at *phase*, then the selected claims.
     Never raises for a content reason, a read failure or a tokenizer failure.
@@ -247,20 +419,28 @@ def assemble_guidance(
     repository is resolved as `gw wiki claims closure` resolves it
     (`commands._item_repo`): the nearest `repo:` over the item's ancestor
     chain, else the sole declared repository. Ledger decisions come from the
-    item's own and its ancestors' ledgers (`ledger.ledger_candidates`). The
-    code graph is not read.
+    item's own and its ancestors' ledgers (`ledger.ledger_candidates`) and are
+    rebuilt on every call (D-001). The code graph is not read.
+
+    With *records_dir*, the stage's selected half is kept in a record there and
+    reused while its key matches; *refresh* selects again and overwrites it.
+    With *log_path*, every computation appends one line there. *now* stamps
+    both; it defaults to the clock.
     """
     count = TokenCounter()
-    selection, warnings = _select_claims(layout, bundle, items, item, phase)
+    kept = _Kept(records_dir, log_path, refresh, now if now is not None else datetime.now(UTC))
+    chosen = _select_claims(layout, bundle, items, item, phase, kept)
+    warnings = chosen.warnings
     ledger, ledger_warnings = ledger_candidates(bundle.root, items, item, stage=phase, count=count)
-    candidates = ledger + (selected_candidates(selection, count) if selection is not None else [])
+    candidates = ledger + (selected_candidates(chosen.half, count) if chosen.half is not None else [])
     warnings.extend(ledger_warnings)
     return build_guidance(
         candidates,
         phase=phase,
         item_path=item.path,
         warnings=warnings,
-        selection=selection,
-        judged=None if selection is None else False,
+        selection=chosen.selection,
+        judged=None if chosen.half is None else chosen.half.judged,
+        reused=chosen.reused,
         count=count,
     )

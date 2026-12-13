@@ -550,9 +550,10 @@ def next_payload(result: NextResult, *, bundle_root: Path) -> dict[str, Any]:
     can never happen.
 
     `path` / `artifacts` are always present; `null` / `{}` when nothing will run.
-    `guidance` / `guidance_warnings` / `guidance_file` / `guidance_judged` are
-    always present; empty/`null` unless the caller requested assembly (only the
-    CLI does). `guidance_judged` is `null` whenever selection did not run.
+    `guidance` / `guidance_warnings` / `guidance_file` / `guidance_judged` /
+    `guidance_reused` are always present; empty/`null` unless the caller
+    requested assembly (only the CLI does). `guidance_judged` and
+    `guidance_reused` are `null` whenever selection did not run.
     `repository_notes` is always present; empty unless the selected item's
     managed repository is behind its track.
     `carried_context` is always present: `{"slots": {}, "warnings": []}` unless
@@ -585,6 +586,7 @@ def next_payload(result: NextResult, *, bundle_root: Path) -> dict[str, Any]:
         "guidance_warnings": [] if result.guidance is None else list(result.guidance.warnings),
         "guidance_file": None if result.guidance_file is None else str(result.guidance_file),
         "guidance_judged": None if result.guidance is None else result.guidance.judged,
+        "guidance_reused": None if result.guidance is None else result.guidance.reused,
         "repository_notes": list(result.repository_notes),
         "carried_context": _carried_context(result.carried),
         # Present only while a loadout is in force, so a workspace without one projects as before.

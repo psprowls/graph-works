@@ -1,8 +1,29 @@
 {
   "env": {
-    "CLAUDE_CODE_SUBAGENT_MODEL": "claude-sonnet-5-5"
+    "GRAPH_WORKS_DIR": "/Users/pat/Personal/graph-works/gw-workspace"
+  },
+  "permissions": {
+    "additionalDirectories": [
+      "/Users/pat/Personal/graph-works/gw-workspace"
+    ]
+  },
+  "model": "claude-sonnet-5-5",
+  "hooks": {
+    "SessionEnd": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/pat/.local/share/uv/tools/graph-works-cli/bin/python /Users/pat/Personal/graph-works/gw-workspace/.gw/worktrees/graph-works/main/plugins/gw/hooks/examples/session-end-transcript-capture.py"
+          }
+        ]
+      }
+    ]
   },
   "enabledPlugins": {
-    "gw@graph-works": true
+    "gw@graph-works": true,
+    "superpowers@claude-plugins-official": true,
+    "mattpocock-skills@claude-plugins-official": false
   }
 }
